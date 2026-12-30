@@ -26,11 +26,11 @@ export async function tableBatchChecks(check) {
   await batch([divide(0), [[18]]], [0,1], unsupported + 'operator')
   await batch([divide(1), divide(0)], [0,0], 'MacroRuntimeError (division by zero')
   const many = (n, ops, expected) => batch(Array(n).fill(ops), Array(n).fill(0), expected)
-  await many(300, product(2), [...Array(300).fill(4),1200,1200])
-  await many(301, product(2), limit + 'cells')
+  await many(750, product(2), [...Array(750).fill(4),3000,3000])
+  await many(751, product(2), limit + 'cells')
   const round = [num(2.5),num(0),[16,0]]
-  await many(256, round, [...Array(256).fill(3),768,768])
-  await many(257, round, limit + 'rounds')
+  await many(500, round, [...Array(500).fill(3),1500,1500])
+  await many(501, round, limit + 'rounds')
   const signs = n => [num(1), ...Array(n - 1).fill([7])]
   await many(128, signs(32), [...Array(128).fill(-1),-128,-128])
   await many(129, signs(32), limit + 'operations')

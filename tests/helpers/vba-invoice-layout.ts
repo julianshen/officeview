@@ -26,7 +26,8 @@ export const invoiceScales = [
 ] as const
 // Each large control uses the same source file with and without an active filter.
 export const largeInvoices = [[250,125], [500,250], [1000,250]] as const
-export type InvoiceScale = typeof invoiceScales[number] | typeof largeInvoices[number]
+export const browserInvoices = [...invoiceScales, ...largeInvoices, [251,251]] as const
+export type InvoiceScale = typeof browserInvoices[number]
 
 export function invoiceLayout(scale?: InvoiceScale) {
   if (!scale) return { rows, dashboard }

@@ -217,3 +217,53 @@ it('charges a wide input by area and charges overlapping ranges again', () => {
   expect(build(511, true).cells[0].ops).toHaveLength(2047)
   expect(() => build(512, true)).toThrow('total ops')
 })
+
+it('shares visible column references across repeated and overlapping batch subtotal inputs', () => {
+  const column = { col: 1, formula: '[@Amount]*2', parts: [0, '*', '2'] }
+  const more = {
+    A2: { value: 1 }, A4: { value: 3 },
+    B2: { value: -1, formula: 'A2*2', column },
+    B4: { value: -1, formula: 'A4*2', column },
+    E1: { value: -1, formula: 'SUBTOTAL(103,B2:B4,B2:B4)' },
+    F1: { value: -1, formula: 'SUBTOTAL(109,B2:B4,A2:A4)' },
+  }
+  const { cells, subtotalInputs } = plan(total, more, [addr('E1'),addr('F1')])
+  const pair = [{kind:'ref',index:0},{kind:'ref',index:1}]
+  const compact = [...pair, {kind:'range',...rect('B2','B4'),visibleRows:2}]
+  expect(cells[2].ops).toEqual([...compact,{kind:'subtotal',code:109}])
+  expect(cells[3].ops).toEqual([...compact,...compact,{kind:'subtotal',code:103,argc:2}])
+  expect(subtotalInputs).toEqual([addr('B2'),addr('B4')])
+  // A mixed subtotal still packs both ranges at their full common height.
+  expect(cells[4].ops).toEqual([
+    pair[0],{kind:'ignored'},pair[1],{kind:'range',...rect('B2','B4')},
+    {kind:'number',value:1},{kind:'ignored'},{kind:'number',value:3},
+    {kind:'range',...rect('A2','A4')},{kind:'subtotal',code:109,argc:2},
+  ])
+})
+
+it('preserves row order and full addresses for a rectangle of shared calculated fields', () => {
+  const a = { col: 0, formula: '[@Units]*2', parts: [2,'*','2'] }
+  const b = { col: 1, formula: '[@Units]*3', parts: [2,'*','3'] }
+  const { cells } = plan('SUBTOTAL(109,A2:A4)', {
+    A2: { value: -1, formula: 'C2*2', column: a }, A4: { value: -1, formula: 'C4*2', column: a },
+    B2: { value: -1, formula: 'C2*3', column: b }, B4: { value: -1, formula: 'C4*3', column: b },
+    C2: { value: 2 }, C4: { value: 4 }, E1: { value: -1, formula: 'SUBTOTAL(109,A2:B4)' },
+  }, [addr('E1')])
+  // Both A cells precede the first output. The two B cells follow it.
+  expect(cells[5].ops).toEqual([
+    ...[0,3,1,4].map(index => ({ kind:'ref', index })),
+    {kind:'range', ...rect('A2','B4'), visibleRows:2}, {kind:'subtotal', code:109, argc:1},
+  ])
+})
+
+it('keeps empty-filter subtotals full height without reading or packing a hidden value', () => {
+  const hidden = { ...filter, hidden: [1,2,3] }
+  const { cells } = planChain(addr('D1'), cell => {
+    if (cell.row !== 0) throw Error('hidden row was read')
+    return { formula: total, value: -1 }
+  }, () => undefined, undefined, undefined, undefined, undefined, true, [addr('E1')], hidden)
+  for (const cell of cells) expect(cell.ops).toEqual([
+    {kind:'ignored'}, {kind:'ignored'}, {kind:'ignored'},
+    {kind:'range', ...rect('B2','B4')}, {kind:'subtotal', code:109},
+  ])
+})

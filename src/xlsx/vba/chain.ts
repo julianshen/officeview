@@ -32,7 +32,7 @@ export type Op =
   | { kind: 'ignored' }
   | { kind: 'lookupText'; value: string; cell?: Address }
   | { kind: 'ref'; index: number }
-  | { kind: 'range'; first: Address; last: Address }
+  | { kind: 'range'; first: Address; last: Address; visibleRows?: number }
   | { kind: 'match' }
   | { kind: 'vlookup'; column: number }
   | { kind: 'index'; argc: 2 | 3 }
@@ -193,6 +193,10 @@ export function planChain(
   const directlyEdited = new Set<Op[]>()
   const affected: boolean[] = []
   const subtotalInputs = new Set<number>()
+  // One filter per plan. A calculated field always spans its whole body.
+  // Reuse only numeric result references, never a subtotal or cached value.
+  const visibleColumns = new Map<number, Extract<Op, { kind: 'ref' }>[]>()
+  let visibleRows: number[] | undefined
   const visiting = new Set<string>()
   const readCache = new Map<string, CellInfo | undefined>()
   // The snapshot supplies a stable identity only for validated same-row
@@ -767,40 +771,69 @@ export function planChain(
       const fn = subtotalKind(code)
       if (String(code) !== raw || !fn || peek() !== ',') unsupported('subtotal code')
       pos++
-      let argc = 0, wide = false
+      const rects: ReturnType<typeof parseRectRef>[] = []
+      let wide = false
       for (;;) {
-        if (++argc > MAX_SUBTOTAL_RANGES) unsupported('subtotal arguments')
-        const { targetSheet, r0, r1, c0, c1 } = parseRectRef('range')
+        if (rects.length >= MAX_SUBTOTAL_RANGES) unsupported('subtotal arguments')
+        const rect = parseRectRef('range')
+        const { targetSheet, r0, r1, c0, c1 } = rect
         if (targetSheet !== filter.sheet || c0 < filter.left || c1 > filter.right ||
             r0 !== filter.top + 1 || r1 !== filter.bottom) unsupported('subtotal range')
         const height = r1 - r0 + 1, width = c1 - c0 + 1
         if (height * width > chainLimits.rangeCells) limit('range cells')
-        if (totalOps + height * width + 2 > chainLimits.ops) limit('total ops')
         wide ||= width > 1
-        // Preserve each occurrence in source order, including overlapping
-        // columns. Formula cells are still planned only once.
-        for (let row = r0; row <= r1; row++) {
-          for (let col = c0; col <= c1; col++) {
-            if (hidden.has(row)) {
-              pushOp(ops, { kind: 'ignored' })
-              continue
-            }
-            const cell = { sheet: targetSheet, row, col }
-            emitCellRef(cell, ops, depth, sheet, fn === 'counta' ? 'countaRange' : 'summaryRange')
-            const input = ops[ops.length - 1]
-            if (input.kind === 'ref') {
-              if (affected[input.index]) unsupported('subtotal input')
-              subtotalInputs.add(input.index)
-            }
-          }
-        }
-        pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
-          last: { sheet: targetSheet, row: r1, col: c1 } })
+        rects.push(rect)
         if (peek() === ')') break
         if (peek() !== ',') unsupported('subtotal arguments')
         pos++
       }
       pos++
+      const argc = rects.length
+      // All arguments must retain the same height. Only compact batches
+      // made entirely of verified calculated fields. Full coordinates stay
+      // in the review and the original area limit applies before compaction.
+      const height = filter.bottom - filter.top
+      visibleRows ??= Array.from({ length: height }, (_, i) => filter.top + 1 + i).filter(r => !hidden.has(r))
+      const visible = visibleRows
+      const compact = additional.length && visible.length && rects.every(({ targetSheet, c0, c1 }) => {
+        for (let col = c0; col <= c1; col++) {
+          if (!visibleColumns.has(col) && !readCell({sheet: targetSheet, row: visible[0], col})?.column) return false
+        }
+        return true
+      })
+      for (const { targetSheet, r0, r1, c0, c1 } of rects) {
+        const packed = compact ? visible.length : height
+        if (totalOps + packed * (c1 - c0 + 1) + 2 > chainLimits.ops) limit('total ops')
+        // Preserve row-major order and repetitions, even across overlaps.
+        for (let i = 0; i < packed; i++) {
+          const row = compact ? visible[i] : r0 + i
+          for (let col = c0; col <= c1; col++) {
+            if (!compact && hidden.has(row)) {
+              pushOp(ops, { kind: 'ignored' })
+              continue
+            }
+            const shared = compact && visibleColumns.get(col)?.[i]
+            if (shared) {
+              checkDepth(depth + 1 + nestedDepth[shared.index])
+              pushOp(ops, shared)
+              continue
+            }
+            emitCellRef({ sheet: targetSheet, row, col }, ops, depth, sheet, fn === 'counta' ? 'countaRange' : 'summaryRange')
+            const input = ops[ops.length - 1]
+            if (input.kind === 'ref') {
+              if (affected[input.index]) unsupported('subtotal input')
+              subtotalInputs.add(input.index)
+            }
+            if (compact) {
+              if (input.kind !== 'ref' || cells[input.index].template === undefined) unsupported('table operand')
+              if (!visibleColumns.has(col)) visibleColumns.set(col, [])
+              visibleColumns.get(col)!.push(input)
+            }
+          }
+        }
+        pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
+          last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height ? { visibleRows: packed } : {}) })
+      }
       pushOp(ops, wide || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
     }
 
