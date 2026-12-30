@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
 const observations = []
+const scalePath = process.env.OV_VBA_SCALE_VIEWER
+if (scalePath && existsSync(scalePath)) throw Error('Choose a new scale observation file')
 const invoicePath = process.env.OV_VBA_INVOICE_VIEWER
 if (invoicePath && existsSync(invoicePath)) throw Error('Choose a new invoice observation file')
 const multiPath = process.env.OV_VBA_MULTI_VIEWER
@@ -31,7 +33,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = observationsPath || calculatedPath || multiPath || invoicePath ? '<script>window.__ovVbaObserve = true</script>' : ''
+    const observe = '<script>window.__ovVbaObserve = true</script>'
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -634,6 +636,99 @@ try {
   await button('Reset to saved values').click()
   await showSheet('Data', 'B2, value 10')
 
+  const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
+  const scaleEvidence = []
+  for (const { scale, results, visible, lines } of scales) {
+    const [size, count] = scale
+    const id = 'invoice-' + scale.join('-')
+    await switchTo(id)
+    await button('Review macro for Invoice').click()
+    await button('Run once').click()
+    await button('Clear filter').waitFor()
+    await showSheet('Dashboard', 'A1, value -41')
+    const first = requests.length
+    if (size === 100) {
+      // No earlier cell can publish, even when the final output fails.
+      await targets.fill('A1:G1')
+      await button('Review batch').click()
+      assert.equal(requests.length, first)
+      await button('Recalculate once').click()
+      await macroBar.getByRole('status').filter({ hasText: 'division by zero' }).waitFor()
+      await checkCells(id, staleDashboard)
+      await showSheet('Data', 'F2, value -10')
+      await checkCells(id, staleInvoice)
+      await showSheet('Dashboard', 'A1, value -41')
+      await targets.fill('A1:F1')
+      await button('Review batch').click()
+      holdPreflight = true
+      const pending = once(server, 'preflight', { signal: AbortSignal.timeout(6000) })
+      await button('Recalculate once').click()
+      const [response] = await pending
+      const closed = once(response, 'close', { signal: AbortSignal.timeout(3000) })
+      await button('Cancel').click()
+      await closed
+      holdPreflight = false
+      assert.deepEqual(requests.slice(first), ['HEAD','GET','HEAD'])
+      await checkCells(id, staleDashboard)
+      assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
+    }
+    const prior = requests.length
+    await targets.fill('A1:F1')
+    await button('Review batch').click()
+    assert.equal(requests.length, prior)
+    if (count > 100) {
+      await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (table cells)' }).waitFor()
+      assert.equal(await button('Recalculate once').count(), 0)
+      await checkCells(id, staleDashboard)
+      assert.equal(requests.length, prior)
+      continue
+    }
+    const review = await macroBar.innerText()
+    assert.ok(review.includes(count + ' of ' + size + ' data rows on Data') &&
+      review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
+    const before = (await observedView()).seq
+    const start = performance.now()
+    await button('Recalculate once').click()
+    await complete.waitFor()
+    const elapsedMs = Math.round(performance.now() - start)
+    assert.deepEqual(requests.slice(prior), ['HEAD', 'GET'])
+    const outputs = [...'ABCDEF'].map(c => c + '1')
+    await checkCells(id, Object.fromEntries(outputs.map((ref, i) => [ref, results[i]])))
+    const { sheets, changed } = await typedSheets(id, before)
+    const { hidden } = await observedView()
+    const [data, report] = sheets.map(s => s.values)
+    const cells = []
+    const values = []
+    const observed = []
+    for (let row = 2; row <= size + 1; row++) {
+      const refs = [...'FGH'].map(c => c + row)
+      const amounts = refs.map(ref => data[ref])
+      if (hidden.includes(row)) {
+        assert.deepEqual(amounts, [-10,-20,-30].map(v => v - (row - 2)))
+      } else {
+        observed.push(row)
+        cells.push(...refs)
+        values.push(...amounts)
+        assert.deepEqual(amounts, lines.slice(3 * (row - 2), 3 * (row - 1)))
+      }
+    }
+    assert.deepEqual(observed, visible)
+    assert.deepEqual(changed.map(c => c.sheet + '!' + c.address).sort(),
+      ['Data!B2', ...cells.map(ref => 'Data!' + ref), ...outputs.map(ref => 'Dashboard!' + ref)].sort())
+    const actual = outputs.map(ref => report[ref])
+    assert.deepEqual(actual, results)
+    scaleEvidence.push({scale, visible: observed, lines: values, results: actual, elapsedMs})
+    await button('Clear filter').click()
+    await menu.waitFor()
+    await checkCells(id, staleDashboard)
+    await showSheet('Data', 'F2, value -10')
+    await checkCells(id, staleInvoice)
+    assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
+    await button('Reset to saved values').click()
+    await checkCells(id, { B2: 10 })
+    console.log('Verified', id, elapsedMs, 'ms')
+  }
+
   await switchTo('order-counts')
   await button('Review macro for Count orders').click()
   await button('Run once').click()
@@ -856,6 +951,9 @@ try {
   await button('Compare bytes').click()
   assert.equal(await page.locator('body').getAttribute('data-unchanged'), 'true')
   assert.equal(observations.length, workflows.length)
+  if (scalePath) writeFileSync(scalePath, JSON.stringify({
+    browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), cases: scaleEvidence,
+  }) + '\n', { flag: 'wx' })
   if (invoicePath) writeFileSync(invoicePath, JSON.stringify({
     browser: browser.version(), workerSha256: createHash('sha256').update(worker).digest('hex'), ...invoiceEvidence,
   }, null, 2) + '\n', { flag: 'wx' })

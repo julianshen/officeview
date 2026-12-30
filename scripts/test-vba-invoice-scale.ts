@@ -53,3 +53,24 @@ for (const [i, scale] of invoiceScales.entries()) {
 }
 assert.equal(records.length, invoiceScales.length)
 if (capture) writeFileSync(capture, JSON.stringify(records) + '\n', {flag:'wx',mode:0o600})
+
+if (!capture) {
+  const bytes = readFileSync(dir + 'scale-viewer.json')
+  assert.equal(digest(bytes), '76635d4b4d6ad49e0d9f67e211cf8c34e781ac5a18ebce4f0e3e21fde5f47984')
+  const viewer = JSON.parse(bytes.toString())
+  assert.match(viewer.workerSha256, /^[0-9a-f]{64}$/)
+  let index = 0, lineValues = 0
+  for (const record of records) {
+    if (record.scale[1] > 100) continue
+    const { scale, visible, lines, results, elapsedMs } = viewer.cases[index++]
+    assert.deepEqual(scale, record.scale)
+    assert.deepEqual(visible, record.visible)
+    assert.deepEqual(lines, record.visible.flatMap((row: number) =>
+      record.lines.slice((row - 2) * 3, (row - 1) * 3)))
+    assert.deepEqual(results, record.results)
+    assert.ok(Number.isFinite(elapsedMs) && elapsedMs >= 0)
+    lineValues += lines.length
+  }
+  assert.equal(viewer.cases.length, index)
+  console.log({ browser: viewer.browser, lineValues, dashboardValues: 6 * index, nativeVba: 'pending' })
+}

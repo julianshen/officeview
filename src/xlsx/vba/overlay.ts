@@ -8,7 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -253,7 +253,7 @@ export class WorkbookSnapshot {
         }).join('')
       }
       return {
-        value: change ? change.value : source!.value, formula,
+        value: change ? change.value : source!.value, formula, column: calculation?.column,
         edited: input, error: source?.valueIsError, date: this.dates.has(id),
         writtenText: source?.formula === undefined && typeof change?.value === 'string',
       }
@@ -312,7 +312,7 @@ export class WorkbookSnapshot {
     const rangeOrder: string[] = []
     const subtotalGroups = new Map<string, string[]>()
     const summaries = new Set<string>(), subtotals = new Set<string>()
-    const rounding = new Map<string, Set<string>>()
+    const rounding = new Map<string, Set<Address>>()
     const aggregates = new Set<string>(), products = new Set<string>()
     let hasTextLookup = false, hasIndex = false
     const xlookups: { cell: string; fallback?: number }[] = []
@@ -342,7 +342,7 @@ export class WorkbookSnapshot {
       if (op.kind === 'rounding') {
         const fn = op.fn.toUpperCase()
         if (!rounding.has(fn)) rounding.set(fn, new Set())
-        rounding.get(fn)!.add(address(cell))
+        rounding.get(fn)!.add(cell)
       }
       if (op.kind === 'sumproduct') products.add(address(cell))
       if (op.kind === 'index') hasIndex = true
@@ -350,26 +350,51 @@ export class WorkbookSnapshot {
       if (op.kind === 'aggregate') aggregates.add(op.fn.toUpperCase())
       if (op.kind === 'call') functions.set(op.name.toUpperCase(), { module: op.module, name: op.name })
     }
+    const tableCells = cells.filter(c => c.template !== undefined).length
+    // A column of line items and a horizontal dashboard compact in
+    // different directions. Choose the shorter exact list on each sheet.
+    const tableSpans = (items: Address[]) => {
+      const bySheet = new Map<number, Address[]>()
+      for (const item of items) {
+        if (!bySheet.has(item.sheet)) bySheet.set(item.sheet, [])
+        bySheet.get(item.sheet)!.push(item)
+      }
+      return [...bySheet.values()].flatMap(compact)
+    }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
-      subtotalGroups: [...subtotalGroups.values()], calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
+      tableCells, subtotalGroups: [...subtotalGroups.values()], calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
       filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
       addresses: cells.map(({ cell }) => address(cell)),
+      updateSpans: tableCells ? tableSpans(cells.map(c => c.cell)) : undefined,
       summaries: [...summaries],
-      rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: [...cells] })),
+      rounding: [...rounding].map(([fn, cells]) => ({ fn, cells: tableCells ? tableSpans([...cells]) : [...cells].map(address) })),
       inputs: [...inputs], references, products: [...products], aggregates: [...aggregates], lookups: [...lookups], hasIndex, xlookups, hasTextLookup, textKeys: [...textKeys],
       tableInputs: tableInputs.map(({ name, column, first, last }) =>
         name + '[' + column + '] (' + address(first) + (first.row === last.row ? '' : ':' + local(last)) + ')'),
       functions: [...functions.values()],
       encode(w: Wire) {
+        if (tableCells) w.write(TABLE_BATCH)
         w.write(cells.length)
         if (outputs) {
           w.write(outputs.length)
           for (const index of outputs) w.write(index)
         }
-        for (const { ops } of cells) {
+        for (const [index, { ops, template }] of cells.entries()) {
+          if (template !== undefined) {
+            w.write(0)
+            w.write(template)
+            if (template !== index) {
+              // The worker reuses the operators and reads fresh operands.
+              for (const op of ops) {
+                if (op.kind === 'number') w.scalar(op.value)
+                if (op.kind === 'ref') w.write(op.index)
+              }
+              continue
+            }
+          }
           w.write(ops.length)
           for (const op of ops) {
             switch (op.kind) {

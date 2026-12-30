@@ -40,6 +40,10 @@ export const DEPENDENT = 3
 // Like DEPENDENT, with a count and sorted zero-based output indexes
 // between the formula count and the first postfix stream.
 export const BATCH = 4
+// Before the batch cell count. Older workers reject this as oversized.
+// Only verified table arithmetic gets a separate, bounded row budget.
+export const TABLE_BATCH = 0x524f5731
+export const rowLimits = { cells: 300, ops: 4096, rounds: 256 } as const
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
 // Manually hidden rows are refused at workbook admission. Both code
