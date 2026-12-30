@@ -291,7 +291,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
           {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
-          {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}. Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.</p>}
+          {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}.
+            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range{chain.largeSubtotals.length ? ' after excluding hidden rows from calculated table fields' : ''}.</p>}
+          {chain.largeSubtotals.map(({ range, included, total }) => <p key={range}>SUBTOTAL uses {included.toLocaleString('en-US')} visible cells
+            {' '}out of {total.toLocaleString('en-US')} in {addressList([range])}.</p>)}
           {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.
             {chain.subtotalGroups.map((group, i) => <p key={i}>SUBTOTAL ranges in order: {addressList(group)}.</p>)}
           </div>}

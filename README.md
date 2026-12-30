@@ -1277,7 +1277,7 @@ Sub AdjustOrders()
 End Sub
 ```
 
-Each rectangle can span up to 4,096 cells. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
+Sort and ordinary AutoFilter rectangles can span up to 4,096 cells. AutoFilter also accepts the exact rectangle of a verified table with up to 1,000 data rows and 8,192 cells including its header. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
 
 Use [numeric or blank criteria](validation/vba-native/2026-12-29/V21.md) to select unpaid orders from 100 up to, but excluding, 500. Here column B is blank when payment is pending. Use `"<>"` instead to select nonblank entries.
 
@@ -1483,7 +1483,7 @@ Reviewing `=SUBTOTAL(109,Orders[Tax])` recalculates Gross and Net before Tax, ev
 
 For larger invoices, enter the dashboard outputs, for example `A1:F1`, then select **Review batch**. A filtered batch with at least two outputs can recalculate up to 750 visible table cells, including shared prerequisites. That fits 250 orders with Gross, Net and Tax. Table arithmetic has its own budget of 4,096 operations and 500 ROUND calls.
 
-Dashboard formulas and range expansion use the usual chain limits. When every range in a SUBTOTAL uses verified calculated fields, the batch can omit hidden rows from the calculation request. The review still shows the full ranges. Each range must fit 1,024 positions before filtering, and the AutoFilter rectangle is limited to 4,096 cells including headers. Single-formula reviews keep the usual limits. Check the [invoice comparisons](validation/vba-native/2026-12-30/V35.md).
+Dashboard formulas and range expansion use the usual chain limits. When every range in a SUBTOTAL uses verified calculated fields, the batch can omit hidden rows from the calculation request. The review still shows the full ranges. For example, when 250 of 1,000 orders are visible, a two-column Net and Tax subtotal sends 500 cells out of 2,000. The batch review shows both counts. This exception requires a verified table with at most 1,000 data rows and up to 1,024 visible cells per range. Single-formula reviews, mixed fields and selections with no visible rows still count the full rectangle toward 1,024. See the [invoice comparisons](validation/vba-native/2026-12-30/V37.md).
 
 **Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
 

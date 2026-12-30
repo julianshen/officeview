@@ -43,9 +43,9 @@ function replay(extended: boolean) {
   assert.equal(digest(bytes), '053423932d7e8240d247d5470822b28b3fbf55289809dd71f8b498905ef4a16b')
   return JSON.parse(bytes.toString())
 }
-// A V35 replay includes all eight earlier controls, while a capture
+// A large replay includes all eight earlier controls, while a capture
 // opens only the workbook sizes explicitly selected on the command line.
-const comparisons = []
+const comparisons: (ReturnType<typeof expected> & { scale: InvoiceScale })[] = []
 for (const extended of large && !capture ? [false, true] : [large]) {
   const records = capture ? [] : replay(extended)
   let i = 0
@@ -68,23 +68,23 @@ for (const extended of large && !capture ? [false, true] : [large]) {
       assert.match(savedSha256, /^[0-9a-f]{64}$/)
       assert.deepEqual(observed, { ...identity, ...expected(scale, filtered) })
       console.log({ ...identity, excel, ...(extended ? { elapsedMs } : {}), results: observed.results })
-      if (filtered && (large ? scale[0] <= 500 : scale[1] <= 100)) comparisons.push(observed)
+      if (filtered && (large || scale[1] <= 100)) comparisons.push(observed)
     }
   }
   assert.equal(records.length, i)
   if (capture) writeFileSync(capture, JSON.stringify(records) + '\n', {flag:'wx',mode:0o600})
 }
 
-if (!capture) {
-  const bytes = readFileSync(viewerPath || dir + (large ? 'visible-invoices.json' : 'scale-viewer.json'))
-  if (!viewerPath) assert.equal(digest(bytes), large
-    ? 'b8f57f5691ed65dc3256d68f40108f8ff7a6ef149a7171543f503ed43dbaae12'
-    : '76635d4b4d6ad49e0d9f67e211cf8c34e781ac5a18ebce4f0e3e21fde5f47984')
+function compareViewer(file: string, hash?: string, maxRows = Infinity) {
+  const bytes = readFileSync(file)
+  if (hash) assert.equal(digest(bytes), hash)
   const viewer = JSON.parse(bytes.toString())
   assert.match(viewer.workerSha256, /^[0-9a-f]{64}$/)
-  let index = 0, lineValues = 0
-  for (const record of comparisons) {
-    const { scale, visible, lines, results, elapsedMs } = viewer.cases[index++]
+  const controls = comparisons.filter(record => record.scale[0] <= maxRows)
+  assert.equal(viewer.cases.length, controls.length, 'Unexpected number of invoice cases in ' + file)
+  let lineValues = 0
+  for (const [index, record] of controls.entries()) {
+    const { scale, visible, lines, results, elapsedMs } = viewer.cases[index]
     assert.deepEqual(scale, record.scale)
     assert.deepEqual(visible, record.visible)
     assert.deepEqual(lines, record.visible.flatMap((row: number) =>
@@ -93,6 +93,15 @@ if (!capture) {
     assert.ok(Number.isFinite(elapsedMs) && elapsedMs >= 0)
     lineValues += lines.length
   }
-  assert.equal(viewer.cases.length, index)
-  console.log({ browser: viewer.browser, lineValues, dashboardValues: 6 * index, nativeVba: 'pending' })
+  console.log({ file, browser: viewer.browser, lineValues, dashboardValues: 6 * controls.length, nativeVba: 'pending' })
+}
+
+if (viewerPath) compareViewer(viewerPath)
+else if (!capture && large) {
+  // The V35 recording ends at 500 orders. Require all eleven filtered
+  // controls for current recordings, including the 1,000-order table.
+  compareViewer(dir + 'visible-invoices.json', 'b8f57f5691ed65dc3256d68f40108f8ff7a6ef149a7171543f503ed43dbaae12', 500)
+  compareViewer(dir + 'large-viewer.json', '0436ea80cf09d6c38c377e08a3ea65b2c8028a9d543865ab75c9bb4054c58cd9')
+} else if (!capture) {
+  compareViewer(dir + 'scale-viewer.json', '76635d4b4d6ad49e0d9f67e211cf8c34e781ac5a18ebce4f0e3e21fde5f47984')
 }

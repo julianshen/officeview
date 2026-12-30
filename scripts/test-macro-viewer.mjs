@@ -638,7 +638,7 @@ try {
 
   const scales = JSON.parse(readFileSync('validation/vba-native/2026-12-30/scale-excel.json', 'utf8'))
   const large = JSON.parse(readFileSync('validation/vba-native/2026-12-30/large-excel.json', 'utf8'))
-  scales.push(...large.filter(record => record.filtered), { scale: [251,251] })
+  scales.push(...large.filter(record => record.filtered), { scale: [251,251] }, { scale: [1001,250] })
   const scaleEvidence = []
   for (const { scale, results, visible, lines } of scales) {
     const [size, count] = scale
@@ -646,7 +646,7 @@ try {
     await switchTo(id)
     await button('Review macro for Invoice').click()
     await button('Run once').click()
-    if (size === 1000) {
+    if (size > 1000) {
       // The over-limit filter must discard the earlier price edit too.
       await macroBar.getByRole('status').filter({ hasText: 'MacroLimitError (range elements, module 1,' }).waitFor()
       assert.equal(await button('Clear filter').count(), 0)
@@ -658,7 +658,7 @@ try {
     await button('Clear filter').waitFor()
     await showSheet('Dashboard', 'A1, value -41')
     const first = requests.length
-    if (size === 100 || size === 500) {
+    if (size === 100 || size === 500 || size === 1000) {
       // No earlier cell can publish, even when the final output fails.
       await targets.fill('A1:G1')
       await button('Review batch').click()
@@ -693,12 +693,13 @@ try {
       await checkCells(id, staleDashboard)
       assert.equal(requests.length, prior)
       assert.deepEqual((await observedView()).changed, [{sheet:'Data', address:'B2'}])
-      console.log('Verified table limit', id)
+      console.log('Verified review limit', id)
       continue
     }
     const review = await macroBar.innerText()
     assert.ok(review.includes(count + ' of ' + size + ' data rows on Data') &&
       review.includes(3 * count + ' visible calculated cells') && review.includes('No VBA source is sent'), review)
+    if (size === 1000) assert.ok(review.includes("500 visible cells out of 2,000 in 'Data'!G2:H1001"), review)
     const before = (await observedView()).seq
     const start = performance.now()
     await button('Recalculate once').click()

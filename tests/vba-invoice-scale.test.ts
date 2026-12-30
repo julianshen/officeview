@@ -24,13 +24,13 @@ async function filtered(scale: InvoiceScale, badRow?: number) {
 for (const scale of browserInvoices) {
   const [size, visible] = scale
   it('reviews the six outputs for ' + visible + ' visible orders out of ' + size, async () => {
-    if (size === 1000) {
-      // The filter alone exceeds the 4,096-cell rectangle budget.
+    if (size > 1000) {
       await expect(filtered(scale)).rejects.toThrow('MacroProtectionError')
       return
     }
     const { snapshot, overlay } = await filtered(scale)
     const review = () => snapshot.reviewBatch(1,'A1:F1',overlay)
+    expect(snapshot.filter(overlay)?.hidden).toHaveLength(size - visible)
     if (visible > 250) {
       expect(review).toThrow('MacroLimitError (table cells)')
     } else {
@@ -38,6 +38,11 @@ for (const scale of browserInvoices) {
       expect(plan.tableCells).toBe(visible * 3)
       expect(plan.filtered).toMatchObject({visible, total:size})
       expect(plan.addresses).toHaveLength(visible * 3 + 6)
+      if (size === 1000) {
+        expect(plan.largeSubtotals).toEqual([{ range: "'Data'!G2:H1001", included: 500, total: 2000 }])
+        expect(plan.addresses).toContain("'Data'!H998")
+        expect(plan.addresses).not.toContain("'Data'!H1001")
+      }
     }
     expect(overlay.size).toBe(1)
   })
@@ -61,7 +66,7 @@ it('binds row values again while sending only one copy of each expression', asyn
 })
 
 it('keeps a filtered overlay intact on a bad last result or trailing data', async () => {
-  const { snapshot, overlay } = await filtered([500,250])
+  const { snapshot, overlay } = await filtered([1000,250])
   const plan = snapshot.reviewBatch(1, 'A1:F1', overlay)
   for (const bad of ['last', 'trailing', 'short']) {
     const w = new Wire(new Uint8Array(16384))
@@ -72,7 +77,7 @@ it('keeps a filtered overlay intact on a bad last result or trailing data', asyn
     w.finish()
     expect(() => plan.accept(new Wire(w.bytes,true))).toThrow()
     expect([...overlay.keys()]).toEqual(['0/1/1'])
-    expect(snapshot.filter(overlay)?.hidden).toHaveLength(250)
+    expect(snapshot.filter(overlay)?.hidden).toHaveLength(750)
   }
 })
 
@@ -83,12 +88,12 @@ it('keeps ordinary limits for a single formula and admits its reviewed batch', a
 })
 
 it('validates the final visible tax input anew and never reads the same hidden input', async () => {
-  const all = await filtered([250,250],250)
+  const all = await filtered([1000,250],997)
   expect(() => all.snapshot.reviewBatch(1,'A1:F1',all.overlay)).toThrow('calculated input')
   expect(all.overlay.size).toBe(2)
-  const sparse = await filtered([500,250],500)
+  const sparse = await filtered([1000,250],1000)
   const plan = sparse.snapshot.reviewBatch(1,'A1:F1',sparse.overlay)
   expect(plan.tableCells).toBe(750)
   expect(plan.edited).toEqual(["'Data'!B2"])
-  expect(plan.addresses).not.toContain("'Data'!H501")
+  expect(plan.addresses).not.toContain("'Data'!H1001")
 })

@@ -11,6 +11,14 @@ export const SORT_UNSAFE = 64
 // doesn't know TABLE_ROWS_ONLY rejects the count as an oversized snapshot.
 export const ROW_OPERATIONS_DISABLED = 0x80000000
 export const TABLE_ROWS_ONLY = 0x40000000
+// Only an exact, verified table may use the larger rectangle. The header
+// consumes area but has no exclusion state and cannot be hidden.
+export const filterLimits = { cells: 4096, tableCells: 8192, tableRows: 1000 } as const
+export function filterFits(bodyRows: number, width: number, table: boolean) {
+  const area = (bodyRows + 1) * width
+  return area <= filterLimits.cells || (table && bodyRows <= filterLimits.tableRows && area <= filterLimits.tableCells)
+}
+
 export const sheetCellCount = (word: number) => word & ~(ROW_OPERATIONS_DISABLED | TABLE_ROWS_ONLY)
 export const CURRENCY_CELL = 32
 export const DEFAULT_CURRENCY = 1 << 17

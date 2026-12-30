@@ -8,7 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -310,6 +310,7 @@ export class WorkbookSnapshot {
     const references = compact(externalInputs)
     const inputs = new Set<string>(), lookups = new Set<string>(), textKeys = new Set<string>()
     const rangeOrder: string[] = []
+    const largeSubtotals = new Map<string, { range: string; included: number; total: number }>()
     const subtotalGroups = new Map<string, string[]>()
     const summaries = new Set<string>(), subtotals = new Set<string>()
     const rounding = new Map<string, Set<Address>>()
@@ -323,6 +324,12 @@ export class WorkbookSnapshot {
         const label = local(op.first) === local(op.last) ? first : first + ':' + local(op.last)
         inputs.add(label)
         rangeOrder.push(label)
+        if (op.visibleRows !== undefined) {
+          const width = op.last.col - op.first.col + 1
+          const total = (op.last.row - op.first.row + 1) * width
+          if (total > chainLimits.rangeCells)
+            largeSubtotals.set(label, { range: label, included: op.visibleRows * width, total })
+        }
       }
       if (op.kind === 'lookupText') {
         hasTextLookup = true
@@ -363,6 +370,7 @@ export class WorkbookSnapshot {
     }
     const binary = { '*': ChainOp.Multiply, '/': ChainOp.Divide, neg: ChainOp.Negate }
     return {
+      largeSubtotals: [...largeSubtotals.values()],
       tableCells, subtotalGroups: [...subtotalGroups.values()], calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
       filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
         total: filter.bottom - filter.top },
@@ -578,7 +586,7 @@ export class WorkbookSnapshot {
       const sheet = w.uint(), top = w.uint(), left = w.uint(), bottom = w.uint(), right = w.uint(), count = w.uint()
       requireValid(this.doc.sheets[sheet] &&
         isValidCoordinate(top, left) && isValidCoordinate(bottom, right) && top < bottom && left <= right &&
-        (bottom - top + 1) * (right - left + 1) <= 4096 && count <= bottom - top)
+        filterFits(bottom - top, right - left + 1, true) && count <= bottom - top)
       const hidden: number[] = []
       for (let i = 0; i < count; i++) {
         const row = w.uint()
@@ -596,7 +604,7 @@ export class WorkbookSnapshot {
       // filter using stale dimensions from before the procedure ran.
       const { sheet, top, left, bottom, right } = filter
       const policy = this.rowPolicy(sheet, tables)
-      requireValid(policy === 0 || (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
+      requireValid(policy === 0 ? filterFits(bottom - top, right - left + 1, false) : (policy === TABLE_ROWS_ONLY && tables.some(({ first, last }) =>
         first.sheet === sheet && first.row === top && first.col === left && last.row === bottom && last.col === right)))
       this.filters.set(next, { ...filter, before: next })
     }
