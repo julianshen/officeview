@@ -1,12 +1,11 @@
 /** Every layout and paint of a file runs with that file's default Asian font, whichever job draws it. */
 import { readFileSync } from 'node:fs'
-import JSZip from 'jszip'
 import ts from 'typescript'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { drawsCjk, serverBackend } from '../src/backend'
 import { Pool } from '../src/pool'
 import { DocumentHost, DRAWING_JOBS, layoutFingerprint, type MarkSpec } from '../src/render'
-import { cjkDocx, cjkPptx, cjkXlsx } from './fixtures/cjk-files'
+import { cjkDocx, cjkNotes, cjkPptx, cjkXlsx, noteRun as run } from './fixtures/cjk-files'
 import { recordTextCalls } from './fixtures/text-calls'
 
 const { calls, stop } = recordTextCalls()
@@ -191,15 +190,6 @@ it('every public method of the host either draws in its file’s scope or is lis
 })
 
 describe('speaker notes', () => {
-  const run = (text: string, lang?: string) => `<a:r><a:rPr${lang ? ` lang="${lang}"` : ''}/><a:t>${text}</a:t></a:r>`
-  async function noted(runs: string): Promise<Uint8Array> {
-    const z = await JSZip.loadAsync(await cjkPptx({ lines: [] })), rels = 'ppt/slides/_rels/slide1.xml.rels'
-    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-    z.file(rels, (await z.file(rels)!.async('string')).replace('</Relationships>', `<Relationship Id="rNotes" Type="${R}/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`))
-    z.file('ppt/notesSlides/notesSlide1.xml', `<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="N"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p>${runs}</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`)
-    z.file('[Content_Types].xml', (await z.file('[Content_Types].xml')!.async('string')).replace('</Types>', '<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/></Types>'))
-    return z.generateAsync({ type: 'uint8array' })
-  }
   it.each([
     ['their own language', run('直接', 'zh-TW'), 'zh-TW'],
     ['the language of most of their Asian text', run('A long English opening', 'ko-KR') + run('直', 'zh-CN') + run('直接直接', 'ja-JP'), 'ja-JP'],
@@ -209,7 +199,7 @@ describe('speaker notes', () => {
     ['the server’s, when they name none', run('直接', 'en-US'), 'ko-KR'],
   ])('are measured and drawn in %s, and the mark is not', async (_n, runs, lang) => {
     setLang('ko_KR.UTF-8')
-    const host = new DocumentHost(), { docKey } = await host.open('n', await noted(runs), 'full')
+    const host = new DocumentHost(), { docKey } = await host.open('n', await cjkNotes(runs), 'full')
     calls.length = 0
     await host.notes(docKey, { unitIndex: 0, scale: 1, draw: true, mark: { kind: 'viewer', text: '山田' } })
     expect(langs('直')).toEqual(both(lang))

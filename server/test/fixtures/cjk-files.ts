@@ -68,3 +68,14 @@ export async function cjkPptx(o: { lines: ReadonlyArray<Line & { lang?: string }
   z.file(part, changed)
   return z.generateAsync({ type: 'uint8array' })
 }
+
+/** A run of speaker notes, with its language. */
+export const noteRun = (text: string, lang?: string) => `<a:r><a:rPr${lang ? ` lang="${lang}"` : ''}/><a:t>${text}</a:t></a:r>`
+/** A deck of one empty slide whose speaker notes are one paragraph of these runs. */
+export async function cjkNotes(runs: string): Promise<Uint8Array> {
+  const z = await JSZip.loadAsync(await cjkPptx({ lines: [] })), rels = 'ppt/slides/_rels/slide1.xml.rels'
+  z.file(rels, (await z.file(rels)!.async('string')).replace('</Relationships>', `<Relationship Id="rNotes" Type="${REL}/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>`))
+  z.file('ppt/notesSlides/notesSlide1.xml', `<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="N"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p>${runs}</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`)
+  z.file('[Content_Types].xml', (await z.file('[Content_Types].xml')!.async('string')).replace('</Types>', `<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="${MAIN}presentationml.notesSlide+xml"/></Types>`))
+  return z.generateAsync({ type: 'uint8array' })
+}

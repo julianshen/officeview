@@ -10,8 +10,8 @@ import { join } from 'node:path'
 import { NOTO, type CjkLanguage } from '../src/cjk-fonts'
 import { loadPack, pinFontString } from '../src/fonts'
 import { DocumentHost } from '../src/render'
-import { cjkDocx, cjkPptx, cjkXlsx } from './fixtures/cjk-files'
-import { recordTextCalls } from './fixtures/text-calls'
+import { cjkDocx, cjkNotes, cjkPptx, cjkXlsx, noteRun } from './fixtures/cjk-files'
+import { recordTextCalls, type TextCall } from './fixtures/text-calls'
 
 const DIR = '/usr/share/fonts/opentype/noto'
 const REGIONS: Record<CjkLanguage, string> = { 'zh-CN': 'SC', 'zh-TW': 'TC', 'zh-HK': 'HK', 'ja-JP': 'JP', 'ko-KR': 'KR' }
@@ -107,18 +107,87 @@ describe.skipIf(process.env.OV_CJK_REQUIRED !== '1')('glyphs drawn with Noto CJK
   }
   const lines = (language: CjkLanguage) => [{ font: FONTS[language].serif, text: '甲', lang: 'en-US' }, { font: FONTS[language].sans, text: '乙', lang: 'en-US' }, { font: 'Calibri', text: '丙', lang: language }]
 
-  for (const [job, run] of Object.entries(JOBS)) it.each(LANGUAGES)(`${job}: %s`, async (language) => {
-    const host = new DocumentHost(), { calls, stop } = recordTextCalls()
-    try { await run(language, host) } finally { stop() }
-    const handed = (ch: string) => {
-      const found = [...new Map(calls.filter((c) => c.method !== 'measureText' && c.text.includes(ch)).map((c) => [`${familiesOf(c.font)}|${c.lang}`, c])).values()]
+  /** Runs a job; the result gives, for each font and language that painted text holding `ch`, what they draw. */
+  async function textOf(job: (host: DocumentHost) => Promise<unknown>) {
+    const { calls, stop } = recordTextCalls()
+    try { await job(new DocumentHost()) } finally { stop() }
+    return (ch: string, sample: readonly string[] = SAMPLE) => {
+      const found = [...new Map(calls.filter((c) => c.method !== 'measureText' && c.text.includes(ch)).map((c): [string, TextCall] => [`${familiesOf(c.font)}|${c.lang}`, c])).values()]
       expect(found.length).toBeGreaterThan(0)
-      return found.map((c) => SAMPLE.map((s) => draw(familiesOf(c.font), c.lang, s)))
+      return found.map((c) => sample.map((s) => draw(familiesOf(c.font), c.lang, s)))
     }
+  }
+  /** The region's shapes, in either style: for text whose font says nothing about style. */
+  const inRegion = (drawn: string[][], language: CjkLanguage) => { for (const d of drawn) expect([reference.serif[language], reference.sans[language]]).toContainEqual(d) }
+  /** Another region than `language`, so that a test cannot pass by following the wrong one. */
+  const otherThan = (language: CjkLanguage) => LANGUAGES[(LANGUAGES.indexOf(language) + 1) % LANGUAGES.length]!
+  /** Runs `job` as on a server of this language. */
+  async function onServer<T>(language: CjkLanguage, job: () => Promise<T>): Promise<T> {
+    const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL }
+    process.env.LANG = `${language.replace('-', '_')}.UTF-8`; delete process.env.LC_ALL
+    try { return await job() } finally { for (const k of ['LANG', 'LC_ALL'] as const) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }
+  }
+
+  for (const [job, run] of Object.entries(JOBS)) it.each(LANGUAGES)(`${job}: %s`, async (language) => {
+    const handed = await textOf((host) => run(language, host))
     for (const drawn of handed('甲')) expect(drawn).toEqual(reference.serif[language])
     for (const drawn of handed('乙')) expect(drawn).toEqual(reference.sans[language])
-    // Text whose font says nothing about style is drawn in the host's fallback: the region must be right, in one style or the other.
-    for (const drawn of handed('丙')) expect([reference.serif[language], reference.sans[language]]).toContainEqual(drawn)
+    inRegion(handed('丙'), language)
+  })
+
+  const viewer = { kind: 'viewer', text: '甲' } as const
+  it.each(LANGUAGES)('a viewer’s name is drawn in the server’s region, whatever the file’s: %s', async (language) => {
+    const file = otherThan(language), text = [{ font: FONTS[file].serif, text: '乙' }], defaultFont = FONTS[file].serif
+    const page = await onServer(language, () => textOf(async (host) => host.render((await host.open('w', await cjkDocx({ lines: text, defaultFont }), 'visible-only')).docKey, { ...unit, mark: viewer })))
+    const tile = await onServer(language, () => textOf(async (host) => {
+      const { docKey } = await host.open('t', await cjkXlsx({ lines: text, defaultFont }), 'visible-only', { sheetMode: 'tiles' })
+      await host.renderTile(docKey, { sheetIndex: 0, viewGen: 0, zoomStep: 3, dpr: 1, palette: 'light', col: 0, row: 0, mark: viewer, clock })
+    }))
+    for (const handed of [page, tile]) {
+      inRegion(handed('甲'), language)
+      for (const drawn of handed('乙')) expect(drawn).toEqual(reference.serif[file])
+    }
+  })
+
+  it('a viewer’s name leaves an English page as commands; Asian text on the page makes it an image', async () => {
+    const sent = async (text: string) => {
+      const host = new DocumentHost(), { docKey } = await host.open(text, await cjkDocx({ lines: [{ font: 'Calibri', text }] }), 'visible-only')
+      const r = host.render(docKey, { ...unit, mark: viewer, projection: 'commands' })
+      return r.kind === 'raster' ? [r.kind, r.fallback] : [r.kind]
+    }
+    expect(await sent('Direct')).toEqual(['commands'])
+    expect(await sent('直接')).toEqual(['raster', 'face-missing'])
+  })
+
+  it.each(LANGUAGES)('speaker notes in %s, and the viewer’s name on them in the server’s region', async (language) => {
+    const server = otherThan(language), bytes = await cjkNotes(noteRun('A long English opening', 'en-US') + noteRun('丙', server) + noteRun('乙乙', language))
+    const handed = await onServer(server, () => textOf(async (host) => host.notes((await host.open('n', bytes, 'full')).docKey, { unitIndex: 0, scale: 1, draw: true, mark: viewer })))
+    inRegion(handed('乙'), language)
+    inRegion(handed('甲'), server)
+  })
+
+  /** Slides in German and Serbian. `甲` serif, `乙` sans, `丙` in Calibri, which leaves the region to the server. */
+  const mixed = (language: CjkLanguage) => cjkPptx({ lines: [
+    { font: FONTS[language].serif, text: 'Wort甲', lang: 'de-DE' }, { font: FONTS[language].sans, text: '乙', lang: 'sr-RS' },
+    { font: 'Calibri', text: '丙', lang: 'de-DE' }, { font: FONTS[language].serif, text: 'б', lang: 'sr-RS' },
+  ] })
+  const SLIDES: Record<string, (host: DocumentHost, docKey: string) => unknown> = {
+    slide: (host, docKey) => host.render(docKey, unit),
+    slideshow: async (host, docKey) => {
+      const plan = await host.showPlan(docKey, { unitIndex: 0, scale: 1, motion: 'full', mark, strictMarks: false })
+      if ('refused' in plan) throw new Error(plan.refused)
+    },
+  }
+  for (const [name, run] of Object.entries(SLIDES)) it.each(LANGUAGES)(`Asian text in a German or Serbian ${name}, and Serbian letters: %s`, async (language) => {
+    const server = otherThan(language), bytes = await mixed(language)
+    const handed = await onServer(server, () => textOf(async (host) => run(host, (await host.open('m', bytes, 'visible-only')).docKey)))
+    for (const drawn of handed('甲')) expect(drawn).toEqual(reference.serif[language])
+    for (const drawn of handed('乙')) expect(drawn).toEqual(reference.sans[language])
+    inRegion(handed('丙'), server)
+    // Carlito, which stands in for Calibri, has a Serbian form of this letter.
+    const serbian = draw('"Carlito"', 'sr-RS', 'б')
+    expect(draw('"Carlito"', server, 'б')).not.toBe(serbian)
+    for (const [drawn] of handed('б', ['б'])) expect(drawn).toBe(serbian)
   })
 
   it('Latin letters in an Asian font keep the font they had', () => {
