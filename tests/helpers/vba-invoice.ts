@@ -1,10 +1,12 @@
 import JSZip from 'jszip'
 import { buildVbaCase, VBA_CASES, type CellValue } from './vba-cases'
-import { dashboard, fields, headers, rows } from './vba-invoice-layout'
+import { fields, headers, invoiceLayout, type InvoiceScale } from './vba-invoice-layout'
 
 // Use the Excel control's formulas but seed every calculation with a stale
 // answer. The confirmed button corrects the first price before filtering.
-export async function invoiceOrders() {
+export async function invoiceOrders(scale?: InvoiceScale) {
+  const { rows, dashboard } = invoiceLayout(scale)
+  const extent = 'A1:H' + (rows.length + 1)
   const input: Record<string, CellValue> = {}, formulas: Record<string, string> = {}
   headers.forEach((name, i) => { input['ABCDEFGH'[i] + '1'] = name })
   rows.forEach((line, i) => {
@@ -33,8 +35,8 @@ export async function invoiceOrders() {
     return '<tableColumn id="' + (i + 1) + '" name="' + name + '">' +
       (formula ? '<calculatedColumnFormula>' + formula + '</calculatedColumnFormula>' : '') + '</tableColumn>'
   })
-  zip.file('xl/tables/table1.xml', '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="A1:H6" totalsRowShown="0">' +
-    '<autoFilter ref="A1:H6"/><tableColumns count="8">' + columns.join('') + '</tableColumns></table>',
+  zip.file('xl/tables/table1.xml', '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Orders" displayName="Orders" ref="' + extent + '" totalsRowShown="0">' +
+    '<autoFilter ref="' + extent + '"/><tableColumns count="8">' + columns.join('') + '</tableColumns></table>',
   { date: new Date(Date.UTC(2026, 0, 1)) })
   return zip.generateAsync({type: 'uint8array'})
 }

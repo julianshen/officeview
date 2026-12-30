@@ -20,3 +20,22 @@ export const dashboard = {
   E1: 'ROUND(SUBTOTAL(109,Data!G2:H6),2)',
   F1: 'SUBTOTAL(102,Orders[Tax])',
 }
+
+export const invoiceScales = [
+  [11,11], [12,12], [50,50], [100,100], [101,101], [250,250], [250,100], [250,4],
+] as const
+export type InvoiceScale = typeof invoiceScales[number]
+
+export function invoiceLayout(scale?: InvoiceScale) {
+  if (!scale) return { rows, dashboard }
+  const [size, visible] = scale
+  // Spread hidden rows through the body. Keep the first row visible for
+  // the price correction and vary the amounts to expose row mix-ups.
+  const lines = Array.from({ length: size }, (_, i) => {
+    const status = Math.ceil((i + 1) * visible / size) > Math.ceil(i * visible / size) ? 'Unpaid' : 'Paid'
+    const [, price, quantity, discount, tax] = rows[i % rows.length]
+    const delta = i % rows.length === 1 ? Math.floor(i / rows.length) / 4 : 0
+    return [status, Number(price) + delta, quantity, discount, tax]
+  })
+  return { rows: lines, dashboard: { ...dashboard, E1: 'ROUND(SUBTOTAL(109,Data!G2:H' + (size + 1) + '),2)' } }
+}

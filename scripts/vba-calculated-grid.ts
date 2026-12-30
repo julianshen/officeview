@@ -44,20 +44,21 @@ function orders(multi: boolean) {
     rowCount: rows.length,
   }
 }
-function invoices() {
+function invoices(scale?: invoice.InvoiceScale) {
+  const layout = invoice.invoiceLayout(scale)
   const Data: GridCell[] = invoice.headers.map((literal, i) => ({ ref: 'ABCDEFGH'[i] + '1', literal }))
   Data.push({ ref: 'Z1', formula: '37+5' })
-  invoice.rows.forEach((line, i) => {
+  layout.rows.forEach((line, i) => {
     line.forEach((literal, j) => Data.push({ ref: 'ABCDE'[j] + (i + 2), literal }))
     invoice.fields.forEach((formula, j) => Data.push({ ref: 'FGH'[j] + (i + 2), formula }))
   })
-  const Dashboard = Object.entries(invoice.dashboard).map(([ref, formula]) => ({ ref, formula }))
-  return { sheets: { Data, Dashboard }, headers: invoice.headers, extent: 'A1:H6',
-    formulas: new Map(invoice.fields.map((formula, i) => [5 + i, formula])), rowCount: invoice.rows.length }
+  const Dashboard = Object.entries(layout.dashboard).map(([ref, formula]) => ({ ref, formula }))
+  return { sheets: { Data, Dashboard }, headers: invoice.headers, extent: 'A1:H' + (layout.rows.length + 1),
+    formulas: new Map(invoice.fields.map((formula, i) => [5 + i, formula])), rowCount: layout.rows.length }
 }
 
 export const calculatedBook = (multi = false) => build(orders(multi))
-export const invoiceBook = () => build(invoices())
+export const invoiceBook = (scale?: invoice.InvoiceScale) => build(invoices(scale))
 type Layout = ReturnType<typeof orders> | ReturnType<typeof invoices>
 
 async function build({ sheets, extent, headers, formulas }: Layout) {
@@ -82,7 +83,7 @@ export async function readCalculated(bytes: Uint8Array, saved: boolean, multi = 
   const { visible, lines: products, results } = await readTable(orders(multi), bytes, saved)
   return { visible, products, results }
 }
-export const readInvoice = (bytes: Uint8Array, saved: boolean) => readTable(invoices(), bytes, saved)
+export const readInvoice = (bytes: Uint8Array, saved: boolean, scale?: invoice.InvoiceScale) => readTable(invoices(scale), bytes, saved)
 
 async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout, bytes: Uint8Array, saved: boolean) {
   const [lines, results] = await readControlSheets(sheets, bytes, saved)
@@ -96,7 +97,8 @@ async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout
   assert.deepEqual(columns.map(c => getChildren(c, 'calculatedColumnFormula').map(textOf)), headers.map((_, i) => formulas.has(i) ? [formulas.get(i)] : []))
   const hidden = getChildren(getChildren(data, 'sheetData')[0], 'row')
     .filter(row => ['true', '1'].includes(attrs(row).hidden)).map(row => Number(attrs(row).r))
-  assert.deepEqual(hidden, saved ? [3] : [])
+  const paid = sheets.Data.filter(c => c.ref.startsWith('A') && c.literal === 'Paid').map(c => Number(c.ref.slice(1)))
+  assert.deepEqual(hidden, saved ? paid : [])
   const filters = getChildren(t, 'autoFilter')
   assert.equal(filters.length, 1)
   assert.equal(attrs(filters[0]).ref, extent)

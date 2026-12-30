@@ -70,6 +70,7 @@
     "test:macros": "node scripts/test-macro-worker.mjs && node scripts/test-macro-viewer.mjs",
     "test:excel:precision": "bun scripts/test-excel-precision.ts",
     "test:macros:invoice": "bun scripts/test-vba-invoice.ts",
+    "test:macros:scale": "bun scripts/test-vba-invoice-scale.ts",
     "test:macros:multi": "bun scripts/test-vba-multi.ts",
     "test:macros:calculated": "bun scripts/test-vba-calculated.ts",
     "test:macros:dashboard": "bun scripts/test-vba-dashboard.ts",
