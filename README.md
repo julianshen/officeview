@@ -1584,7 +1584,9 @@ Sub ScaleRows()
 End Sub
 ```
 
-Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` read the original source cells before overwriting them, even where the rectangles overlap. Use `.Value2` on the source to copy raw numbers. A single value still fills the destination.
+Use `.Value` for supported date cells or `.Value2` for their numeric serials. You can also declare `Dim data As Variant` in the example above. When a local Variant receives a range's `.Value` or `.Value2` and the procedure indexes it, checks its bounds or uses it as a `For Each` source, the worker treats it as a two-dimensional array throughout that procedure. This includes branches that never run. You can reload it from another rectangle. Use `Dim data() As Variant` if you only copy a rectangle through the variable or need `ReDim` or `Erase`. A single-cell read is a scalar and cannot replace an array.
+
+Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` read the original source cells before overwriting them, even where the rectangles overlap. Use `.Value2` on the source to copy raw numbers. A single value still fills the destination.
 
 Array and rectangle writes require an exact shape match. OfficeView refuses truncation or padding. A transfer can read up to 4,096 cells within the array budget. All writes share the limit of 1,000 distinct cells per run. A protected cell, unsupported value or limit failure cancels the entire action. Dependent formulas can remain stale.
 
