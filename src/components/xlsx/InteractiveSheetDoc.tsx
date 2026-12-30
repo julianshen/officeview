@@ -362,8 +362,7 @@ function loadFailureText(t: T<typeof sheetText>, detail: string, code?: string):
   return t(code === 'quota' || code === 'storage-error' ? 'sheet.loadFailedStorage' : 'sheet.loadFailed', { detail })
 }
 /** The tooltip (and cell description) of a formula a pivot change left stale (Ruling S3-AM, spec §7.5). */
-const STALE_UNSUPPORTED = 'Shows its saved value: it reads a changed pivot table in a way the viewer cannot recalculate.'
-const STALE_OUTDATED = 'May be out of date: it reads a changed pivot table, and recalculating it would take too long.'
+const STALE = { unsupported: 'sheet.pivotCellSaved', outdated: 'sheet.pivotCellOld' } as const
 const MAX_FONT_NOTICE_FAMILIES = 3
 /** How often a controller read prepares a page's CF text scope before it fails. */
 const CONTROLLER_CF_ATTEMPTS = 3
@@ -895,7 +894,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
    * autofit compares with, and they go back to the workbook's when the pivots do. */
   const pivotAutofitChars = useRef(new Map<string, Map<number, number>>()).current
   /** Resizes the changed pivot's columns; returns why it did not, when memory refused it (announced by the caller). */
-  const autofitPivot = (sheetId: string, sheet: XlsxSheet, before: Parameters<typeof PivotUi.pivotAutofitColumns>[0]['before'], after: Parameters<typeof PivotUi.pivotAutofitColumns>[0]['after'], shownChars?: (col: number) => number | undefined): string | undefined => {
+  const autofitPivot = (sheetId: string, sheet: XlsxSheet, before: Parameters<typeof PivotUi.pivotAutofitColumns>[0]['before'], after: Parameters<typeof PivotUi.pivotAutofitColumns>[0]['after'], shownChars?: (col: number) => number | undefined): SheetNotice | undefined => {
     // No laid-out sheet to resize (it is not shown): the change keeps the widths.
     if (!pivotUi || !entries.get(sheetId)) return undefined
     const mdw = sheet.columnMetrics?.maxDigitWidthPx ?? 7, sizes = sizesOf(sheetId)
@@ -920,7 +919,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         userSet: col => sizes.userSet('col', col) })
     } catch (error) {
       if (!(error instanceof AutoFitRefusedError)) throw error
-      return PIVOT_FIT_REFUSED
+      return plain('sheet.pivotFitMemory')
     } finally { mainLedger.release('layout', 'pivot-autofit-measure'); mainLedger.release('canvasText', 'pivot-autofit-measure') }
     if (!widths.size) return undefined
     // Like a resize (codex review T29-5): the geometry for the new sizes is reserved and admitted before it is built,
@@ -935,13 +934,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       unrepresentable = !ok
       return ok
     })
-    if (!candidate) return unrepresentable ? PIVOT_FIT_UNREPRESENTABLE : PIVOT_FIT_REFUSED
+    if (!candidate) return plain(unrepresentable ? 'sheet.pivotFitCannot' : 'sheet.pivotFitMemory')
     for (const col of kept.keys()) if (sizes.set('col', col, kept.get(col)!, 'autofit')) fitted.set(col, widths.get(col)!)
     publishEntry(candidate, sizes.gen)
     return undefined
   }
   /** A resident autofit's refusal, said with the change's own announcement (it is made during the commit). */
-  const autofitNotice = useRef<string | undefined>(undefined)
+  const autofitNotice = useRef<SheetNotice | undefined>(undefined)
   /** Paged commits waiting for their sheet's refreshed pivot display before the autofit (Task 29). */
   // One per pivot, so a second pivot's commit before the refresh does not drop the first's fit (codex review T29-6).
   const pendingPagedFits = useRef<PivotUi.PendingPivotFits<ReturnType<typeof pivotStyleAt>> | null>(null)
@@ -997,7 +996,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       if (!sizes || !cols.length) continue
       if (entries.get(sheetId)) {
         const candidate = admitCandidate(sheetId, sizes.previewWithout('col', cols), null, () => true)
-        if (!candidate) { announce('The pivot table\'s fitted column widths were kept: not enough memory to lay the sheet out again (main memory budget).'); continue }
+        if (!candidate) { announce(plain('sheet.pivotWidthsKept')); continue }
         for (const col of cols) sizes.restore('col', col, undefined)
         publishEntry(candidate, sizes.gen)
         dropTiles(sheetId, null)
@@ -2073,7 +2072,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const [searching, setSearching] = useState(false)
   // The find generation (searchGen) whose search last published a page or failed: the controller's "settled".
   const [settledGeneration, setSettledGeneration] = useState(-1)
-  const [announcement, announce] = useState<SheetNotice | string | null>(null)
+  const [announcement, announce] = useState<SheetNotice | null>(null)
   const queried = statusQueryNotice(remote, typeof announcement === 'string' ? undefined : announcement?.id)
   const [inspection, setInspection] = useState<HiddenCellInspection | undefined>(undefined)
   const inspectHidden = (sheetId: string, target: SourceCell, hiddenReason: HiddenCellInspection['hiddenReason']) =>
@@ -2545,9 +2544,9 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         for (const index of changedSheets) { const id = sheetIds[index]; if (id !== undefined) dropTiles(id, null) }
         if (changedSheets.size) setResidentDrawingGen(generation => generation + 1)
         rerender()
-      }).catch(() => announce('Some charts that depend on this pivot may still show saved values.'))
+      }).catch(() => announce(plain('sheet.pivotChartsSaved')))
       rerender()
-    }).catch(() => announce('Some formulas that depend on this pivot may still show saved values.'))
+    }).catch(() => announce(plain('sheet.pivotFormulasSaved')))
   }
   /** The rectangles pivot definitions cover (their locations), for the sheet-level formula notice. */
   const pivotRectsOf = (defs: readonly import('../../xlsx/pivots/model').PivotTableDefinition[]) => defs.flatMap(def => {
@@ -2622,8 +2621,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (sheet !== sheetIds.indexOf(activeSheetId)) return
     setFieldListPivot(pivot); setFieldListInvoker(invoker ?? null)
   }
-  const pivotHost = useRef({ installPivot, restore: restorePivots, announce, openMenu: (request: PivotUi.PivotMenuRequest) => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList })
-  pivotHost.current = { installPivot, restore: restorePivots, announce: message => { const note = autofitNotice.current; autofitNotice.current = undefined; announce(note ? `${message} ${note}` : message) }, openMenu: request => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList }
+  const pivotHost = useRef({ installPivot, restore: restorePivots, announce: (_message: string) => {}, openMenu: (request: PivotUi.PivotMenuRequest) => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList })
+  pivotHost.current = { installPivot, restore: restorePivots, announce: message => { const note = autofitNotice.current; autofitNotice.current = undefined; if (!pivotUi) return; const said = pivotUi.pivotNotice(message); announce(note ? pivotUi.joinNotices(said, note) : said) }, openMenu: request => setPopup({ kind: 'pivot', request, invoker: request.invoker }), closeMenu: closePopup, openFieldList }
   // Declared before the pivot controller's effect, so on unmount this cleanup runs first (restorePivots reads it).
   const unmounting = useRef(false)
   useEffect(() => { unmounting.current = false; return () => { unmounting.current = true } }, [])
@@ -3066,13 +3065,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const cell = entry ? cellAt(entry, { row, col }) : undefined
     return entry && cell ? presentCell(cell, styleForCell(entry, cell)).text || undefined : undefined
   }
+  const pivotWords = useMemo(() => pivotUi?.pivotWordsIn(textSource), [pivotUi, textSource])
   const pivotNotices = entry ? [...new Set([
-    ...(entry.sheet.diagnostics ?? []).filter(d => d.feature.startsWith('pivot-')).map(d => d.message),
-    ...(pivotController && activePivots ? pivotController.notices(activeIndex, activePivots.length) : []),
-    ...(pagedDependentNoticeSheets.has(activeIndex) || Boolean(activeSheetId && remote?.pivotFormulaNoticeSheets.has(activeSheetId)) ? [remote ? 'Formulas outside this pivot may still show saved values (paged workbook).' : 'Formulas outside this pivot still show saved values (this workbook shows saved formula values only).'] : []),
-    ...(residentDependentNotices.unsupported.has(activeIndex) ? ['Some formulas still show saved values because their pivot reference is unsupported.'] : []),
+    ...(entry.sheet.diagnostics ?? []).filter(d => d.feature.startsWith('pivot-')).map(d => pivotUi ? pivotUi.pivotLoadNotice(d.message).line(t, textSource) : t('sheet.notice', { detail: d.message })),
+    ...(pivotController && activePivots && pivotWords ? pivotController.notices(activeIndex, activePivots.length).map(pivotWords.said) : []),
+    ...(pagedDependentNoticeSheets.has(activeIndex) || Boolean(activeSheetId && remote?.pivotFormulaNoticeSheets.has(activeSheetId)) ? [t(remote ? 'sheet.pivotPaged' : 'sheet.pivotSavedOnly')] : []),
+    ...(residentDependentNotices.unsupported.has(activeIndex) ? [t('sheet.pivotRefSaved')] : []),
     // M-4: over the work budget a reader keeps what it showed, which may be an earlier change's live value.
-    ...(residentDependentNotices.outdated.has(activeIndex) ? ['Some formulas that depend on a pivot may be out of date: recalculating them would take too long.'] : []),
+    ...(residentDependentNotices.outdated.has(activeIndex) ? [t('sheet.pivotOld')] : []),
   ])] : []
 
   // Overlay layer: selection and search highlights in viewport space.
@@ -3316,7 +3316,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   // Every publication re-checks its request token, permission and mount (§10.1).
   const [printPages, setPrintPages] = useState<ReadonlyArray<{ name: string; page: Paintable | null; scale: number; refusedImages: number }> | null>(null)
   const printLease = useRef<PaintableArray | null>(null)
-  const [printPivotNote, setPrintPivotNote] = useState('')
+  const [printPivotNote, setPrintPivotNote] = useState<'sheet.pivotPrintAll' | 'sheet.pivotPrint' | null>(null)
   const printToken = useRef(0)
   const allowPrintRef = useRef(allowPrint)
   allowPrintRef.current = allowPrint
@@ -3351,7 +3351,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     for (const [node, saved] of savedDependentCharts) if (node.content?.kind === 'xlsxChart' && node.content.chart && node.content.chart !== saved) { savedChart.set(node.content.chart, saved); dependentsSaved = true }
     // A pivot chart's saved model (captured before any refill) wins over a dependent refill's snapshot of the same chart.
     for (const { sheet, name, charts } of savedPivotCharts.values()) linkedPivotCharts(doc, sheet, name).forEach((live, k) => { const saved = charts[k]; if (saved && saved !== live) savedChart.set(live, saved) })
-    setPrintPivotNote(dependentsSaved ? 'Printing shows the pivot, and the values that depend on it, as saved.' : changed ? 'Printing shows the pivot as saved.' : '')
+    setPrintPivotNote(dependentsSaved ? 'sheet.pivotPrintAll' : changed ? 'sheet.pivotPrint' : null)
     const printed = changed || savedChart.size || savedCells ? { ...doc, sheets: doc.sheets.map((sheet, index) => {
       const drawings = savedChart.size ? withSavedCharts(sheet.drawings, savedChart) : sheet.drawings
       const savedOfSheet = savedCells?.get(sheet)
@@ -4005,20 +4005,19 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
             </button>
           )}
           {stream ? props.remoteChrome?.toolbar : null}
-          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" lang={interfaceLocale && 'en'} className={`${toolbarBtn} ov:aria-expanded:bg-hover`} aria-expanded={fieldListPivot !== null} onClick={event => {
+          {(activePivots ? activePivots.length > 0 && activePivots.some(def => !def.disableFieldList) : Boolean(remote && remote.layout(activeSheetId).hasPivotDisplay)) ? <button type="button" className={`${toolbarBtn} ov:aria-expanded:bg-hover`} aria-expanded={fieldListPivot !== null} onClick={event => {
             if (fieldListPivot !== null) { setFieldListPivot(null); requestAnimationFrame(() => fieldListInvoker?.focus()) }
             else if (pivotController) void pivotController.showFieldList(activeIndex, selectedFieldListPivot, event.currentTarget)
-          }}>Pivot fields</button> : null}
+          }}>{t('sheet.pivotFields')}</button> : null}
           {activePivotDataCell && pivotController && (
             <button
               type="button"
-              lang={interfaceLocale && 'en'}
               className={toolbarBtn}
               onClick={event => {
                 void pivotController.showValueSettings(activeIndex, activePivotDataCell.pivot, activePivotDataCell.dataIndex, event.currentTarget)
               }}
             >
-              Value field settings…
+              {t('sheet.pivotSettingsMore')}
             </button>
           )}
         </div>
@@ -4063,7 +4062,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
               {...(stream ? streamText ? { positionsOnly: !streamCells, onResize: resizeLine, ...(stream.sortOps ? sortFilterMenus : {}) } : { positionsOnly: true, selectable: false } : {
                 onResize: resizeLine, ...sortFilterMenus,
               })} pendingSortColumn={sortPending?.col ?? null} onNotice={announce}
-              popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? 'Value field settings' : pivotMenuLabel(pivotController, popup.request), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={announce} /> } : undefined
+              popup={popup?.kind === 'pivot' ? pivotUi && pivotController ? { invoker: popup.invoker, close: closePopup, anchor: 'invoker', label: popup.request.kind === 'valueSettings' ? t('sheet.pivotSettings') : pivotMenuLabel(pivotController, popup.request) ?? t('sheet.pivotField'), ...(popup.request.anchor ? { anchorElement: popup.request.anchor } : {}), content: <pivotUi.PivotMenu controller={pivotController} request={popup.request} owner={identity} onClose={closePopup} onNotice={announce} /> } : undefined
                 : popup && controls ? { invoker: popup.invoker, close: closePopup, label: t(popup.kind === 'filter' ? 'sheet.columnFilter' : 'sheet.sort'), content: popup.kind === 'filter' ? <FilterDropdown owner={identity} client={controls.client} applied={entry.view.filter} appliedSort={entry.view.sort} col={popup.col} invoker={popup.invoker} typedConditions={stream ? stream.typedFilters : true} headerText={filterHeaderText} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={announce} /> : <SortDialog owner={identity} client={controls.client} applied={entry.view.sort} col={popup.col} invoker={popup.invoker} embedded onClose={closePopup} onApplied={() => rerender()} onNotice={announce} /> } : undefined}
               cellControls={scroll && (props.macroLayer || (pivotUi && pivotController && activePivots?.length) || (pivotUi && slicerController && activeSlicerDrawings.length) || (pivotUi && timelineController && activeTimelineDrawings.length)) ? <>
                 {props.macroLayer?.(activeIndex, scroll, viewport, entry.geometry.sizedDrawings)}
@@ -4123,12 +4122,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 // The cell comes into view first, as the cursor does (PR #57: a cell under a frozen strip has no target).
                 const shown = scrollIntoView(scroll, { metrics: entry.metrics, viewport, view: { ...entry.view, selection } }, at)
                 if (shown !== scroll) setWindow(activeSheetId, shown)
-                if (action !== 'open' && target.button.kind !== action) { announce(action === 'expand' ? 'Already expanded.' : 'Already collapsed.'); return true }
+                if (action !== 'open' && target.button.kind !== action) { announce(plain(action === 'expand' ? 'sheet.pivotExpanded' : 'sheet.pivotCollapsed')); return true }
                 const anchor = rootRef.current?.querySelector<HTMLElement>(`[data-pivot-key="${target.pivot}:${at.row}:${at.col}"]`) ?? undefined
                 void pivotController.activate(activeIndex, target.pivot, target.button, grid, anchor)
                 return true
               } : undefined} warnings={[page && truncatedHits.has(page.hits) ? t('sheet.streamFindLimit', { n: FIND_MAX_HITS }) : '', resourceNotice, overflowNotice && memoryNotice(overflowNotice).line(t), findOverflowNotice && findOverflowNotice !== overflowNotice ? memoryNotice(findOverflowNotice).line(t) : '', assets && assets.sheetId === activeSheetId && assets.lease.refusedImages > 0 ? t('sheet.pictures', { n: assets.lease.refusedImages }) : '', assets && assets.sheetId === activeSheetId && assets.lease.chartsUnavailable ? t('sheet.chartsOff') : '', selectionIncomplete ? t('sheet.selectionPartial') : '', ...queried.warnings.map(notice => notice.line(t))].filter(Boolean)}
-                announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t), noticeText(announcement, t)].filter(Boolean).join(' ')} wrap={mayWrap(queried.announcement) || mayWrap(announcement)} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
+                announcement={[sortPending ? t('sheet.sorting', { col: columnToLetters(sortPending.col) }) : '', assets?.sheetId !== activeSheetId ? t('sheet.loading') : '', noticeText(queried.announcement, t, textSource), noticeText(announcement, t, textSource)].filter(Boolean).join(' ')} wrap={mayWrap(queried.announcement) || mayWrap(announcement)} inspection={inspection} profile={profile} label={t('sheet.gridNamed', { name: entry.sheet.name })}
               cellPresentation={stream ? streamCells ? at => {
                 // P10: the server's text, cached under the sheet's viewGen; 'Loading…' while it is asked (the paged string).
                 const text = streamCells.textAt(activeSheetId, streamViewGen, at)
@@ -4152,14 +4151,14 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                 }
                 // Ruling S3-AM: a formula a pivot change left stale carries its mark and tooltip (resident only).
                 const why = activeStaleCells?.get(at.row * MAX_COLS + at.col)
-                const stale = why ? { ...shown, stale: why === 'unsupported' ? STALE_UNSUPPORTED : STALE_OUTDATED } : shown
+                const stale = why ? { ...shown, stale: t(STALE[why]) } : shown
                 if (activeSlicerDrawings.length) {
                   const cellBox = entry.metrics.sourceCellToLogical(at)
                   const over = cellBox && activeSlicerDrawings.find(({ drawing }) => {
                     const box = slicerDrawingBox(drawing)
                     return box && cellBox.x < box.x + box.width && cellBox.x + cellBox.width > box.x && cellBox.y < box.y + box.height && cellBox.y + cellBox.height > box.y
                   })
-                  if (over) return { ...stale, control: `${over.model.caption ?? over.model.name} slicer, Alt+Down to open` }
+                  if (over) return { ...stale, control: t('sheet.slicerCell', { name: over.model.caption ?? over.model.name }) }
                 }
                 if (activeTimelineDrawings.length) {
                   const cellBox = entry.metrics.sourceCellToLogical(at)
@@ -4167,11 +4166,11 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
                     const box = slicerDrawingBox(drawing)
                     return box && cellBox.x < box.x + box.width && cellBox.x + cellBox.width > box.x && cellBox.y < box.y + box.height && cellBox.y + cellBox.height > box.y
                   })
-                  if (over) return { ...stale, control: `${over.model.caption ?? over.model.name} timeline, Alt+Down to open` }
+                  if (over) return { ...stale, control: t('sheet.timelineCell', { name: over.model.caption ?? over.model.name }) }
                 }
-                if (!pivotUi || !pivotController || !activePivots?.length) return stale
+                if (!pivotUi || !pivotWords || !pivotController || !activePivots?.length) return stale
                 const expanded = pivotUi.expandedAt(activePivots, at.row, at.col)
-                const control = pivotUi.cellControlDescription(pivotController, activeIndex, activePivots, at.row, at.col, pivotCellText)
+                const control = pivotUi.cellControlDescription(pivotWords, pivotController, activeIndex, activePivots, at.row, at.col, pivotCellText)
                 return { ...stale, ...(expanded !== undefined ? { expanded } : {}), ...(control ? { control } : {}) }
               }}>
               <canvas ref={baseRef} data-testid="officeview-sheet-base" style={canvasStyle} />
@@ -4202,7 +4201,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
           <div data-officeview-sheet-print="" aria-hidden="true">
             {!printPages && <p data-testid="officeview-sheet-print-notice" lang={interfaceLocale}>{t(remote ? 'sheet.printLargeFile' : 'sheet.printHint')}</p>}
             <div data-testid="officeview-sheet-print-pages">
-              {printPages && printPivotNote && <p lang={interfaceLocale && 'en'}>{printPivotNote}</p>}
+              {printPages && printPivotNote && <p lang={interfaceLocale}>{t(printPivotNote)}</p>}
               {printPages?.map((unit, index) => unit.page
                 ? <div key={index} style={index > 0 ? { breakBefore: 'page', pageBreakBefore: 'always' } : undefined}>
                     <h2 data-officeview-print-sheet-title="">{unit.name || t('sheet.unnamed', { n: index + 1 })}</h2>
@@ -4331,9 +4330,9 @@ function lastVisibleRowLabel(metrics: ProjectedSheetMetrics, window: ScrollWindo
 }
 
 /** A pivot menu's accessible name: its field's. */
-function pivotMenuLabel(controller: PivotUi.PivotController, request: PivotUi.PivotMenuRequest): string {
+function pivotMenuLabel(controller: PivotUi.PivotController, request: PivotUi.PivotMenuRequest): string | undefined {
   const state = controller.state(request.sheet, request.pivot)
-  return (state.status === 'open' ? state.model.fields.find(field => field.index === request.field)?.name : undefined) ?? 'Pivot table field'
+  return state.status === 'open' ? state.model.fields.find(field => field.index === request.field)?.name : undefined
 }
 
 export function pivotCellMatch(defs: readonly import('../../xlsx/pivots/model').PivotTableDefinition[] | undefined, row: number, col: number): { pivot: number; dataIndex: number } | null {
@@ -4422,8 +4421,6 @@ function pivotShownReader(sheet: XlsxSheet, overlay: ValueOverlay | undefined): 
     return cell ? { value: cell.value, ...(cell.style ? { style: cell.style } : {}) } : undefined
   }
 }
-const PIVOT_FIT_REFUSED = 'Its columns were not fitted: not enough memory to measure them or lay the sheet out again (main memory budget).'
-const PIVOT_FIT_UNREPRESENTABLE = 'Its columns were not fitted: the fitted widths cannot be represented beside this sheet\'s sizes.'
 /** A region style layer's resolution for screen, as a pivot autofit reads it. */
 function pivotStyleAt(layer: ReturnType<typeof regionStylesFor>): ((row: number, col: number, own: XlsxCellStyle | undefined) => XlsxCellStyle | undefined) | undefined {
   return layer ? (row, col, own) => layer.styleAt(row, col, own, 'screen') ?? own : undefined

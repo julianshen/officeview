@@ -162,6 +162,48 @@ and the active match is scrolled into view. The text index is built lazily on th
 search by replaying each page's paint into a recording context, so it covers all three
 formats without a separate text model.
 
+### Languages
+
+`locale` sets the language of the viewer's own text: its toolbar, menus, dialogs, notices, error messages, slideshow
+and Presenter View, and what a screen reader hears.
+
+```tsx
+<OfficeFile data={url} locale="zh-TW" />
+```
+
+| `locale` | Language | Translation |
+| --- | --- | --- |
+| `en-US` (default) | English (United States) | original |
+| `en-GB` | English (United Kingdom) | original |
+| `zh-CN` | Chinese, Simplified | draft |
+| `zh-TW` | Chinese, Traditional (Taiwan) | draft |
+| `zh-HK` | Chinese, Traditional (Hong Kong) | draft |
+| `ja` | Japanese | draft |
+| `ko` | Korean | draft |
+| `de` | German | draft |
+| `es` | Spanish | draft |
+
+**Draft** means that Claude wrote the translation and no native speaker has reviewed it yet; then it is marked
+"reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
+message in English, its translation and where it is read. The words follow Microsoft Office
+([glossary](docs/i18n/glossary.md)).
+
+- A tag near one of these works too: `de-AT` gives German, `en-AU` British English, `zh-MO` Hong Kong Chinese. Any other
+  tag gives American English and one console warning.
+- Each language is one file, loaded when it is first used. Until then the toolbar's place stays empty, for at most
+  3 seconds; then, or if the file fails to load, the text is English.
+- Changing `locale` keeps the document, the scroll position, the selection, sorting and filters. A running slideshow
+  keeps the language it started in.
+- `messages` replaces single texts with your own, by id: `messages={{ 'paged.present': 'Start' }}`. It works without
+  `locale`. Keep the object the same between renders (`useMemo`). `ViewerMessages` types the ids and their arguments.
+  While the package is below 1.0 an id may change in a minor version; the changelog says so.
+- `useOfficeFile` takes both in its options, for the `message` and `notices` it returns.
+- [`@officeview/assistant`](packages/assistant) has the same languages and follows the viewer beside it.
+- **Not translated:** the document itself, and the numbers and dates in its cells; the panel that runs macros, until a
+  fluent speaker has checked its sentences; the card painted where a chart cannot be drawn (on a sheet, the status line
+  gives the reason in the chosen language); timeline labels; the details of an unusual error or slideshow
+  diagnostic, which follow a translated sentence; and `Error.message` and the console.
+
 ### Theming
 
 The viewer has a light and a dark theme. By default it follows the operating

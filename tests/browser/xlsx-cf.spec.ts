@@ -1281,8 +1281,14 @@ test('Stage 5 print capture paints formula rules', async ({ context }) => {
         await page.addInitScript(() => { (window as unknown as { print: () => void }).print = () => { (window as unknown as { __printed: number }).__printed = 1 } })
         try {
           await openCf(page, S5_AUTHORED, bytes, leg, { cfev })
-          await page.getByRole('button', { name: 'Print', exact: true }).click()
-          await page.waitForFunction(() => (window as unknown as { __printed?: number }).__printed === 1, { timeout: 30_000 })
+          // A click before the formula rules have settled is refused with "please print again"; do as it says.
+          const refused = page.getByRole('status').filter({ hasText: 'please print again' })
+          const printed = () => page.evaluate(() => (window as unknown as { __printed?: number }).__printed === 1)
+          await expect(async () => {
+            await page.getByRole('button', { name: 'Print', exact: true }).click()
+            await expect.poll(async () => await printed() || await refused.count() > 0, { timeout: 30_000, message: 'print answers' }).toBe(true)
+            expect(await printed(), 'the workbook is printed').toBe(true)
+          }).toPass({ timeout: 45_000 })
           await expect.poll(async () => page.locator('[data-testid="officeview-sheet-print-pages"] canvas').count(), { message: 'the workbook\'s pages are prepared' }).toBeGreaterThan(0)
           pink.push(await pinkOf(page))
         } finally { await page.close() }
@@ -1493,6 +1499,8 @@ async function cellFilled(page: Page, ref: string): Promise<boolean> {
 }
 
 test('Stage 5 formula rules paint and announce at the six zoom/DPR pairs on every leg (production evidence)', async ({ browser }) => {
+  // Eighteen settled screens: 80 s on a fast runner, and all of the default two minutes on a slow one.
+  test.setTimeout(240_000)
   const bytes = readFileSync(`${CF_FIXTURES}${S5_AUTHORED}.xlsx`)
   for (const leg of LEGS) {
     await test.step(leg.name, async () => {

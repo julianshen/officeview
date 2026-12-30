@@ -20,7 +20,9 @@
  */
 import { preparedPlacement, type PresentFullscreenOptions, type ScreenDetails, type ScreenLike } from '../../components/present'
 import { buttonCls } from '../../components/ui/kit'
+import { show } from '../../i18n/en/show'
 import type { DiagnosticSink, SlideShowDiagnostic } from '../types'
+import { setLang, showWords, type ShowWords } from '../words'
 
 export type { ScreenDetails, ScreenLike }
 
@@ -203,12 +205,13 @@ export function swapDisplays(target: PlacementTarget, sink?: DiagnosticSink): Pr
   })
 }
 
+/** In English, as every diagnostic; the diagnostics panel words these for the presenter. */
 const MESSAGES: Record<PlacementFailure | 'fullscreen-refused', string> = {
-  'permission-denied': 'Window management permission was denied; drag the presenter window to the other screen.',
-  'api-missing': 'This browser cannot place windows on screens; drag the presenter window to the other screen.',
-  'single-screen': 'Only one screen was found; presenting on this screen.',
-  failed: 'Screen details are not available here; drag the presenter window to the other screen.',
-  'fullscreen-refused': 'Full screen on the other display needs another click.',
+  'permission-denied': show['show.permissionDenied'],
+  'api-missing': show['show.noPlacement'],
+  'single-screen': show['show.oneScreen'],
+  failed: show['show.noScreenDetails'],
+  'fullscreen-refused': show['show.displayNeedsClick'],
 }
 
 /**
@@ -231,6 +234,8 @@ export interface DragHintOptions {
   /** Defaults to the document's origin `localStorage`; null keeps no record. */
   storage?: Storage | null
   onDismiss?(): void
+  /** The show's text; English without it. */
+  words?: ShowWords
 }
 
 /**
@@ -267,14 +272,16 @@ export function markDragHintDismissed(storage: Storage | null): void {
 export function createDragHint(doc: Document, options?: DragHintOptions): HTMLElement | undefined {
   const storage = options?.storage !== undefined ? options.storage : storageOf(doc)
   if (!shouldShowDragHint(storage)) return
+  const { t, tag } = options?.words ?? showWords()
   const hint = doc.createElement('div')
+  setLang(hint, tag)
   hint.setAttribute('role', 'status')
   hint.setAttribute('data-officeview-drag-hint', '')
-  hint.textContent = 'Drag this presenter window to your other display. '
+  hint.textContent = `${t('show.dragHint')} `
   const dismiss = doc.createElement('button')
   dismiss.type = 'button'
   dismiss.className = buttonCls('outline', 'sm')
-  dismiss.textContent = 'Dismiss'
+  dismiss.textContent = t('show.dismiss')
   dismiss.onclick = () => {
     markDragHintDismissed(storage)
     hint.remove()

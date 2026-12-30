@@ -23,6 +23,7 @@
  */
 import { themeRootProps } from '../../components/theme'
 import type { DiagnosticSink } from '../types'
+import { showWords } from '../words'
 
 export interface PresenterWindow {
   readonly doc: Document
@@ -63,14 +64,14 @@ export function adoptAccent(root: HTMLElement, from: Element | null | undefined)
   }
 }
 
-export function adoptPresenterWindow(popup: Window, opener: Window, sink: DiagnosticSink): PresenterWindow {
+export function adoptPresenterWindow(popup: Window, opener: Window, sink: DiagnosticSink, words = showWords()): PresenterWindow {
   const doc = popup.document
   const listeners = new AbortController()
   const on = { signal: listeners.signal }
   const closedCbs: Array<() => void> = []
   let closed = false
 
-  doc.title = 'Presenter View'
+  doc.title = words.t('show.presenterView')
   const root = doc.createElement('div')
   for (const [k, v] of Object.entries(themeRootProps('system', 'presenter'))) root.setAttribute(k, v)
   root.setAttribute('data-officeview-presenter', '')

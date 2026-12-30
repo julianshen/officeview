@@ -14,6 +14,7 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { buttonCls } from '../../components/ui/kit'
 import type { NoteParagraph } from '../types'
+import { showWords, type ShowWords } from '../words'
 
 /** Notes text sizes (CSS px) the A+ and A− controls step through. */
 export const NOTES_SIZES: readonly number[] = [12, 14, 16, 18, 20, 24, 28, 32, 40, 48]
@@ -38,6 +39,8 @@ export interface NotesPaneProps {
   notes: readonly NoteParagraph[] | ImageNotes
   /** False with allowCopy=false. */
   selectable: boolean
+  /** The show's text; English without it. */
+  words?: ShowWords
 }
 
 const refuse = (e: SyntheticEvent) => e.preventDefault()
@@ -47,7 +50,7 @@ const SIZE_BUTTON = buttonCls('ghost', 'sm')
 const IMAGE_SIZE = { display: 'block', width: '100%', maxWidth: '720px', height: 'auto' } as const
 
 /** The image variant: never selectable, no copy menu or drag, whatever the copy policy says. */
-function ImageNotesView({ notes }: { notes: ImageNotes }): ReactElement {
+function ImageNotesView({ notes, words: { t, tag } }: { notes: ImageNotes; words: ShowWords }): ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null)
   const ready = notes.state === 'ready'
   useLayoutEffect(() => {
@@ -57,39 +60,40 @@ function ImageNotesView({ notes }: { notes: ImageNotes }): ReactElement {
     <div
       data-officeview-presenter-notes=""
       role="region"
-      aria-label="Speaker notes"
+      aria-label={t('show.notes')}
       tabIndex={0}
       style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
       onCopy={refuse}
       onCut={refuse}
     >
       {ready
-        ? <canvas ref={canvas} role="img" aria-label="Speaker notes (image)" draggable={false} style={IMAGE_SIZE} onContextMenu={refuse} onDragStart={refuse} />
-        : <p data-officeview-presenter-notes-status="">{notes.state === 'error' ? 'Notes could not be loaded' : 'Loading notes…'}</p>}
+        ? <canvas ref={canvas} role="img" aria-label={t('show.notesImage')} draggable={false} style={IMAGE_SIZE} onContextMenu={refuse} onDragStart={refuse} />
+        : <p data-officeview-presenter-notes-status="" lang={tag}>{t(notes.state === 'error' ? 'show.notesFailed' : 'show.notesLoading')}</p>}
     </div>
   )
 }
 
-export function NotesPane({ notes, selectable }: NotesPaneProps): ReactElement {
+export function NotesPane({ notes, selectable, words = showWords() }: NotesPaneProps): ReactElement {
+  const { t, tag } = words
   const [size, setSize] = useState(NOTES_DEFAULT)
   // A+ and A− size text; an image has none.
-  if ('kind' in notes) return <div data-officeview-presenter-notes-pane=""><ImageNotesView notes={notes} /></div>
+  if ('kind' in notes) return <div data-officeview-presenter-notes-pane=""><ImageNotesView notes={notes} words={words} /></div>
   return (
     <div data-officeview-presenter-notes-pane="">
-      <div data-officeview-presenter-notes-tools="" role="group" aria-label="Notes text size">
-        <button type="button" className={SIZE_BUTTON} aria-label="Smaller notes text" disabled={size <= 0} onClick={() => setSize((s) => Math.max(0, s - 1))}>A−</button>
-        <button type="button" className={SIZE_BUTTON} aria-label="Larger notes text" disabled={size >= NOTES_SIZES.length - 1} onClick={() => setSize((s) => Math.min(NOTES_SIZES.length - 1, s + 1))}>A+</button>
+      <div data-officeview-presenter-notes-tools="" role="group" lang={tag} aria-label={t('show.notesSize')}>
+        <button type="button" className={SIZE_BUTTON} aria-label={t('show.notesSmaller')} disabled={size <= 0} onClick={() => setSize((s) => Math.max(0, s - 1))}>A−</button>
+        <button type="button" className={SIZE_BUTTON} aria-label={t('show.notesLarger')} disabled={size >= NOTES_SIZES.length - 1} onClick={() => setSize((s) => Math.min(NOTES_SIZES.length - 1, s + 1))}>A+</button>
       </div>
       <div
         data-officeview-presenter-notes=""
         role="region"
-        aria-label="Speaker notes"
+        aria-label={t('show.notes')}
         tabIndex={0}
         style={{ fontSize: `${NOTES_SIZES[size]}px`, ...(selectable ? {} : { userSelect: 'none', WebkitUserSelect: 'none' }) }}
       >
         {notes.length
           ? notes.map((n, i) => <p key={i} style={n.level ? { marginInlineStart: `${n.level * 1.5}em` } : undefined}>{bulletText(n)}</p>)
-          : <p data-officeview-presenter-notes-empty="">No notes for this slide</p>}
+          : <p data-officeview-presenter-notes-empty="" lang={tag}>{t('show.notesNone')}</p>}
       </div>
     </div>
   )

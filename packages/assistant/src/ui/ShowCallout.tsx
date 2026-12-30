@@ -1,10 +1,12 @@
 import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { useWords } from './i18n/react'
+import type { T } from './i18n/types'
 import { Pencil } from './Pencil'
 import type { PencilState } from './pencilState'
 import type { AssistantSession } from './session'
-import { DOCUMENT_CHANGED_TEXT, STOPPED_TEXT, StepLine } from './StepLine'
+import { noticeText, StepLine } from './StepLine'
 import { useAssistantStyles, useClientLayoutEffect } from './styles'
 import type { AssistantPart, SessionMessage } from './types'
 
@@ -16,6 +18,8 @@ export interface ShowCalloutProps {
   pencil: PencilState
   running: boolean
   title: string
+  /** The title's `lang`: empty for the host's own, whose language is unknown. */
+  titleLang?: string
   placeholder: string
   /** The resolved theme of the assistant, set on the portal's own theme root. */
   theme: string
@@ -33,12 +37,12 @@ interface Latest {
  * What the callout shows of the conversation: the last text run or step line of the current or last assistant turn
  * with its closing notice, or the document-changed divider when that came after the last turn.
  */
-function latestOf(messages: readonly SessionMessage[]): Latest | null {
+function latestOf(messages: readonly SessionMessage[], t: T): Latest | null {
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]
     if (message.role === 'event') return { divider: true }
     if (message.role !== 'assistant') continue
-    const notice = message.notice ?? (message.status === 'stopped' ? STOPPED_TEXT : undefined)
+    const notice = message.notice !== undefined ? noticeText(t, message.notice) : message.status === 'stopped' ? t('ui.stopped') : undefined
     const part = message.parts[message.parts.length - 1]
     if (!part && notice === undefined) return null
     return { part, notice }
@@ -196,7 +200,7 @@ function useEscapeLock(layer: HTMLElement): void {
  * until it is released). In full screen that Esc reaches the page only under Keyboard Lock (useEscapeLock); the close button, the pencil and `A` (from the show, or with
  * focus on a callout button) hide the callout without Esc.
  */
-export function ShowCallout({ session, layer, messages, pencil, running, title, placeholder, theme, accent }: ShowCalloutProps) {
+export function ShowCallout({ session, layer, messages, pencil, running, title, titleLang, placeholder, theme, accent }: ShowCalloutProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   useAssistantStyles(rootRef)
@@ -247,26 +251,27 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
     submit()
   }
 
-  const latest = latestOf(messages)
+  const { t, tag } = useWords()
+  const latest = latestOf(messages, t)
 
   return createPortal(
-    <div ref={rootRef} className="ov-assistant ov-assistant-root ov-assistant-inshow" data-ov-theme-root="" data-ov-theme={theme} data-ov-accent={accent?.key} style={accent?.style} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="ov-assistant ov-assistant-root ov-assistant-inshow" lang={tag} data-ov-locale={tag} data-ov-theme-root="" data-ov-theme={theme} data-ov-accent={accent?.key} style={accent?.style} onKeyDown={onKeyDown}>
       <div role="dialog" aria-labelledby={titleId} className="ov-assistant-callout">
         <div className="ov-assistant-callout-header">
-          <h2 id={titleId} className="ov-assistant-title">
+          <h2 id={titleId} className="ov-assistant-title" lang={titleLang}>
             {title}
           </h2>
-          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label="Hide assistant" onClick={hide}>
+          <button type="button" className="ov-assistant-button" data-variant="ghost" aria-label={t('ui.hide')} onClick={hide}>
             ×
           </button>
         </div>
         <div className="ov-assistant-callout-latest" aria-live="polite">
           {latest?.divider ? (
             <div className="ov-assistant-divider">
-              <span>{DOCUMENT_CHANGED_TEXT}</span>
+              <span>{t('ui.documentChanged')}</span>
             </div>
           ) : latest?.part?.type === 'text' ? (
-            <p className="ov-assistant-text">{latest.part.text}</p>
+            <p className="ov-assistant-text" lang={tag && ''}>{latest.part.text}</p>
           ) : latest?.part?.type === 'step' ? (
             <StepLine part={latest.part} />
           ) : null}
@@ -279,7 +284,7 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
             rows={1}
             value={draft}
             placeholder={placeholder}
-            aria-label={`Message to ${title}`}
+            aria-label={t('ui.messageTo', { title })}
             onChange={(event) => {
               setDraft(event.target.value)
               session.setTyping(event.target.value.length > 0)
@@ -294,12 +299,12 @@ export function ShowCallout({ session, layer, messages, pencil, running, title, 
             data-variant={running ? undefined : 'primary'}
             onClick={running ? () => session.stop() : submit}
           >
-            {running ? 'Stop' : 'Send'}
+            {running ? t('ui.stop') : t('ui.send')}
           </button>
         </div>
       </div>
-      <button type="button" className="ov-assistant-inshow-pencil" aria-label={`Hide assistant (${pencil})`} onClick={hide}>
-        <Pencil state={pencil} size={56} />
+      <button type="button" className="ov-assistant-inshow-pencil" aria-label={t(`hide.${pencil}`)} onClick={hide}>
+        <Pencil state={pencil} size={56} label={t(`pencil.${pencil}`)} />
       </button>
     </div>,
     layer,

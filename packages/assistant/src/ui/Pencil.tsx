@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { english } from './i18n/english'
 import type { PencilState } from './pencilState'
 import { useAssistantStyles } from './styles'
 
@@ -11,17 +12,19 @@ export interface PencilProps {
   size?: number
   /** The direction the point aims in the `pointing` state. Default `down`. */
   point?: PencilPoint
+  /** The accessible name. Default: the English one of the state, from PENCIL_NAMES. */
+  label?: string
 }
 
-/** The accessible name of the pencil in each state. */
+/** The accessible name of the pencil in each state, in English. */
 export const PENCIL_NAMES: Readonly<Record<PencilState, string>> = {
-  idle: 'Assistant',
-  listening: 'Assistant is listening',
-  thinking: 'Assistant is thinking',
-  working: 'Assistant is working',
-  pointing: 'Assistant is pointing at something',
-  done: 'Assistant is done',
-  unsure: 'Assistant is unsure',
+  idle: english['pencil.idle'],
+  listening: english['pencil.listening'],
+  thinking: english['pencil.thinking'],
+  working: english['pencil.working'],
+  pointing: english['pencil.pointing'],
+  done: english['pencil.done'],
+  unsure: english['pencil.unsure'],
 }
 
 /**
@@ -35,7 +38,7 @@ const POINT_TURN: Readonly<Record<PencilPoint, { angle: number; origin: string }
 }
 
 /** The drawn pencil: a face on the barrel, with one extra drawn cue per state. Colours come from `--ov-assistant-*` tokens. */
-export function Pencil({ state, size = 56, point = 'down' }: PencilProps) {
+export function Pencil({ state, size = 56, point = 'down', label = PENCIL_NAMES[state] }: PencilProps) {
   const frame = useRef<HTMLSpanElement>(null)
   useAssistantStyles(frame)
   const turn = POINT_TURN[point]
@@ -44,7 +47,7 @@ export function Pencil({ state, size = 56, point = 'down' }: PencilProps) {
       <svg
         className="ov-pencil"
         role="img"
-        aria-label={PENCIL_NAMES[state]}
+        aria-label={label}
         width={size}
         height={size}
         viewBox="0 0 96 96"

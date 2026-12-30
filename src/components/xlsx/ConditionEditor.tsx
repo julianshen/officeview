@@ -45,7 +45,7 @@ export function ConditionEditor({ value, onChange, classification, index, invali
   const name = label ?? t('sheet.condition', { n: index })
   // The second condition fades in when the user adds it; the first mounts with its dropdown.
   const motion = useMotionProps(fade, index > 1)
-  return <m.fieldset {...motion} lang={tag} className="ov:m-0 ov:p-0 ov:border-0 ov:flex ov:flex-col ov:gap-1.5 ov:min-w-0"><legend lang={label && tag && 'en'} className={sectionLabelCls}>{name}</legend>
+  return <m.fieldset {...motion} lang={tag} className="ov:m-0 ov:p-0 ov:border-0 ov:flex ov:flex-col ov:gap-1.5 ov:min-w-0"><legend className={sectionLabelCls}>{name}</legend>
     <label className={fieldLabelCls}>{t('sheet.type')}<select aria-label={t('sheet.conditionType', { name })} className={selectCls} value={value.kind} onChange={event => onChange(conditionInput(undefined, event.target.value as TypedCondition['kind']))}>
       {types.map(kind => <option key={kind} value={kind}>{t(KINDS[kind])}</option>)}</select></label>
     {value.kind === 'datePreset' ? <label className={fieldLabelCls}>{t('sheet.period')}<select aria-label={t('sheet.conditionPreset', { name })} className={selectCls} value={value.preset} onChange={event => onChange({ ...value, preset: event.target.value as DatePreset })}>

@@ -8,6 +8,8 @@
  * stop the show, as in PowerPoint.
  */
 
+import type { Fmt } from '../../i18n/types'
+
 export interface ElapsedTimer {
   /** Milliseconds counted at reading `t`. */
   elapsed(t: number): number
@@ -51,7 +53,7 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`
 }
 
-/** The wall-clock time in the user's locale, hours and minutes. */
-export function formatWallClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+/** The wall-clock time, hours and minutes, written by the show's language when the host set one, else the browser's. */
+export function formatWallClock(ms: number, f?: Pick<Fmt, 'time'>): string {
+  return f ? f.time(new Date(ms)) : new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 }

@@ -1,5 +1,6 @@
 /**
- * Sheets for people who check a translation of the viewer's interface: one CSV file for each language.
+ * Sheets for people who check a translation of the interface: one CSV file for each language of the viewer, and one
+ * for each language of the assistant (`assistant-<tag>.csv`), which is a package of its own.
  *
  *   bun scripts/i18n-review.ts <folder>
  *
@@ -7,6 +8,15 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { english as assistantEnglish } from '../packages/assistant/src/ui/i18n/english'
+import { fmt as assistantFmt } from '../packages/assistant/src/ui/i18n/load'
+import assistantDe from '../packages/assistant/src/ui/i18n/locales/de'
+import assistantEs from '../packages/assistant/src/ui/i18n/locales/es'
+import assistantJa from '../packages/assistant/src/ui/i18n/locales/ja'
+import assistantKo from '../packages/assistant/src/ui/i18n/locales/ko'
+import assistantZhCN from '../packages/assistant/src/ui/i18n/locales/zh-CN'
+import assistantZhTW from '../packages/assistant/src/ui/i18n/locales/zh-TW'
+import type { AssistantMessages } from '../packages/assistant/src/ui/i18n/types'
 import { english } from '../src/debug/marked'
 import { fmt } from '../src/i18n/fmt'
 import de from '../src/i18n/locales/de'
@@ -36,6 +46,8 @@ const WHERE: Record<AreaOf<Key>, string> = {
   macros: 'The panel that shows the macros of a file',
   errors: 'A file that does not open, and notices about one that does',
   sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',
+  pivot: 'Pivot tables, slicers and timelines in a spreadsheet: buttons, menus, dialogs and notices',
+  show: 'A slide show: Presenter View, the menu and notices over the slides, and what a screen reader hears',
 }
 /** Values that read better in a sentence than the ones the tests use. */
 const VALUES = {
@@ -48,12 +60,17 @@ const VALUES = {
   'sheet.notice': { detail: 'technical message' },
   'sheet.loadFailed': { detail: 'technical message' },
   'sheet.loadFailedStorage': { detail: 'technical message' },
+  'pivot.failed': { detail: 'technical message' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'controls.chartWhyOther'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'pivot.failed' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
+  'show.windowFailed': 'The presenter window could not be set up; presenting single-screen.',
+  'show.mediaRefused': 'The browser did not play this audio or video. The show continues.',
+  'show.mediaCodec': 'The browser cannot play audio or video in this format.',
+  'show.mediaError': 'An error occurred while playing audio or video. The show continues.',
   'errors.notOffice': 'This file could not be opened. It may not be an Office file, may have a password, or may be damaged.',
   'errors.damaged': 'This file could not be opened because it is damaged or incomplete.',
   'errors.tooLarge': 'This file is too large or too complex to open.',
@@ -118,6 +135,19 @@ const MEANING: Record<Technical, string> = {
   'sheet.manySorted': 'Too many sheets are sorted or filtered. Clear the sort and filter of another sheet first.',
   'sheet.manyHits': 'There are too many matches. Narrow the search.',
   'sheet.copyLarge': 'There is too much to copy. Choose a smaller range.',
+  'pivot.failed': 'This pivot table cannot be changed. (technical message)',
+  'pivot.asSaved': 'This pivot table is shown as it was saved and cannot be changed.',
+  'pivot.overlap': 'With this change the pivot table would cover other cells.',
+  'pivot.memory': 'There is not enough memory for this change.',
+  'pivot.manyItems': 'This grouping makes too many items. Use a larger interval.',
+  'pivot.allHidden': 'Keep at least one item.',
+  'pivot.twoFilters': 'A label or date filter cannot be used together with a value or top 10 filter on one field.',
+  'pivot.changed': 'The pivot table changed meanwhile. Try again.',
+  'pivot.noFieldList': 'The field list of this pivot table is turned off.',
+  'pivot.onlyNumbers': 'Only number fields can be grouped by number.',
+  'pivot.hasFilter': 'This field already has another filter. Clear it first, then try again.',
+  'pivot.controlUnsupported': 'This slicer or timeline cannot be used to filter here.',
+  'pivot.controlFailed': 'The filter could not be applied. Try again.',
 }
 
 function say(table: Partial<ViewerMessages>, tag: string, key: Key): string {
@@ -130,6 +160,27 @@ export function rows(tag: ReviewLocale): string[][] {
   const table: Partial<ViewerMessages> = TABLES[tag]
   return [['Key', 'English', 'Translation', 'Where'], ...(Object.keys(table) as Key[]).map((key) =>
     [key, MEANING[key as Technical] ?? say(english, 'en-US', key), say(table, tag, key), WHERE[key.split('.')[0] as AreaOf<Key>]])]
+}
+
+export const ASSISTANT = { 'zh-CN': assistantZhCN, 'zh-TW': assistantZhTW, ja: assistantJa, ko: assistantKo, de: assistantDe, es: assistantEs } satisfies Record<string, AssistantMessages>
+const ASSISTANT_WHERE: Record<AreaOf<keyof AssistantMessages>, string> = {
+  ui: "The assistant's button, panel and callout",
+  pencil: 'What a screen reader says for the pencil',
+  hide: 'What a screen reader says for the button that hides the assistant in a slide show',
+  step: 'A line in the conversation: what the assistant is doing or did',
+  why: 'Why a step failed, after the colon of its line',
+}
+
+/** One text of the assistant, with values that read well in a sentence. */
+function assistantSay(table: AssistantMessages, tag: string, key: keyof AssistantMessages): string {
+  const message = table[key] as string | ((args: unknown, f: ReturnType<typeof assistantFmt>) => string)
+  return typeof message === 'string' ? message : message({ n: 4, m: 3, c: 12, name: 'Budget', range: 'A1:D20', query: 'Q3', title: table['ui.title'], why: table['why.copy'] }, assistantFmt(tag))
+}
+
+/** The rows of the assistant's sheet in one language, its heading first. */
+export function assistantRows(tag: keyof typeof ASSISTANT): string[][] {
+  return [['Key', 'English', 'Translation', 'Where'], ...(Object.keys(assistantEnglish) as (keyof AssistantMessages)[]).map((key) =>
+    [key, assistantSay(assistantEnglish, 'en-US', key), assistantSay(ASSISTANT[tag], tag, key), ASSISTANT_WHERE[key.split('.')[0] as AreaOf<keyof AssistantMessages>]])]
 }
 
 /** CSV text that Excel opens as UTF-8. */
@@ -146,5 +197,7 @@ if (import.meta.main) {
   }
   mkdirSync(folder, { recursive: true })
   for (const tag of LOCALES) writeFileSync(join(folder, `${tag}.csv`), csv(rows(tag)))
-  console.log(`${LOCALES.length} sheets in ${resolve(folder)}`)
+  const assistant = Object.keys(ASSISTANT) as (keyof typeof ASSISTANT)[]
+  for (const tag of assistant) writeFileSync(join(folder, `assistant-${tag}.csv`), csv(assistantRows(tag)))
+  console.log(`${LOCALES.length + assistant.length} sheets in ${resolve(folder)}`)
 }

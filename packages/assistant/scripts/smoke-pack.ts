@@ -8,9 +8,10 @@
  *   types - the repo's tsc accepts a correct consumer and rejects a wrong one (node10, nodenext and bundler), for the
  *           core and for /ui
  *   decls - the installed declarations import only relative files inside the package and 'officeview' (and, under
- *           dist/ui/, React); dist/index.js imports nothing, dist/ui.js only React and ./index.js
- *   files - the tarball lists dist/index.js, dist/index.d.ts, dist/ui.js, dist/ui/index.d.ts, package.json and
- *           README.md, and no src/, tests/ or scripts/
+ *           dist/ui/, React); dist/index.js imports nothing, dist/ui.js only React and ./index.js, and on demand
+ *           the language files dist/locales/<tag>.js, which import nothing
+ *   files - the tarball lists dist/index.js, dist/index.d.ts, dist/ui.js, dist/ui/index.d.ts, dist/locales/<tag>.js,
+ *           package.json and README.md, and no src/, tests/ or scripts/
  *   git   - `git status --short` in the repo is the same after the run as before it
  * Prints one line per check and exits 0 only when all pass.
  *
@@ -22,7 +23,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILD_MARKER, PEER, UI_PEERS, buildPackage, bundleImports, bundleModules, coreBundleProblems, emitOfficeviewTypes, uiBundleProblems } from './build-package'
+import { BUILD_MARKER, LANGUAGES, PEER, UI_PEERS, buildPackage, bundleImports, bundleModules, coreBundleProblems, emitOfficeviewTypes, uiBundleProblems } from './build-package'
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = resolve(packageDir, '../..')
@@ -102,6 +103,10 @@ const docked = renderToString(createElement(OfficeAssistant, { viewer: { current
 if (!docked.includes('Helper') || !docked.includes('data-ov-theme="dark"')) fail('docked render: ' + docked.slice(0, 300))
 const pencil = renderToString(createElement(Pencil, { state: 'working' }))
 if (!pencil.includes('<svg')) fail('pencil render: ' + pencil.slice(0, 300))
+for (const tag of LANGUAGE_TAGS) {
+  const { default: table } = await import('./node_modules/@officeview/assistant/dist/locales/' + tag + '.js')
+  if (typeof table['ui.send'] !== 'string' || typeof table['step.readPage']({ n: 2 }) !== 'string') fail('language file ' + tag)
+}
 const session = createAssistantSession({ viewer: { current: null }, agent: async () => 'hi' })
 session.dispose()
 if (describeStep({ tool: 'get_text', input: { page: 2 }, result: undefined }, 'running') !== 'Reading page 2') fail('describeStep')
@@ -135,7 +140,7 @@ const agent: Agent = async ({ message, history, tools, signal }) => {
 }
 export function Host(): ReactElement {
   const viewer = useRef<OfficeViewerHandle>(null)
-  const props: OfficeAssistantProps = { viewer, agent, placement: 'docked', theme: 'dark', limits: { textChars: 2000 } }
+  const props: OfficeAssistantProps = { viewer, agent, placement: 'docked', theme: 'dark', limits: { textChars: 2000 }, locale: 'de', messages: { 'ui.send': 'Los', 'step.readPage': ({ n }) => 'Seite ' + n } }
   return createElement(OfficeAssistant, props)
 }
 `
@@ -219,7 +224,11 @@ function checkDeclarations(installed: string): string {
   const uiModules = bundleModules(ui)
   const uiForeign = uiModules.filter(path => !path.startsWith('packages/assistant/src/') || path === 'packages/assistant/src/index.ts')
   if (!uiModules.some(path => path.startsWith('packages/assistant/src/ui/')) || uiForeign.length > 0) throw new Error(`dist/ui.js bundles modules outside packages/assistant/src: ${uiForeign.join(', ') || '(no ui module markers found)'}`)
-  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')}, defines no tools engine, and bundles only ${new Set(uiModules).size} package modules`
+  for (const tag of LANGUAGES) {
+    const found = coreBundleProblems(readFileSync(join(dist, 'locales', `${tag}.js`), 'utf8'))
+    if (found.length > 0) throw new Error(`dist/locales/${tag}.js: ${found.join('; ')}`)
+  }
+  return `${files.length} declaration files; relative imports end in .js and stay in dist; ${peerImports} imports of '${PEER}', ${reactImports} of React under dist/ui/; dist/index.js imports nothing and bundles only ${modules.length} core modules; dist/ui.js imports only ${[...new Set(uiImports)].join(', ')}, loads only its ${LANGUAGES.length} language files on demand, defines no tools engine, and bundles only ${new Set(uiModules).size} package modules`
 }
 
 function checkFiles(packDir: string, temp: string): string {
@@ -227,7 +236,7 @@ function checkFiles(packDir: string, temp: string): string {
   const paths = listing[0].files.map(file => file.path)
   const leaked = paths.filter(path => /^(src|tests|scripts)\//.test(path))
   if (leaked.length > 0) throw new Error(`the tarball lists ${leaked.join(', ')}`)
-  const missing = ['dist/index.js', 'dist/index.d.ts', 'dist/ui.js', 'dist/ui/index.d.ts', 'package.json', 'README.md'].filter(path => !paths.includes(path))
+  const missing = ['dist/index.js', 'dist/index.d.ts', 'dist/ui.js', 'dist/ui/index.d.ts', ...LANGUAGES.map(tag => `dist/locales/${tag}.js`), 'package.json', 'README.md'].filter(path => !paths.includes(path))
   if (missing.length > 0) throw new Error(`the tarball lacks ${missing.join(', ')}`)
   if (!existsSync(join(packDir, BUILD_MARKER))) throw new Error(`${packDir} has no ${BUILD_MARKER}; is it a build-package.ts build?`)
   if (paths.includes(BUILD_MARKER)) throw new Error(`the tarball lists the build marker ${BUILD_MARKER}`)
@@ -308,7 +317,7 @@ async function main(before: string): Promise<number> {
         return node.out.trim()
       }],
       ['ui', () => {
-        writeFileSync(join(consumer, 'check-ui.mjs'), UI_CHECK)
+        writeFileSync(join(consumer, 'check-ui.mjs'), `const LANGUAGE_TAGS = ${JSON.stringify(LANGUAGES)}\n${UI_CHECK}`)
         const node = run('node', ['check-ui.mjs'], consumer)
         if (node.status !== 0) throw new Error(node.out.trim())
         return node.out.trim()

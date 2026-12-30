@@ -15,6 +15,8 @@
  * visible-text list and the trigger/link buttons are `player/a11y.tsx`.
  */
 
+import { setLang, showWords } from '../words'
+
 export interface SurfaceView {
   /** The deck index shown, or the end-of-show slide. */
   slide: number | 'end'
@@ -29,10 +31,8 @@ export interface AudienceSurface {
   dispose(): void
 }
 
-export const END_OF_SHOW = 'End of slide show, click to exit.'
-
 /** Builds the surface inside `host` (appended; the host's other children, such as the full-screen notice, are left alone). */
-export function createAudienceSurface(host: HTMLElement, backing: { w: number; h: number }, onClick: (e: MouseEvent) => void): AudienceSurface {
+export function createAudienceSurface(host: HTMLElement, backing: { w: number; h: number }, onClick: (e: MouseEvent) => void, { t, tag } = showWords()): AudienceSurface {
   const doc = host.ownerDocument
   const root = doc.createElement('div')
   root.setAttribute('data-officeview-show-surface', '')
@@ -45,7 +45,8 @@ export function createAudienceSurface(host: HTMLElement, backing: { w: number; h
   blank.hidden = true
   const end = doc.createElement('div')
   end.setAttribute('data-officeview-show-end', '')
-  end.textContent = END_OF_SHOW
+  end.textContent = t('show.endClick')
+  setLang(end, tag)
   end.hidden = true
   root.append(canvas, blank, end)
   root.addEventListener('click', onClick)

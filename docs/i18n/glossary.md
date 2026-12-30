@@ -152,6 +152,17 @@ column has one.
 | refresh | 刷新 | 重新整理 | | 更新 | 새로 고침 | Aktualisieren | actualizar |
 | slicer | 切片器 | 交叉分析篩選器 | | スライサー | 슬라이서 | Datenschnitt | segmentación de datos |
 | timeline | 日程表 | 時間表 | | タイムライン | 시간 표시 막대 | Zeitachse | escala de tiempo |
+| column area | 列区域 | 欄區域 | | 列エリア | 열 영역 | Spaltenbereich | área de columnas |
+| report filter | 报表筛选 | 報表篩選 | | レポート フィルター | 보고서 필터 | Berichtsfilter | filtro de informe |
+| label filter | 标签筛选 | 標籤篩選 | | ラベル フィルター | 레이블 필터 | Beschriftungsfilter | filtro de etiqueta |
+| value filter | 值筛选 | 值篩選 | | 値フィルター | 값 필터 | Wertefilter | filtro de valor |
+| top 10 | 前 10 项 | 前 10 項 | | トップテン | 상위 10 | Top-10 | diez mejores |
+| item | 项 | 項目 | | アイテム | 항목 | Element | elemento |
+| value field settings | 值字段设置 | 值欄位設定 | | 値フィールドの設定 | 값 필드 설정 | Wertfeldeinstellungen | configuración de campo de valor |
+| expand | 展开 | 展開 | | 展開 | 확장 | erweitern | expandir |
+| collapse | 折叠 | 摺疊 | | 折りたたむ | 축소 | reduzieren | contraer |
+| time level (years, months…) | 时间级别 | 時間層級 | | 時間レベル | 시간 수준 | Zeitebene | nivel de tiempo |
+| multi-select | 多选 | 多重選取 | | 複数選択 | 다중 선택 | Mehrfachauswahl | selección múltiple |
 
 ## Slideshow
 
@@ -169,6 +180,31 @@ column has one.
 | from beginning | 从头开始 | 從首張投影片 | | 最初から | 처음부터 | Von Beginn an | desde el principio |
 | from current slide | 从当前幻灯片开始 | 從目前投影片 | | 現在のスライドから | 현재 슬라이드부터 | Ab aktueller Folie | desde la diapositiva actual |
 | end show | 结束放映 | 結束放映 | | スライド ショーの終了 | 쇼 마침 | Präsentation beenden | finalizar presentación |
+| audience view | 观众视图 | 觀眾檢視 | | 聞き手用の画面 | 청중 보기 | Publikumsansicht | vista de la audiencia |
+| presenter window | 演示者窗口 | 簡報者視窗 | | 発表者ツールのウィンドウ | 발표자 창 | Referentenfenster | ventana del moderador |
+| timer | 计时器 | 計時器 | | タイマー | 타이머 | Timer | temporizador |
+| elapsed time | 已用时间 | 經過時間 | | 経過時間 | 경과 시간 | verstrichene Zeit | tiempo transcurrido |
+| build (the next step of an animated slide) | 动画 | 動畫 | | アニメーション | 애니메이션 | Animation | animación |
+| effect | 效果 | 效果 | | 効果 | 효과 | Effekt | efecto |
+| trigger | 触发器 | 觸發程序 | | トリガー | 트리거 | Trigger | desencadenador |
+| shape | 形状 | 圖案 | | 図形 | 도형 | Form | forma |
+| screen | 屏幕 | 螢幕 | | 画面 | 화면 | Bildschirm | pantalla |
+| display (a second one) | 显示器 | 顯示器 | | ディスプレイ | 디스플레이 | Bildschirm | pantalla |
+| full screen | 全屏 | 全螢幕 | | 全画面表示 | 전체 화면 | Vollbild | pantalla completa |
+| assistant | 助手 | 助理 | | アシスタント | 어시스턴트 | Assistent | asistente |
+
+## Assistant
+
+| English | `zh-CN` | `zh-TW` | `zh-HK` | `ja` | `ko` | `de` | `es` |
+|---|---|---|---|---|---|---|---|
+| message | 消息 | 訊息 | | メッセージ | 메시지 | Nachricht | mensaje |
+| conversation | 对话 | 對話 | | 会話 | 대화 | Unterhaltung | conversación |
+| send | 发送 | 傳送 | | 送信 | 보내기 | Senden | enviar |
+| stop | 停止 | 停止 | | 停止 | 중지 | Beenden | detener |
+| outline (of a document) | 大纲 | 大綱 | | アウトライン | 개요 | Gliederung | esquema |
+| presentation (the file) | 演示文稿 | 簡報 | | プレゼンテーション | 프레젠테이션 | Präsentation | presentación |
+| tool | 工具 | 工具 | | ツール | 도구 | Werkzeug | herramienta |
+| step | 步骤 | 步驟 | | 手順 | 단계 | Schritt | paso |
 
 ## Accents
 

@@ -96,9 +96,9 @@ export function useOfficeFile(
     /** With `viewerWorker`, a large (paged) spreadsheet opens in that worker for the interactive viewer. */
     interactiveSheets?: boolean
     viewerWorker?: () => ViewerWorkerPort
-    /** Experimental. The language of error messages and notices, as `<OfficeDoc locale>`. A change does not open the file again, and a message already shown keeps its language. */
+    /** The language of error messages and notices, as `<OfficeDoc locale>`. A change does not open the file again, and a message already shown keeps its language. */
     locale?: string
-    /** Experimental. The host's own text for some messages, as `<OfficeDoc messages>`. */
+    /** The host's own text for some messages, as `<OfficeDoc messages>`. */
     messages?: Partial<ViewerMessages>
   } = {},
 ): OfficeFileState {
