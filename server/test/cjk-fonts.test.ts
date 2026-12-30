@@ -33,7 +33,7 @@ it('takes the first evidence in the design order', () => {
   expect(chooseLanguage({ requested: 'inherit', file: { setting: 'zh-CN' }, server })).toBe('ko-KR')
   expect(chooseLanguage({ requested: 'inherit', file: { setting: 'zh-CN' } })).toBe('zh-CN')
   expect(chooseLanguage({ requested: 'en-US' })).toBe('en-US')
-  expect(chooseLanguage({ requested: 'inherit' })).toBe('inherit')
+  expect(chooseLanguage({ requested: 'inherit' })).toBe('en-US')
 })
 it('finds text the font pack cannot draw', () => {
   for (const t of ['a直', 'かな', '한국', 'ㄅ', '。', 'Ａ', '𠀋']) expect(needsCjkFont(t)).toBe(true)

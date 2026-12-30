@@ -254,7 +254,7 @@ describe('long notes', () => {
     const backend = serverBackend()
     const notes = paragraphs.map(([text]) => ({ level: 0, text: text! }))
     for (const scale of [1, 2] as const) {
-      const d = drawNotes(notes, scale, backend)
+      const d = drawNotes({ paragraphs: notes, truncated: false }, scale, backend)
       expect([d.w, d.h, d.truncated]).toEqual([720 * scale, NOTES_MAX_PX, true])
       expect(d.lines.at(-1)!.text).toBe(NOTES_CONTINUATION)
       expect(d.chars).toBeGreaterThan(0)

@@ -64,7 +64,7 @@ export function createRecorder(backing: CanvasRenderingContext2D, opts: {
   patternSources?: 'live' | 'snapshot';
   /** Synchronous backend reader for decoded image sources; canvases read their own pixels. */
   readImage?: (source: CanvasImageSource) => ImageSnapshot;
-}): { ctx: CanvasRenderingContext2D; finish(): RecordedUnit } {
+}): { ctx: CanvasRenderingContext2D; opCount(): number; finish(): RecordedUnit } {
   if (!Number.isFinite(opts.scale) || opts.scale <= 0) throw new RangeError('Invalid recorder scale')
   // Scale is supplied by the caller's paint transform; never inferred from browser DPR.
   const writer = new OpWriter(), assets = opts.assets ?? new AssetTable(), native = backing as unknown as Native
@@ -260,5 +260,5 @@ export function createRecorder(backing: CanvasRenderingContext2D, opts: {
       return true
     },
   }) as CanvasRenderingContext2D
-  return { ctx, finish: () => reason ? { discriminator: 3, reason } : { discriminator: 1, ops: writer.bytes(), opCount: writer.opCount, assets: assets.all() } }
+  return { ctx, opCount: () => writer.opCount, finish: () => reason ? { discriminator: 3, reason } : { discriminator: 1, ops: writer.bytes(), opCount: writer.opCount, assets: assets.all() } }
 }

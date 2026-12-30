@@ -88,7 +88,7 @@ another font with them. The image grows by about 115 MB.
 - **`LANG` is part of the layout fingerprint.** Set it to the language of most
   of your readers, for example `LANG=ja_JP.UTF-8`, and keep it: after a change
   `trace` renders older marked pages differently. `en_US.UTF-8` and `C` count
-  as the same, because neither names a region.
+  as the same.
   Installing or removing Noto also changes how such pages render, and the
   fingerprint does not show it.
 - **Relaxed sessions** get such pages as images, because the font pack that the
@@ -96,13 +96,17 @@ another font with them. The image grows by about 115 MB.
   too (Chinese, Japanese kana and Korean are checked separately), text in a
   font of the pack, such as Calibri, is still sent, and the browser
   draws it with the reader's own fonts; text in a named Asian font is an image
-  either way. A viewer's mark with Asian characters makes every page an image.
+  either way. A viewer's mark does not decide: on a page sent as drawing
+  commands, the browser draws Asian characters in it with the reader's own fonts.
 - **Limits.** Word's language per run is not read, so Japanese text set in
-  Calibri in a file with no Asian default follows `LANG`. Speaker notes are
-  drawn as plain text in one font, so their regional shapes follow `LANG`. Kaiti and similar
-  brush styles are drawn as serif. When the server's language is Chinese,
-  Japanese or Korean, it also replaces the language of other runs in
-  PowerPoint, so special letter forms, such as Serbian italics, are not used.
+  Calibri in a file with no Asian default follows `LANG`. Many
+  ordinary Office files name no Asian font at all; they follow `LANG` too, or
+  the file's language settings if `LANG` is not Asian.
+  Speaker notes are plain text in one font, drawn in the language that most of
+  their Asian text is marked with, or else as `LANG` says. A run in another
+  language, such as Serbian, keeps its own letter forms, except where one piece
+  of it also holds Asian characters. Kaiti and similar brush styles are drawn as
+  serif.
 
 Tests: `test/cjk-*.test.ts`. The one with real glyphs, `cjk-glyphs.test.ts`,
 runs only with `OV_CJK_REQUIRED=1` (CI job `server-cjk`). Results:

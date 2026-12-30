@@ -55,6 +55,17 @@ protected and relaxed sessions; slideshow, presenter view with notes, print. No 
 the style of its font. Speaker notes are plain text in one font, so their style and region do not follow the slide's fonts.
 The presenter view was checked for its notes only: that test deck's slide is empty.
 
+## Follow-ups (2026-12-30)
+
+Checked by tests on macOS, without Noto; the glyph tests need the CI job.
+
+- The canvas always gets a named language, so settings such as `LANGUAGE` do not reach it. That `LANGUAGE` changed shapes
+  before could not be reproduced on macOS.
+- Text in another language (German, Serbian) keeps it; Asian text in the same run takes the region, measured and painted
+  alike in pages and slideshows.
+- Speaker notes use the language of most of their Asian characters.
+- A viewer's mark no longer decides whether a relaxed page is sent as an image.
+
 ## Not checked
 
 - Line breaks against real Office.

@@ -45,7 +45,7 @@ import { UNIT_RASTER_DECODED_CAP } from '../../src/stream/raster'
 import { drawsCjk, serverBackend } from './backend'
 import { facesUsed, loadPack, pinFonts } from './fonts'
 import { inDocument, readCjkDefaults } from './cjk-document'
-import { CJK_TABLE_VERSION, serverLanguage, type CjkDefaults } from './cjk-fonts'
+import { CJK_TABLE_VERSION, serverTag, type CjkDefaults } from './cjk-fonts'
 import { admit, projectPackage, type PolicyDiagnostic } from './policy'
 import { hiddenSlideUnits } from './policy/pptx'
 import { pptxPackageHandle } from '../../src/pptx/parse'
@@ -175,7 +175,7 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
   h.update(`pack@${pack.version}:${pack.faces.map((f) => `${f.id}=${f.hash96}`).join(',')}\n`)
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/2\n`)
-  h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverLanguage() ?? 'none'}\n`)
+  h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverTag()}\n`)
   h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
   if (options.officeMath) h.update(`omml:${(math ?? mathFontAt(options.mathFontPath ?? bundledMathFontPath())).id}\n`)
   return h.digest('hex')
@@ -293,7 +293,7 @@ function boundedBudget(max: number): FormatBudget {
 }
 
 /** The jobs that lay out, measure or paint a document; each takes its key first. */
-const DRAWING_JOBS = ['render', 'text', 'renderTile', 'sheetSnapshot', 'sheetText', 'sheetView', 'sheetViewPrep', 'sheetLayout', 'showPlan', 'showTrack', 'showMorph', 'showMorphReference', 'notes'] as const
+export const DRAWING_JOBS = ['render', 'text', 'renderTile', 'sheetSnapshot', 'sheetText', 'sheetView', 'sheetViewPrep', 'sheetLayout', 'showPlan', 'showTrack', 'showMorph', 'showMorphReference', 'notes'] as const
 
 export class DocumentHost {
   readonly backend: CanvasBackend
@@ -915,7 +915,7 @@ export class DocumentHost {
     if (job.projection === 'commands') {
       const cmd = this.recordCommands(paintable, job.unitIndex, w, h, job.scale, page, mark, observers)
       if (cmd.ok) {
-        const use = facesUsed(cmd.ops, loadPack(), (text) => drawsCjk(this.backend, text))
+        const use = facesUsed(cmd.ops, loadPack(), (text) => drawsCjk(this.backend, text), cmd.pageOps)
         if (use.unpinned.length === 0 && !use.faces.some((f) => job.missingFaces?.includes(f))) return { kind: 'commands', w, h, ops: cmd.ops, opCount: cmd.opCount, assets: cmd.assets, faces: use.faces, evidence: cmd.evidence }
         return { ...this.raster(paintable, job.unitIndex, w, h, job.scale, page, mark, observers), fallback: 'face-missing' }
       }
@@ -1111,7 +1111,7 @@ export class DocumentHost {
     let notes
     try { notes = await readSlideNotes(doc.notes.pkg, doc.notes.slideParts[job.unitIndex]!, job.unitIndex) } finally { doc.notes.pkg.dropCache() }
     if (!job.draw) return { kind: 'notes-plan', ...planNotes(notes, scale, this.backend) }
-    const d = drawNotes(notes.paragraphs, scale, this.backend, notes.truncated)
+    const d = drawNotes(notes, scale, this.backend)
     if (!unitSurfaceAllowed(d.w, d.h)) throw new RenderRefusal('oversize')
     const mark = markOptions(job.mark)
     if (mark) paintMark(d.ctx, { widthPx: NOTES_WIDTH_CSS, heightPx: d.h / scale }, mark)
@@ -1261,10 +1261,11 @@ export class DocumentHost {
     for (const o of observers) o.beforeUnit(painted, index)
     paintable.paint(painted)
     for (const o of observers) o.afterUnit(painted, index)
+    const pageOps = rec.opCount()
     if (mark) paintMark(ctx, page, mark)
     const out = rec.finish()
     if (out.discriminator === 3) return { ok: false as const, reason: out.reason }
-    return { ok: true as const, ops: out.ops, opCount: out.opCount, assets: out.assets, evidence: evidence() }
+    return { ok: true as const, ops: out.ops, opCount: out.opCount, pageOps, assets: out.assets, evidence: evidence() }
   }
 }
 
