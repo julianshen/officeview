@@ -7,13 +7,14 @@
  * Notes travel only as this image (NOTES_RASTER, kind 7); never as text.
  */
 import { posix } from 'node:path'
-import { parseXmlOrdered } from '../../src/core/xml'
+import { attrs, elementChildren, getChild, getChildren, parseXmlOrdered, textOf, type XmlNode } from '../../src/core/xml'
 import type { CanvasBackend } from '../../src/core/canvas-backend'
 import type { OfficePackage } from '../../src/core/zip'
 import { READER_LIMITS } from '../../src/slideshow/read/limits'
 import { readNotes } from '../../src/slideshow/read/notes'
 import type { NoteParagraph } from '../../src/slideshow/types'
 import { encodeRasterBody } from '../../src/stream/raster'
+import { cjkLanguage, needsCjkFont, type CjkLanguage } from './cjk-fonts'
 import { all, attr, readTree } from './policy/tree'
 
 export const NOTES_WIDTH_CSS = 720
@@ -37,8 +38,28 @@ export function encodeNotesBody(unitIndex: number, w: number, h: number, png: Ui
   return out
 }
 
-/** Slide notes as read: `truncated` when the reader's 65,536-character cap cut them. */
-export interface SlideNotes { paragraphs: NoteParagraph[]; truncated: boolean }
+/** Slide notes as read: `truncated` when the reader's 65,536-character cap cut them; `language` that of most of their Asian text. */
+export interface SlideNotes { paragraphs: NoteParagraph[]; truncated: boolean; language?: CjkLanguage }
+
+/** The region the notes' text names for most of its Chinese, Japanese and Korean characters, over what `readNotes` shows
+ * (runs and fields of the body, up to its character cap); undefined when none does. */
+function notesLanguage(xml: XmlNode | undefined): CjkLanguage | undefined {
+  const count = new Map<CjkLanguage, number>()
+  let left = READER_LIMITS.notesChars
+  for (const sp of getChildren(getChild(getChild(xml, 'cSld'), 'spTree'), 'sp')) {
+    if (attrs(getChild(getChild(getChild(sp, 'nvSpPr'), 'nvPr'), 'ph')).type !== 'body') continue
+    for (const p of getChildren(getChild(sp, 'txBody'), 'p')) for (const [kind, r] of elementChildren(p)) {
+      if (kind !== 'r' && kind !== 'fld') continue
+      const text = textOf(getChild(r, 't')).slice(0, left), language = cjkLanguage(attrs(getChild(r, 'rPr')).lang)
+      left -= text.length
+      if (!language) continue
+      let asian = 0
+      for (const ch of text) if (needsCjkFont(ch)) asian++
+      if (asian) count.set(language, (count.get(language) ?? 0) + asian)
+    }
+  }
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0]
+}
 
 /** The notes of the slide at `slidePart` in `pkg` (the original package): its
  * non-external notesSlide relationship, read under the reader's byte caps.
@@ -56,8 +77,9 @@ export async function readSlideNotes(pkg: OfficePackage, slidePart: string, inde
   const xml = await pkg.boundedText(path, READER_LIMITS.notesBytes)
   if (xml === undefined) return none
   let truncated = false
-  const paragraphs = readNotes(parseXmlOrdered(xml), index, { add(d) { if (d.code === 'notes-truncated') truncated = true }, list: () => [] })
-  return { paragraphs, truncated }
+  const root = parseXmlOrdered(xml), language = notesLanguage(root)
+  const paragraphs = readNotes(root, index, { add(d) { if (d.code === 'notes-truncated') truncated = true }, list: () => [] })
+  return { paragraphs, truncated, ...(language ? { language } : {}) }
 }
 
 /** Local Presenter View's bullet rule: an authored character, or a plain bullet for an auto-number scheme. */
@@ -161,21 +183,25 @@ export function layoutNotes(paragraphs: readonly NoteParagraph[], scale: 1 | 2, 
   return { w: NOTES_WIDTH_CSS * scale, h: h * scale, truncated, chars: lines.reduce((n, l) => n + l.chars, 0), lines }
 }
 
-const measurer = (backend: CanvasBackend) => {
+/** The canvas language, which TypeScript's DOM types lack here. */
+const setLanguage = (ctx: CanvasRenderingContext2D, lang: string) => { (ctx as unknown as { lang: string }).lang = lang }
+
+const measurer = (backend: CanvasBackend, language: CjkLanguage | undefined) => {
   const ctx = backend.createCanvas(1, 1).getContext('2d') as unknown as CanvasRenderingContext2D
   ctx.font = NOTES_FONT
+  if (language) setLanguage(ctx, language)
   return (s: string) => ctx.measureText(s).width
 }
 
 /** Plans the image without allocating it (the audit row is written between plan and draw). */
 export function planNotes(notes: SlideNotes, scale: 1 | 2, backend: CanvasBackend): Omit<NotesLayout, 'lines'> {
-  const { lines: _, ...plan } = layoutNotes(notes.paragraphs, scale, measurer(backend), notes.truncated)
+  const { lines: _, ...plan } = layoutNotes(notes.paragraphs, scale, measurer(backend, notes.language), notes.truncated)
   return plan
 }
 
 /** Draws the notes on white (device size `w × h`); the caller paints the visible mark on `ctx` (CSS units). */
-export function drawNotes(paragraphs: readonly NoteParagraph[], scale: 1 | 2, backend: CanvasBackend, readerTruncated = false): NotesLayout & { canvas: ReturnType<CanvasBackend['createCanvas']>; ctx: CanvasRenderingContext2D } {
-  const layout = layoutNotes(paragraphs, scale, measurer(backend), readerTruncated)
+export function drawNotes(notes: SlideNotes, scale: 1 | 2, backend: CanvasBackend): NotesLayout & { canvas: ReturnType<CanvasBackend['createCanvas']>; ctx: CanvasRenderingContext2D } {
+  const layout = layoutNotes(notes.paragraphs, scale, measurer(backend, notes.language), notes.truncated)
   const canvas = backend.createCanvas(layout.w, layout.h)
   const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
   ctx.scale(scale, scale)
@@ -184,6 +210,9 @@ export function drawNotes(paragraphs: readonly NoteParagraph[], scale: 1 | 2, ba
   ctx.fillStyle = '#1a1a1a'
   ctx.font = NOTES_FONT
   ctx.textBaseline = 'alphabetic'
+  if (notes.language) setLanguage(ctx, notes.language)
   for (const l of layout.lines) ctx.fillText(l.text, l.x, l.y + BASELINE)
+  // The mark painted next is not notes text.
+  setLanguage(ctx, 'inherit')
   return { ...layout, canvas, ctx }
 }
