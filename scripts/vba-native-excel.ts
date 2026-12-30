@@ -45,15 +45,15 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' = 'baseline', scale?: InvoiceScale): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' | 'invoice-unfiltered' = 'baseline', scale?: InvoiceScale): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
   let filters: string[] = []
-  if (kind === 'invoice') {
+  if (kind === 'invoice' || kind === 'invoice-unfiltered') {
     const grid = await import('./vba-calculated-grid')
     bytes = await grid.invoiceBook(scale)
     await grid.readInvoice(bytes, false, scale)
     const last = scale ? scale[0] + 1 : 6
-    filters = ['autofilter range (range "A1:H' + last + '" of worksheet "Data" of wb) field 1 criteria1 "Unpaid"']
+    if (kind === 'invoice') filters = ['autofilter range (range "A1:H' + last + '" of worksheet "Data" of wb) field 1 criteria1 "Unpaid"']
   } else if (kind === 'calculated' || kind === 'multi') {
     const multi = kind === 'multi'
     const grid = await import('./vba-calculated-grid')

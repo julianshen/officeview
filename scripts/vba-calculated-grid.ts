@@ -83,9 +83,10 @@ export async function readCalculated(bytes: Uint8Array, saved: boolean, multi = 
   const { visible, lines: products, results } = await readTable(orders(multi), bytes, saved)
   return { visible, products, results }
 }
-export const readInvoice = (bytes: Uint8Array, saved: boolean, scale?: invoice.InvoiceScale) => readTable(invoices(scale), bytes, saved)
+export const readInvoice = (bytes: Uint8Array, saved: boolean, scale?: invoice.InvoiceScale, filtered = saved) =>
+  readTable(invoices(scale), bytes, saved, filtered)
 
-async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout, bytes: Uint8Array, saved: boolean) {
+async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout, bytes: Uint8Array, saved: boolean, filtered = saved) {
   const [lines, results] = await readControlSheets(sheets, bytes, saved)
   const zip = await JSZip.loadAsync(bytes)
   const data = parseXml(await zip.file(sheet)!.async('string'))
@@ -98,12 +99,12 @@ async function readTable({ sheets, extent, headers, formulas, rowCount }: Layout
   const hidden = getChildren(getChildren(data, 'sheetData')[0], 'row')
     .filter(row => ['true', '1'].includes(attrs(row).hidden)).map(row => Number(attrs(row).r))
   const paid = sheets.Data.filter(c => c.ref.startsWith('A') && c.literal === 'Paid').map(c => Number(c.ref.slice(1)))
-  assert.deepEqual(hidden, saved ? paid : [])
+  assert.deepEqual(hidden, filtered ? paid : [])
   const filters = getChildren(t, 'autoFilter')
   assert.equal(filters.length, 1)
   assert.equal(attrs(filters[0]).ref, extent)
   const fields = getChildren(filters[0], 'filterColumn')
-  assert.deepEqual(fields.map(c => attrs(c).colId), saved ? ['0'] : [])
-  if (saved) assert.deepEqual(getChildren(getChildren(fields[0], 'filters')[0], 'filter').map(f => attrs(f).val), ['Unpaid'])
+  assert.deepEqual(fields.map(c => attrs(c).colId), filtered ? ['0'] : [])
+  if (filtered) assert.deepEqual(getChildren(getChildren(fields[0], 'filters')[0], 'filter').map(f => attrs(f).val), ['Unpaid'])
   return { visible: Array.from({ length: rowCount }, (_, i) => i + 2).filter(r => !hidden.includes(r)), lines, results }
 }
