@@ -23,10 +23,10 @@ export function decompress(input: Uint8Array, out: Uint8Array, mode: 'strict' | 
     const start = n
     while (p < end) {
       const flags = input[p++]
-      // Some Office streams end with one unused zero flag after a full
-      // group. It emits no bytes. MS-OVBA §2.4.1.1.7 requires at least one
-      // token, so never accept it during execution discovery.
-      if (mode === 'view' && flags === 0 && p === end && end === input.length && n > start) break
+      // Office can end a chunk with an unused zero flag after a full token
+      // group. For display only, consume it without emitting a byte. The
+      // size check below still requires 4096 bytes for every non-final chunk.
+      if (mode === 'view' && flags === 0 && p === end && n > start) break
       check(p < end)
       for (let bit = 1; bit <= 128 && p < end; bit <<= 1) {
         const offset = n - start
