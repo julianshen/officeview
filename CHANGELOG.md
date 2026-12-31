@@ -20,6 +20,7 @@ in git history.
 - **The assistant in the reader's language (`@officeview/assistant/ui`).** `<OfficeAssistant>` follows the `locale` of the viewer it is in or beside, or takes its own `locale` and `messages`; `title` and `placeholder` still win. Each language is a file of its own in the package, loaded on demand. `<Pencil>` takes a `label`. The agent's replies, the tools and `describeStep` stay as they are.
 
 - Confirm the active cell and a selected rectangle before using `ActiveCell` and `Selection` in an Excel procedure. Procedure projects reserve both names. Deploy the worker and viewer together.
+- Excel macro confirmations preserve repeated spaces in workbook names, sheet names and direct function arguments. Quoted text shows invisible characters such as direction controls as escapes. The underlying values stay unchanged.
 - Excel procedures can qualify a literal worksheet name or index with `ThisWorkbook`. That name is reserved in procedure projects.
 - Review and recalculate an entire invoice table after a procedure edits its inputs, without applying a filter.
 - Add explicit `CDbl`, `CBool` and `CStr` conversions in confirmed procedures and pure functions. The worker reserves these three names.

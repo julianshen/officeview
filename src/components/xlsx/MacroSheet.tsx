@@ -255,12 +255,21 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
 
   /** A paragraph's sentences, apart by a space where the language writes one. */
   const gap = /^(?:zh|ja)/.test(text?.tag ?? '') ? '' : ' '
-  /** A message with a list of cells, or a sheet name, in its place. */
+  /** Insert workbook text after splitting the translated message so data cannot supply extra placeholders. */
   const place = (message: string, part: ReactNode) => message.split(/(\uE000)/).map((piece, i) =>
     i % 2 ? <Fragment key={i}>{part}</Fragment> : piece)
   const list = (key: CellsKey, addresses: readonly string[]) => place(t(key, { cells: AT }), addressList(addresses))
-  const sheetName = (index: number) => <bdi dir="ltr" lang={own} style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[index].name}</bdi>
-  const where = <><bdi lang={title === undefined ? undefined : own}>{title ?? t('macroRun.workbook')}</bdi> · <bdi lang={own}>{doc.sheets[cursor.sheet].name}</bdi></>
+  // Keep untrusted text inside its own directional boundary. JSON quoting
+  // distinguishes real escape sequences from text containing a literal backslash.
+  function reviewText(text: string, quoted = false) {
+    const visible = JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]/gu,
+      char => char.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
+    return <bdi dir="ltr" lang={own} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {quoted ? visible : visible.slice(1, -1)}
+    </bdi>
+  }
+  const sheetName = (index: number) => reviewText(doc.sheets[index].name)
+  const where = <>{title === undefined ? <bdi>{t('macroRun.workbook')}</bdi> : reviewText(title)} · {sheetName(cursor.sheet)}</>
 
   return <>
     <section aria-label={t('macroRun.panel')} lang={text?.tag} style={{ padding: '6px 12px', maxHeight: '30vh', overflow: 'auto' }}>
@@ -331,8 +340,13 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
             ? t('macroRun.updatesOnly', { cell: columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) })
             : t('macroRun.mayChange')}</p>
           {!chosen.fn && <p>{cursor.pick ? t('macroRun.selection', selectionSummary(cursor.pick)) : t('macroRun.noSelection')}</p>}
-          {invocation.cell && <p>{saved && saved.value != null ? t('macroRun.savedValue', { value: String(saved.value) }) : t('macroRun.noSavedValue')}</p>}
-          {invocation.cell && <p>{t('macroRun.call', { call: `${invocation.name}(${invocation.args.map(v => JSON.stringify(v)).join(', ')})` })}</p>}
+          {invocation.cell && <p>{saved && saved.value != null
+            ? place(t('macroRun.savedValue', { value: AT }), typeof saved.value === 'string' ? reviewText(saved.value, true) : String(saved.value))
+            : t('macroRun.noSavedValue')}</p>}
+          {invocation.cell && <p>{place(t('macroRun.call', { call: AT }),
+            <span dir="ltr" lang={own}>{invocation.name}({invocation.args.map((v, i) => <Fragment key={i}>
+              {i > 0 && ', '}{typeof v === 'string' ? reviewText(v, true) : JSON.stringify(v)}
+            </Fragment>)})</span>)}</p>}
           <button type="button" disabled={busy} onClick={run}>{t(chosen.fn ? 'macroRun.calculateCell' : 'macroRun.runOnce')}</button>
         </div>}
       </>}

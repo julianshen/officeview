@@ -1,6 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import MacroSheet from '../src/components/xlsx/MacroSheet'
+import { fmt } from '../src/i18n/fmt'
+import ja from '../src/i18n/locales/ja'
+import { TextContext } from '../src/i18n/react'
+import { EN } from '../src/i18n/say'
 import { OfficePackage } from '../src/core/zip'
 import { projectReader } from '../src/core/vba/access'
 import { parseXlsx } from '../src/xlsx/parse'
@@ -69,3 +73,37 @@ it.each(['ByRef n As Double', 'n As Double', 'ByVal n As Double, ByRef output As
     expect(ui.getByText('Book.Safe')).toBeTruthy()
     expect(ui.queryByText('Book.Tax')).toBeNull()
   })
+
+it('keeps argument boundaries, spaces and invisible characters legible before confirmation', async () => {
+  const text = 'North  Branch\u200b, "West"\u202e'
+  const bytes = await asVariant(await buildXlsx([{ name: 'Order  Lines', rows: [{ r: 1, cells: [
+    { ref: 'A1', t: 'str', v: text },
+    { ref: 'B1', formula: 'JoinText(A1,"North Branch","\\u200b","מחיר")', t: 'str', v: '0\u00a07' },
+  ] }] }]), 'xlsm', { parts: { 'xl/vbaProject.bin': fixture(metadata.replace('Document=Book/&H00000000', 'Module=Book'),
+    3, 1252, 'Function JoinText(ByVal a As String, ByVal b As String, ByVal c As String, ByVal d As String) As String\r\nJoinText = a & b & c & d\r\nEnd Function') } })
+  const doc = await parseXlsx(await OfficePackage.load(bytes))
+  const view = <MacroSheet doc={doc} read={projectReader(doc)!} title="North  Branch.xlsm">
+    {(_, move) => <button onClick={() => move(0, 0, 1)}>Select B1</button>}
+  </MacroSheet>
+  const ui = render(<TextContext.Provider value={EN}>{view}</TextContext.Provider>)
+  fireEvent.click(ui.getByText('Choose a macro'))
+  const select = await ui.findByRole('combobox')
+  fireEvent.click(ui.getByText('Select B1'))
+  fireEvent.change(select, { target: { value: '0' } })
+  expect(ui.getByText('Calculate this cell once')).toBeTruthy()
+  const call = ui.getByText(/^Call:/).closest('p')!
+  const args = Array.from(call.querySelectorAll('bdi'))
+  expect(args.map(a => a.textContent)).toEqual([
+    '"North  Branch\\u200b, \\"West\\"\\u202e"', '"North Branch"', '"\\\\u200b"', '"מחיר"',
+  ])
+  expect(args.map(a => JSON.parse(a.textContent!))).toEqual([text, 'North Branch', '\\u200b', 'מחיר'])
+  expect(ui.getByText(/^Saved value:/).closest('p')!.textContent).toBe('Saved value: "0\\u00a07"')
+  for (const entry of [...args, ui.getByText('Order Lines'), ui.getByText('North Branch.xlsm')])
+    expect(getComputedStyle(entry).whiteSpace).toBe('pre-wrap')
+  const callText = call.textContent!.slice('Call: '.length)
+  ui.rerender(<TextContext.Provider value={{ tag: 'ja', table: ja, f: fmt('ja') }}>{view}</TextContext.Provider>)
+  expect(ui.getByText(/^呼び出し:/).closest('p')!.textContent).toBe('呼び出し: ' + callText)
+  expect(ui.getByText(/^保存された値:/).closest('p')!.textContent).toBe('保存された値: "0\\u00a07"')
+  expect(ui.getByText('このセルを 1 回だけ計算')).toBeTruthy()
+  expect(doc.sheets[0].rows[0].cells[0].value).toBe(text)
+})
