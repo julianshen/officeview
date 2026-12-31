@@ -12,7 +12,7 @@ in git history.
 
 ### Added
 
-- The VBA source panel can now display unlocked projects that have one unused zero flag at the end of a compressed stream. Execution checks still reject those projects.
+- The VBA source panel can now display unlocked projects that have an unused zero flag at the end of a compressed chunk, even when another chunk follows. Execution checks still reject those projects.
 
 - Find text across readable VBA modules in local workbooks, documents and presentations. The source panel adds the message IDs `macros.find`, `macros.next`, `macros.previous`, `macros.noMatches` and `macros.location` (name, line).
 

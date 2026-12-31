@@ -105,6 +105,32 @@ it('only tolerates a single terminal zero flag following a complete token group 
   expect(() => decode(padded, 7)).toThrow(VbaError)
 })
 
+// Seven literal bytes and one distance-one copy fill a 4 KiB chunk.
+// Office can append a zero flag after those eight tokens, even mid-stream.
+const fullChunk = (byte: number, flag = 0) =>
+  [0x0a, 0xb0, 0x80, ...Array(7).fill(byte), 0xf6, 0x0f, flag]
+const tail = [1, 0xb0, 0, 67]
+
+it('displays padded full chunks and resumes at each next header, only in view mode', () => {
+  const input = new Uint8Array([1, ...fullChunk(65), ...fullChunk(66), ...tail])
+  const out = new Uint8Array(8193)
+  const text = new TextDecoder().decode(decompress(input, out, 'view'))
+  expect(text).toBe('A'.repeat(4096) + 'B'.repeat(4096) + 'C')
+  expect(() => decompress(input, out, 'strict')).toThrow(VbaError)
+  expect(() => decompress(input, out.subarray(1), 'view')).toThrow(/limit/)
+})
+
+it('rejects malformed padding and still validates the next chunk independently', () => {
+  for (const chunks of [
+    [...fullChunk(65, 1), ...tail],
+    [...fullChunk(65), 1], // incomplete next header
+    [...fullChunk(65), 0, 0xb0, 0], // empty token group
+    [...fullChunk(65), 2, 0xb0, 1, 0, 0], // copy across the chunk boundary
+  ]) {
+    expect(() => decompress(new Uint8Array([1, ...chunks]), new Uint8Array(8193), 'view')).toThrow(VbaError)
+  }
+})
+
 it('shows the same source in the workbook but only offers the canonical project for review', { timeout: 15000 }, async () => {
   for (const padded of [true, false]) {
     const project = fixture(standardProject, 3, 1252, paddedCode, padded ? 'module' : undefined)
