@@ -3,9 +3,13 @@ export const u32 = (n: number) => [...u16(n), ...u16(n >>> 16)]
 const text = (s: string) => Array.from(s, c => c.charCodeAt(0))
 const wide = (s: string) => text(s).flatMap(u16)
 const record = (tag: number, bytes: number[] = []) => [...u16(tag), ...u32(bytes.length), ...bytes]
-function literals(data: number[]) {
+function literals(data: number[], trailingFlag = false) {
   const chunk: number[] = []
   for (let i = 0; i < data.length; i += 8) chunk.push(0, ...data.slice(i, i + 8))
+  if (trailingFlag) {
+    if (!data.length || data.length % 8) throw Error('A trailing flag needs a full token group')
+    chunk.push(0)
+  }
   return [1, ...u16(0xb000 + chunk.length - 1), ...chunk]
 }
 
@@ -16,14 +20,16 @@ export const metadata = [
   'CMG="DBD966ECE4F0E4F0E4F0E4F0"', 'DPB="5557E86E18E919E919E9"', 'GC="CFCD72F0961011111111EE"', '',
 ].join('\r\n')
 export const code = "Private Sub Workbook_Open()\r\n' café <i>sample</i>\r\nEnd Sub\r\n"
-export function fixture(project = metadata, offset = 3, cp = 1252, standard?: string) {
+export function fixture(project = metadata, offset = 3, cp = 1252, standard?: string, padded?: 'dir' | 'module') {
   const dir = literals([
     ...record(1, u32(1)), ...record(2, u32(1033)), ...record(0x14, u32(1033)), ...record(3, u16(cp)),
+    // An optional name record aligns the directory to eight literal tokens.
+    ...(padded === 'dir' ? record(4, text('Demo12')) : []),
     ...record(9, u32(0)), ...u16(0), ...record(15, u16(1)), ...record(0x13, u16(0)),
     ...record(0x19, text('Book')), ...record(0x47, wide('Book')), ...record(0x1a, text('Data')), ...record(0x32, wide('Data')),
     ...record(0x1c), ...record(0x48), ...record(0x31, u32(offset)), ...record(0x1e, u32(0)), ...record(0x2c, u16(0)),
     ...record(standard ? 0x21 : 0x22), ...record(0x2b), ...record(0x10),
-  ])
+  ], padded === 'dir')
   const bytes = new Uint8Array(7 * 512)
   const put = (at: number, n: number) => bytes.set(u32(n), at)
   bytes.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
@@ -49,6 +55,6 @@ export function fixture(project = metadata, offset = 3, cp = 1252, standard?: st
   }
   stream(1, 'PROJECT', text(project), 2)
   stream(3, 'dir', dir, 4)
-  stream(4, 'Data', [42, 42, 42, ...literals(text(standard ?? code))])
+  stream(4, 'Data', [42, 42, 42, ...literals(text(standard ?? code), padded === 'module')])
   return bytes
 }

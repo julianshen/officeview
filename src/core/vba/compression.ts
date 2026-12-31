@@ -2,7 +2,7 @@ import { check } from './compound'
 
 // MS-OVBA §2.4.1. The caller supplies a single bounded output arena, reused
 // across modules. Back references can overlap but cannot cross chunks.
-export function decompress(input: Uint8Array, out: Uint8Array) {
+export function decompress(input: Uint8Array, out: Uint8Array, mode: 'strict' | 'view' = 'strict') {
   check(input[0] === 1)
   let p = 1, n = 0
   for (let chunks = 0; p < input.length; chunks++) {
@@ -23,6 +23,10 @@ export function decompress(input: Uint8Array, out: Uint8Array) {
     const start = n
     while (p < end) {
       const flags = input[p++]
+      // Some Office streams end with one unused zero flag after a full
+      // group. It emits no bytes. MS-OVBA §2.4.1.1.7 requires at least one
+      // token, so never accept it during execution discovery.
+      if (mode === 'view' && flags === 0 && p === end && end === input.length && n > start) break
       check(p < end)
       for (let bit = 1; bit <= 128 && p < end; bit <<= 1) {
         const offset = n - start
