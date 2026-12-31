@@ -1,4 +1,5 @@
 import type { PageSpec, Paintable } from '../../render/paint'
+import { PdfWriter, PX_TO_PT, rgbOf, zlibDeflate } from '../../print/pdf'
 
 // Same raster scale and axis ceiling as InteractiveSheetDoc.tsx's print path
 // (its PRINT_SCALE and PRINT_MAX_AXIS).
@@ -8,9 +9,11 @@ export const PRINT_MAX_BYTES = 64 * 1024 * 1024
 export const PRINT_JOB_MAX_DECODED = 1024 * 1024 * 1024
 export const PRINT_JOB_MAX_BLOB_BYTES = 192 * 1024 * 1024
 export type PrintPlan = { kind: 'ok'; scale: 1 | 2 } | { kind: 'refused'; reason: 'too-large' }
+/** `decoded` bounds what a browser decodes at once when the pages print as images. A PDF holds its pages compressed
+ * and is read a page at a time, so there (`pdf`) the sum only picks the scale: past it the job prints at scale 1. */
 export function planPrintJob(specs: readonly PageSpec[], budgets = {
   decoded: PRINT_JOB_MAX_DECODED, workspace: PRINT_MAX_BYTES, maxAxis: PRINT_MAX_AXIS,
-}): PrintPlan {
+}, pdf = false): PrintPlan {
   for (const scale of [PRINT_SCALE, 1] as const) {
     let total = 0
     if (specs.every(({ widthPx, heightPx }) => {
@@ -18,7 +21,7 @@ export function planPrintJob(specs: readonly PageSpec[], budgets = {
       const bytes = w * h * 4
       total += bytes
       return w > 0 && h > 0 && w <= budgets.maxAxis && h <= budgets.maxAxis &&
-        bytes <= budgets.workspace && total <= budgets.decoded
+        bytes <= budgets.workspace && (total <= budgets.decoded || (pdf && scale === 1))
     })) return { kind: 'ok', scale }
   }
   return { kind: 'refused', reason: 'too-large' }
@@ -115,12 +118,123 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
   }
 }
 
-/** Prints already-rasterized pages (for example server-drawn PNGs) through the
- * same hidden frame, page rules, ceiling and cleanup as `printDocument`. */
+/** Whether this browser can print a PDF shown in a frame. Phones and tablets say yes and then print the frame as a
+ * picture of its first page, or nothing, so a touch-first device keeps the image pages. */
+export function canPrintPdf(host: Window): boolean {
+  const nav = host.navigator as Navigator & { pdfViewerEnabled?: boolean; userAgentData?: { mobile?: boolean } }
+  if (nav.pdfViewerEnabled !== true) return false
+  if (nav.userAgentData?.mobile) return false
+  return !(/Android|iPhone|iPad|iPod/.test(nav.userAgent) || (nav.maxTouchPoints > 1 && /Macintosh/.test(nav.userAgent)))
+}
+
+/** The pages a job prints: a unit that knows its paper pages (an Excel sheet) gives those, any other unit is one page. */
+export function printPagesOf(units: readonly Paintable[]): Paintable[] {
+  return units.flatMap(unit => {
+    if (unit.refusal?.length || !unit.printPages) return [unit]
+    const pages = unit.printPages()
+    return pages.length ? pages : [unit]
+  })
+}
+
+interface PixelPage extends PageSpec { /** Raster size and its opaque pixels, RGBA. */ width: number; height: number; rgba: Uint8ClampedArray | Uint8Array }
+type SurfaceOptions = { signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void }
+const live = new WeakMap<Document, PrintJob>()
+
+/**
+ * The PDF print surface: the pages are written into one PDF, each at its own
+ * size, and that PDF prints from a hidden frame. The browser's print dialog
+ * then deals with real pages, so no image can spill onto a second sheet or
+ * leave a blank one behind, whatever the paper and the host page's CSS.
+ * Resolves `'unprintable'` when the frame cannot be printed here (the caller
+ * falls back to image pages); the frame lives until the next job, an abort or
+ * `dispose`, because a PDF frame reports no dependable `afterprint`.
+ */
+async function pdfSurface(count: number, themeRoot: HTMLElement, opts: SurfaceOptions, produce: (index: number) => Promise<PixelPage | null>, release?: () => void): Promise<PrintJob | null | 'unprintable'> {
+  const doc = themeRoot.ownerDocument
+  let url: string | undefined, frame: HTMLIFrameElement | undefined, disposed = false, stopWaiting: (() => void) | undefined
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    stopWaiting?.()
+    opts.signal.removeEventListener('abort', dispose)
+    frame?.remove()
+    if (url) URL.revokeObjectURL(url)
+    if (frame && live.get(doc)?.frame === frame) live.delete(doc)
+    release?.()
+  }
+  opts.signal.addEventListener('abort', dispose, {once: true})
+  const gone = () => disposed || opts.signal.aborted
+  try {
+    const writer = new PdfWriter(opts.title)
+    for (let index = 0; index < count; index++) {
+      if (gone()) { dispose(); return null }
+      const page = await produce(index)
+      if (gone()) { dispose(); return null }
+      if (!page) throw new Error('Page rasterization failed')
+      const flate = await zlibDeflate(rgbOf(page.rgba))
+      if (gone()) { dispose(); return null }
+      writer.addPage({ widthPt: page.widthPx * PX_TO_PT, heightPt: page.heightPx * PX_TO_PT, width: page.width, height: page.height, flate })
+      if (writer.bytes > PRINT_JOB_MAX_BLOB_BYTES) { dispose(); opts.onNotice('too-large'); return null }
+    }
+    release?.()
+    url = URL.createObjectURL(writer.finish())
+    // One PDF frame per document: an earlier job's frame is never told that its print ended.
+    live.get(doc)?.dispose()
+    frame = doc.createElement('iframe')
+    frame.setAttribute('aria-hidden', 'true'); frame.tabIndex = -1
+    frame.setAttribute('data-officeview-print-frame', 'pdf')
+    // Kept rendered (not display:none): a browser lays out and prints only a frame it draws.
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0'
+    const loading = frame
+    await new Promise<void>((resolve, reject) => {
+      const done = (error?: Error) => {
+        loading.removeEventListener('load', loaded); loading.removeEventListener('error', failed)
+        stopWaiting = undefined
+        error ? reject(error) : resolve()
+      }
+      const loaded = () => done(), failed = () => done(new Error('The print PDF failed to load'))
+      stopWaiting = () => done()
+      loading.addEventListener('load', loaded, {once: true}); loading.addEventListener('error', failed, {once: true})
+      loading.src = url!
+      themeRoot.appendChild(loading)
+    })
+    if (gone()) { dispose(); return null }
+    const job = {frame, dispose}
+    try { frame.contentWindow!.print() } catch {
+      // The viewer's frame cannot be reached or printed here: the image pages can.
+      dispose()
+      return 'unprintable'
+    }
+    live.set(doc, job)
+    return job
+  } catch {
+    const cancelled = gone()
+    dispose()
+    if (!cancelled) opts.onNotice('failed')
+    return null
+  }
+}
+
+/** A PNG's pixels, through the browser's own decoder. */
+async function decodePng(png: Blob, canvas: HTMLCanvasElement, width: number, height: number): Promise<Uint8ClampedArray | null> {
+  const bitmap = await createImageBitmap(png)
+  try {
+    canvas.width = width; canvas.height = height
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return null
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height)
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    return ctx.getImageData(0, 0, width, height).data
+  } finally { bitmap.close() }
+}
+
+/** Prints already-rasterized pages (for example server-drawn PNGs): as one PDF
+ * where the browser prints PDFs, else through the hidden image frame, with the
+ * same ceilings and cleanup as `printDocument`. */
 export async function printRasters(
   pages: readonly { widthPx: number; heightPx: number; png: Blob }[],
   themeRoot: HTMLElement,
-  opts: { signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void },
+  opts: SurfaceOptions,
 ): Promise<PrintJob | null> {
   if (opts.signal.aborted || !pages.length) return null
   // These pages were never planned here: a size that is not a finite, positive
@@ -130,39 +244,81 @@ export async function printRasters(
     opts.onNotice('failed')
     return null
   }
+  const host = themeRoot.ownerDocument.defaultView!
+  if (canPrintPdf(host) && typeof host.createImageBitmap === 'function') {
+    const canvas = themeRoot.ownerDocument.createElement('canvas')
+    const clear = () => { canvas.width = canvas.height = 0 }
+    const job = await pdfSurface(pages.length, themeRoot, opts, async index => {
+      const page = pages[index]!
+      // The raster's own size when the PNG says it (IHDR), else the page at scale 1.
+      const head = new DataView(await page.png.slice(0, 24).arrayBuffer())
+      const sized = head.byteLength === 24 && head.getUint32(12) === 0x49484452
+      const width = sized ? head.getUint32(16) : Math.ceil(page.widthPx), height = sized ? head.getUint32(20) : Math.ceil(page.heightPx)
+      if (!(width > 0 && height > 0 && width <= PRINT_MAX_AXIS && height <= PRINT_MAX_AXIS && width * height * 4 <= PRINT_MAX_BYTES)) return null
+      const rgba = await decodePng(page.png, canvas, width, height)
+      clear()
+      return rgba && { widthPx: page.widthPx, heightPx: page.heightPx, width, height, rgba }
+    }, clear)
+    if (job !== 'unprintable') return job
+    if (opts.signal.aborted) return null
+  }
   return printSurface(pages, themeRoot, opts, async index => pages[index]!.png)
 }
 
-export async function printDocument(pages: readonly Paintable[], themeRoot: HTMLElement, opts: {
-  signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void
+export async function printDocument(units: readonly Paintable[], themeRoot: HTMLElement, opts: SurfaceOptions & {
   rasterize?: (page: Paintable, scale: 1 | 2, canvas: HTMLCanvasElement) => Promise<Blob | null>
 }): Promise<PrintJob | null> {
-  if (opts.signal.aborted || !pages.length) return null
-  const specs = pages.map(p => p.spec), plan = planPrintJob(specs)
-  if (plan.kind === 'refused') { opts.onNotice('too-large'); return null }
+  if (opts.signal.aborted || !units.length) return null
+  const pages = printPagesOf(units)
+  const specs = pages.map(p => p.spec)
   const canvas = themeRoot.ownerDocument.createElement('canvas')
   // A detached canvas otherwise loses the viewer's inherited font language.
   canvas.lang = themeRoot.closest('[lang]')?.getAttribute('lang') ?? ''
-  const rasterize = async (index: number): Promise<Blob | null> => {
-    const page = pages[index]!
-    canvas.width = Math.ceil(page.spec.widthPx * plan.scale)
-    canvas.height = Math.ceil(page.spec.heightPx * plan.scale)
-    let blob: Blob | null
-    if (opts.rasterize) blob = await opts.rasterize(page, plan.scale, canvas)
-    else {
-      const ctx = canvas.getContext('2d')!
-      ctx.scale(plan.scale, plan.scale)
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, page.spec.widthPx, page.spec.heightPx)
-      page.paint(ctx)
-      blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-    }
-    // Reset state and pixels even if a signal-ignoring rasterizer refilled it.
-    canvas.width = canvas.height = 0
-    return blob
+  const clear = () => { canvas.width = canvas.height = 0 }
+  const paint = (page: Paintable, scale: number, readback: boolean): CanvasRenderingContext2D => {
+    canvas.width = Math.ceil(page.spec.widthPx * scale)
+    canvas.height = Math.ceil(page.spec.heightPx * scale)
+    const ctx = canvas.getContext('2d', readback ? { willReadFrequently: true } : undefined)!
+    ctx.scale(scale, scale)
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, page.spec.widthPx, page.spec.heightPx)
+    page.paint(ctx)
+    return ctx
   }
   try {
-    return await printSurface(specs, themeRoot, opts, rasterize, () => { canvas.width = canvas.height = 0 })
+    // A caller's own rasterizer makes PNGs: those print as image pages.
+    if (!opts.rasterize && canPrintPdf(themeRoot.ownerDocument.defaultView!)) {
+      const plan = planPrintJob(specs, undefined, true)
+      if (plan.kind === 'refused') { opts.onNotice('too-large'); return null }
+      const job = await pdfSurface(pages.length, themeRoot, opts, async index => {
+        const page = pages[index]!
+        const ctx = paint(page, plan.scale, true)
+        const { width, height } = canvas
+        const rgba = ctx.getImageData(0, 0, width, height).data
+        clear()
+        return { ...page.spec, width, height, rgba }
+      }, clear)
+      if (job !== 'unprintable') return job
+      if (opts.signal.aborted) return null
+    }
+    const plan = planPrintJob(specs)
+    if (plan.kind === 'refused') { opts.onNotice('too-large'); return null }
+    const rasterize = async (index: number): Promise<Blob | null> => {
+      const page = pages[index]!
+      let blob: Blob | null
+      if (opts.rasterize) {
+        canvas.width = Math.ceil(page.spec.widthPx * plan.scale)
+        canvas.height = Math.ceil(page.spec.heightPx * plan.scale)
+        blob = await opts.rasterize(page, plan.scale, canvas)
+      } else {
+        paint(page, plan.scale, false)
+        blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+      }
+      // Reset state and pixels even if a signal-ignoring rasterizer refilled it.
+      clear()
+      return blob
+    }
+    return await printSurface(specs, themeRoot, opts, rasterize, clear)
   } finally {
-    canvas.width = canvas.height = 0
+    clear()
   }
 }

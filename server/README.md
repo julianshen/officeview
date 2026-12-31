@@ -340,8 +340,10 @@ screen render at that scale would have. The visible mark is part of that
 raster, and the session's forensic mark is applied per page and per request,
 exactly as on screen; a page too small to carry the forensic mark
 (`capacity` / `all-masked`) prints with the visible mark only and is audited
-as an `unmarked` delivery. The viewer prints those print
-rasters through a hidden iframe. It never prints the canvases it shows: the
+as an `unmarked` delivery. The viewer writes those print
+rasters into one PDF, a page per unit at the unit's size, and prints it from a
+hidden iframe (a browser that cannot print a PDF from a frame prints the
+rasters as images from that iframe instead). It never prints the canvases it shows: the
 remote view is hidden in print media, so the browser's own Print menu
 prints a blank page. A page is one streamed unit: a DOCX page, a PPTX slide
 (no notes pages or handouts), an XLSX sheet unit as it streams. In a

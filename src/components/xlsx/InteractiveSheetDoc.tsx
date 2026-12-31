@@ -3323,6 +3323,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const printLease = useRef<PaintableArray | null>(null)
   const [printPivotNote, setPrintPivotNote] = useState<'sheet.pivotPrintAll' | 'sheet.pivotPrint' | null>(null)
   const printToken = useRef(0)
+  /** The PDF print in flight or on show: aborted by the next print, a withdrawn permission and unmount. */
+  const printJob = useRef<AbortController | null>(null)
   const allowPrintRef = useRef(allowPrint)
   allowPrintRef.current = allowPrint
   const printLeaseUnhold = useRef<(() => void) | null>(null)
@@ -3378,6 +3380,24 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       announce(plain('sheet.printChanged'))
       return
     }
+    // Where the browser prints PDFs, the sheets go out as one PDF of paper pages (each sheet's own paper, margins and
+    // scale, broken between rows and columns) from a hidden frame: nothing of the host page is printed, and a page is
+    // drawn and released one at a time, so no sheet is left out for memory. Elsewhere the print-only canvases below.
+    const host = globalThis.document
+    const surface = host.defaultView ? await import('../paged/printDocument').catch(() => undefined) : undefined
+    if (surface && host.defaultView && surface.canPrintPdf(host.defaultView)) {
+      if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); unhold(); return }
+      printJob.current?.abort()
+      const job = printJob.current = new AbortController()
+      const note = dependentsSaved ? 'sheet.pivotPrintAll' : changed ? 'sheet.pivotPrint' : null
+      if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) })
+      else if (note) announce(plain(note))
+      try {
+        await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
+      } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
+      finally { pages.dispose(); unhold() }
+      return
+    }
     // Admission against the CURRENT pane geometry (a resize may have landed during
     // the await): print stores + pane surfaces + the pool's minimum tiles <= budget.
     rendererRef.current?.cache.invalidate(() => true)
@@ -3428,6 +3448,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     return () => {
       // Permission withdrawn or unmounted: any in-flight preparation is now stale.
       printToken.current++
+      printJob.current?.abort(); printJob.current = null
       window.removeEventListener('afterprint', releasePrint)
       media.remove()
       yieldPrint(instance)
