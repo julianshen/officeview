@@ -55,8 +55,10 @@ for (const item of all) {
   } catch (error) {
     const message = String(error).split('\n').filter(l => /execution error|timed out|ETIMEDOUT|Error:/.test(l)).slice(0, 3).join(' | ').slice(0, 600)
     line = { id: item.id, failed: message || String(error).slice(0, 300) }
-    const stalled = error instanceof CaseError && error.kind === 'stalled'
-    if (!restart || !stalled) { appendFileSync(out, JSON.stringify(line) + '\n'); throw error }
+    const kind = error instanceof CaseError ? error.kind : 'failed'
+    // Excel said nothing about an input that stopped for someone else's workbook, so a later run takes it again.
+    if (kind === 'foreign') throw error
+    if (!restart || kind !== 'stalled') { appendFileSync(out, JSON.stringify(line) + '\n'); throw error }
     restartExcel(error.held)
   }
   appendFileSync(out, JSON.stringify(line) + '\n')

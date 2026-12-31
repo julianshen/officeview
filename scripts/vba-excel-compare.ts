@@ -45,15 +45,21 @@ const rows = captures.map(capture => {
       if (written.has(address) && JSON.stringify(before[address]) !== JSON.stringify(cell)) ran = true
       const value = !Object.is(ours?.[0] ?? null, theirs?.[0] ?? null), display = (ours?.[1] ?? '') !== (theirs?.[1] ?? '')
       if (!value && !display) continue
-      const role = written.has(address) ? 'written' : address in part.formulas ? 'dependent' : 'other'
+      // A dependent is still a formula in Excel. A formula that Excel's VBA replaced with a constant decides the input.
+      const role = written.has(address) ? 'written' : address in part.formulas && cell?.formula ? 'dependent' : 'other'
       diffs.push({ sheet: sheet.name, address, role, value, display, officeview: ours, excel: theirs })
     }
   }
   const decisive = diffs.filter(d => d.role !== 'dependent')
-  const outcome = decisive.some(d => d.value) ? 'value-differs' : decisive.length ? 'display-differs' : 'match'
-  // A function's cell held a sentinel and now holds a formula result; a button changed a written cell.
-  const evidence = track === 'function' ? functionCells(item).every(([cell]) => capture.after.Data[cell]?.formula) : ran
-  return { id: item.id, workflow: item.workflow, track, outcome: outcome as 'match' | 'value-differs' | 'display-differs', strict: !diffs.length, executed: evidence, diffs }
+  // A function's cell held a constant and now holds a formula with another result; a button changed a written cell.
+  const evidence = track === 'function'
+    ? functionCells(item).every(([cell]) => {
+      const after = capture.after.Data[cell], saved = capture.before.Data[cell]
+      return after?.formula && after.kind !== 'error' && (after.kind !== saved?.kind || !Object.is(after.value, saved?.value))
+    })
+    : ran
+  const outcome = !evidence ? 'excel-failed' : decisive.some(d => d.value) ? 'value-differs' : decisive.length ? 'display-differs' : 'match'
+  return { id: item.id, workflow: item.workflow, track, outcome: outcome as 'match' | 'value-differs' | 'display-differs' | 'excel-failed', note: evidence ? undefined : 'no sign that Excel ran the VBA', strict: evidence && !diffs.length, executed: evidence, diffs }
 })
 
 // A workflow counts only when every one of its inputs was captured. A value difference already decides it.

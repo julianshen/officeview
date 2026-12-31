@@ -13,7 +13,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { caseAction, type VbaCase } from '../tests/helpers/vba-cases'
 import { excelCase, functionCells, SHEET } from './vba-excel-project'
-import { osa, q, runScript, waitFor, workbookNames } from './xlsx-refs/excel'
+import { osa, q, runScript, waitFor } from './xlsx-refs/excel'
 
 const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
 const SETTLE = '1'
@@ -83,24 +83,43 @@ const ours = (path: string) => [
 ]
 const empty = () => runScript([...BLANKS, 'return (count of workbooks) - blanks']) === '0'
 /** Saved workbooks Excel lists; undefined while Excel cannot say, so a caller waits instead of guessing. */
-const savedNames = () => workbookNames()?.filter(n => /\.xls/i.test(n))
+const savedNames = () => {
+  const out = osa(['tell application "Microsoft Excel" to get name of every workbook'], 10_000)
+  return out === 'missing value' ? undefined : out.split(', ').filter(n => /\.xls/i.test(n))
+}
 
 /**
- * Excel's document windows and the macro question's enable button, if it is showing. While the question is up
+ * Looks for the macro question and, when `own` is given, answers it in the same script, but only if a document
+ * window carries one of the `own` titles and every other document window is in `known`. While the question is up
  * Excel answers no workbook query, but the workbook it asks about already has a window named after the file.
+ * Returns the document windows and what happened to the question.
  */
-function macroPrompt(press: boolean): { windows: string[]; button: string } {
+function macroPrompt(own?: string[], known: string[] = []): { windows: string[]; prompt: 'none' | 'showing' | 'answered' | 'foreign' } {
+  const list = (items: string[]) => '{' + items.map(n => '"' + q(n) + '"').join(', ') + '}'
   const out = osa([
     'tell application "System Events" to tell process "Microsoft Excel"',
-    'set titles to ""', 'set found to ""',
+    'set titles to {}', 'set target to missing value',
     'repeat with w in windows',
-    'if (subrole of w) is "AXStandardWindow" then set titles to titles & (name of w as string) & linefeed',
+    'if (subrole of w) is "AXStandardWindow" then set end of titles to (name of w as string)',
     'repeat with b in (buttons of w)',
-    `if found is "" and (name of b) is in {${ENABLE.map(n => '"' + n + '"').join(', ')}} then`,
-    'set found to (name of b as string)', ...(press ? ['click b', 'return found'] : []),
-    'end if', 'end repeat', 'end repeat', 'return found & linefeed & titles', 'end tell',
+    `if target is missing value and (name of b) is in ${list(ENABLE)} then set target to contents of b`,
+    'end repeat', 'end repeat',
+    'set state to "none"',
+    'if target is not missing value then',
+    'set state to "showing"',
+    ...(own ? [
+      'set mine to false', 'set strange to false',
+      'repeat with t in titles',
+      `if (contents of t) is in ${list(own)} then`, 'set mine to true',
+      `else if (contents of t) is not in ${list(known)} then`, 'set strange to true', 'end if',
+      'end repeat',
+      'if mine and not strange then', 'click target', 'set state to "answered"', 'else', 'set state to "foreign"', 'end if',
+    ] : []),
+    'end if',
+    'set AppleScript\'s text item delimiters to linefeed',
+    'return "state:" & state & linefeed & (titles as text)', 'end tell',
   ], 20_000).split('\n')
-  return { button: out[0], windows: out.slice(1).filter(Boolean) }
+  return { prompt: out[0].slice(6) as 'none', windows: out.slice(1).filter(Boolean) }
 }
 
 const FOREIGN = /another workbook|blank workbook was modified|path is not ours|not the active one|not for this workbook/
@@ -114,7 +133,7 @@ export class CaseError extends Error {
   readonly kind: 'foreign' | 'stalled' | 'failed'
   constructor(message: string, cause: unknown, readonly held?: string) {
     super(message)
-    const text = String(cause) + ((cause as { code?: string } | null)?.code ?? '')
+    const text = [cause].flat().map(each => String(each) + ((each as { code?: string } | null)?.code ?? '')).join('\n')
     this.kind = FOREIGN.test(text) ? 'foreign' : STALLED.test(text) ? 'stalled' : 'failed'
   }
 }
@@ -137,7 +156,7 @@ export async function runCase(item: VbaCase): Promise<Capture> {
   let mayBeOpen = false
   try {
     writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
-    const earlier = macroPrompt(false).windows
+    const earlier = macroPrompt().windows
     execFileSync('open', ['-g', '-a', 'Microsoft Excel', path])
     mayBeOpen = true
     // The macro question is answered once, and only while this workbook's window is the one new window.
@@ -148,11 +167,9 @@ export async function runCase(item: VbaCase): Promise<Capture> {
       try { names = savedNames() } catch { /* Excel answers nothing while the question is up */ }
       if (names?.some(each => each !== name)) throw Error('another workbook was opened during the run')
       if (names?.length === 1) return true
-      const { windows, button } = macroPrompt(false)
-      if (!button) return false
-      if (answered || !windows.includes(stem) || windows.some(w => w !== stem && !earlier.includes(w)))
-        throw Error('the macro question is not for this workbook')
-      answered = macroPrompt(true).button !== ''
+      const { prompt } = answered ? macroPrompt() : macroPrompt([stem, name], earlier)
+      if (prompt === 'foreign' || (answered && prompt === 'showing')) throw Error('the macro question is not for this workbook')
+      if (prompt === 'answered') answered = true
       return false
     }, 'open ' + name, 60_000)
     const before = snapshot()
@@ -177,7 +194,7 @@ export async function runCase(item: VbaCase): Promise<Capture> {
         waitFor(() => empty(), 'close ' + name, 20_000)
         mayBeOpen = false
       } catch (cleanup) {
-        throw new CaseError(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`, error, dir)
+        throw new CaseError(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`, [error, cleanup], dir)
       }
     }
     throw new CaseError(item.id + ': ' + error, error)
