@@ -48,7 +48,7 @@ describe('bar cell announces a bounded label with its position, without a tab st
     expect(heard(describeCfWin({}, undefined, undefined, undefined, { fraction: 1.5 }))?.text).toBe('Data bar, 100% of range')
     expect(heard(describeCfWin({ 'font.bold': true }, undefined, undefined, { fraction: 0.1 }, { fraction: 0.72 }))?.key).toBe('cf:dataBar')
     // An unresolved bar announces only the existing unavailable descriptor.
-    expect(heard(describeCfWin({}, new Set(['dataBar']), undefined, undefined, { fraction: 0.72 }), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
+    expect(heard(describeCfWin({}, new Set(['dataBar']), undefined, undefined, { fraction: 0.72 }), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用設定格式化的條件' })
   })
 
   it('a prepared scope announces each bar at its own position: positive, negative and all-negative ranges', async () => {
@@ -106,7 +106,7 @@ describe('bar cell announces a bounded label with its position, without a tab st
     // Without Stage 3 evidence (production's Stage 1/2 sets only, as before Task 23 published) the bar is unresolved.
     await withExactCfEvidence([...VERIFIED_STAGE1_CAPABILITIES, ...VERIFIED_STAGE2_CAPABILITIES], async () => {
       const plain = (await scopeOf(barSheet([0, 72, 100]), 3))!
-      expect(heard(plain.describe(1, 0), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用條件式格式設定' })
+      expect(heard(plain.describe(1, 0), TW)).toEqual({ key: 'cf-unavailable', text: '無法使用設定格式化的條件' })
       plain.dispose()
     })
     // Production evidence since Task 23: the same bar paints and announces its position.

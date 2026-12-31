@@ -2,7 +2,7 @@
 
 The words the viewer's interface uses in each language. They follow Microsoft Office, so a reader meets the same names
 they know from Word, Excel and PowerPoint. Look here before translating a message, and add a term here before using a new
-one. No native speaker has reviewed this list yet.
+one. Claude has checked every translation against this list. No native speaker has reviewed it yet.
 
 To check a translation, make the sheets with `bun scripts/i18n-review.ts <folder>`. There is one CSV file for each
 language, with every message in English and in translation and the place where it is read. Excel and Numbers open them.
@@ -20,6 +20,19 @@ column has one.
 | `ko` | Statements in 합니다체. Instructions end in 하세요, as in Office. |
 | `de` | Formal "Sie". |
 | `es` | Neutral, for Spain and Latin America, with "usted". |
+
+## Brackets and quotation marks
+
+A value that Excel itself writes in brackets, such as (空白), and a code in brackets inside a name, such as 文本 (@), keep Excel's form.
+
+| Language | Brackets | A name in quotation marks |
+|---|---|---|
+| `zh-CN` | Full width, no space: 图表（3） | “名称” |
+| `zh-TW`, `zh-HK` | Full width, no space: 圖表（3） | 「名稱」 |
+| `ja` | Half width, a space before and, inside a sentence, after: グラフ (3) | 「名前」 |
+| `ko` | Half width, no space before: 차트(3). A space after a full sentence. | "이름" |
+| `de` | Half width, a space before | „Name“ |
+| `es` | Half width, a space before | “nombre” |
 
 ## General
 
@@ -62,6 +75,10 @@ column has one.
 | zoom out | 缩小 | 縮小 | | 縮小 | 축소 | Verkleinern | alejar |
 | macro | 宏 | 巨集 | | マクロ | 매크로 | Makro | macro |
 | module | 模块 | 模組 | | モジュール | 모듈 | Modul | módulo |
+| procedure edits (cells a macro changed) | 过程所做的编辑 | 程序所做的編輯 | | プロシージャによる編集 | 프로시저가 편집한 내용 | Änderungen durch Prozeduren | cambios de los procedimientos |
+| review (before agreeing to run) | 检查 | 檢查 | | 確認 | 검토 | prüfen | revisar |
+| run (a macro) | 运行 | 執行 | | 実行 | 실행 | ausführen | ejecutar |
+| signature | 签名 | 簽章 | | 署名 | 서명 | Signatur | firma |
 | standard module | 标准模块 | 標準模組 | | 標準モジュール | 표준 모듈 | Standardmodul | módulo estándar |
 | class module | 类模块 | 類別模組 | | クラス モジュール | 클래스 모듈 | Klassenmodul | módulo de clase |
 | form (of a macro project) | 窗体 | 表單 | | フォーム | 폼 | Formular | formulario |
@@ -96,6 +113,11 @@ column has one.
 | range | 区域 | 範圍 | | 範囲 | 범위 | Bereich | rango |
 | selection | 所选内容 | 選取範圍 | | 選択範囲 | 선택 영역 | Auswahl | selección |
 | formula | 公式 | 公式 | | 数式 | 수식 | Formel | fórmula |
+| dependent formula | 从属公式 | 從屬公式 | | 依存する数式 | 종속 수식 | abhängige Formel | fórmula dependiente |
+| formula chain | 公式链 | 公式鏈 | | 数式チェーン | 수식 체인 | Formelkette | cadena de fórmulas |
+| batch (of formulas) | 批次 | 批次 | | 一括計算 | 일괄 계산 | Stapel | lote |
+| lookup key | 查找值 | 查閱值 | | 検索値 | 찾는 값 | Suchkriterium | valor buscado |
+| Boolean | 逻辑值 | 邏輯值 | | 論理値 | 논리값 | Wahrheitswert | valor lógico |
 | recalculate | 重新计算 | 重新計算 | | 再計算 | 다시 계산 | neu berechnen | recalcular |
 | saved value | 保存的值 | 儲存的值 | | 保存された値 | 저장된 값 | gespeicherter Wert | valor guardado |
 | sort | 排序 | 排序 | | 並べ替え | 정렬 | Sortieren | ordenar |

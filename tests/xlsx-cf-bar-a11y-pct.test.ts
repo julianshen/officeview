@@ -26,7 +26,7 @@ const X14_DEFAULT = { minLength: 10, maxLength: 90, pairing: 'x14' as const }
 const ALL_FORMS = ['base-only/gradient', 'base-only/solid', 'x14/gradient', 'x14/solid']
 const HALF_MIN_X14 = { 'default-10-90': { rule: 'half-min@x14', measured: ALL_FORMS, settledBy: ['bar:lengths-default-10-90'] } }
 const EXTRA = ['bar:lengths-default-10-90']
-const UNAVAILABLE = { key: 'cf-unavailable', text: '無法使用條件式格式設定' }
+const UNAVAILABLE = { key: 'cf-unavailable', text: '無法使用設定格式化的條件' }
 
 afterEach(() => injectCfBarLengths(null))
 
