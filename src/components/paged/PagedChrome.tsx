@@ -175,7 +175,7 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     setProblem(undefined)
     void printLoader.load().then(m => {
       if (!controller.signal.aborted) return m.printDocument(p.pages, root, {
-        signal: controller.signal, title: p.title,
+        signal: controller.signal, title: p.title, printLabel: c('controls.print'),
         onNotice: why => { if (!controller.signal.aborted) setProblem(why) },
       })
     }).catch(() => {

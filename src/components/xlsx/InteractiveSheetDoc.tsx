@@ -3401,7 +3401,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       else if (missing.length) announce({ id: 'sheet.printPictures', failed: true, line: t => missing.map(m => t('sheet.printPictures', { name: m.name || t('sheet.unnamed', { n: m.index + 1 }), n: m.n })).join(' ') })
       else if (note) announce(plain(note))
       try {
-        await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
+        await surface.printDocument(pages, host.body, { signal: job.signal, printLabel: controlText('controls.print'), ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
       } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
       finally { pages.dispose(); unhold() }
       return

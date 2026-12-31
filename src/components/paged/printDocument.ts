@@ -48,7 +48,7 @@ export type PrintProblem = 'too-large' | 'failed'
  * already holds blobs just hands them over; abort and the blob ceiling are
  * checked here after every page either way. */
 async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, opts: {
-  signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void
+  signal: AbortSignal; title?: string; printLabel?: string; onNotice(problem: PrintProblem): void
 }, produce: (index: number) => Promise<Blob | null>, release?: () => void): Promise<PrintJob | null> {
   const doc = themeRoot.ownerDocument, host = doc.defaultView!
   const frame = doc.createElement('iframe')
@@ -56,11 +56,12 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
   frame.setAttribute('data-officeview-print-frame', '')
   frame.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0'
   const urls: string[] = []
-  let disposed = false, stopWaiting: (() => void) | undefined
+  let disposed = false, stopWaiting: (() => void) | undefined, unask = () => {}
   const dispose = () => {
     if (disposed) return
     disposed = true
     stopWaiting?.()
+    unask()
     opts.signal.removeEventListener('abort', dispose)
     host.removeEventListener('afterprint', dispose)
     frame.contentWindow?.removeEventListener('afterprint', dispose)
@@ -108,7 +109,7 @@ async function printSurface(specs: readonly PageSpec[], themeRoot: HTMLElement, 
       })
       if (disposed || opts.signal.aborted) { dispose(); return null }
     }
-    win.print()
+    unask = printInTap(win, doc, opts.signal, opts.printLabel)
     return job
   } catch {
     const cancelled = disposed || opts.signal.aborted
@@ -133,6 +134,31 @@ function handheld(nav: Navigator & { userAgentData?: { mobile?: boolean } }): bo
 }
 
 /**
+ * Prints `target` now, or after one tap. A phone's browser prints from a script only inside a tap: by the time the
+ * pages are ready that tap is spent, and Safari then asks about "printing automatically" or does nothing at all. So
+ * where the tap is spent on a phone, a Print button over the page takes a fresh one and prints inside it. The button
+ * goes with the job: `signal` and the returned function both remove it.
+ */
+function printInTap(target: Window, host: Document, signal: AbortSignal, label = 'Print'): () => void {
+  const view = host.defaultView
+  const tap = (view?.navigator as (Navigator & { userActivation?: { isActive: boolean } }) | undefined)?.userActivation
+  if (!view || !tap || tap.isActive || !handheld(view.navigator)) { target.print(); return () => {} }
+  const button = host.createElement('button')
+  button.type = 'button'
+  button.textContent = label
+  button.setAttribute('data-officeview-print-confirm', '')
+  button.style.cssText = 'position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;'
+    + 'min-width:160px;min-height:48px;padding:0 28px;border:0;border-radius:24px;background:#1a1a1a;color:#fff;'
+    + 'font:600 17px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35)'
+  const remove = () => { signal.removeEventListener('abort', remove); button.remove() }
+  button.addEventListener('click', () => { remove(); try { target.print() } catch { /* the frame went away with its job */ } }, { once: true })
+  signal.addEventListener('abort', remove, { once: true })
+  host.body.append(button)
+  button.focus({ preventScroll: true })
+  return remove
+}
+
+/**
  * Whether a print here goes out from the viewer's own frame: the PDF where the browser prints PDFs, and on a phone or
  * a tablet the page images (their browsers print a frame of images, and nothing else of theirs prints a viewer alone).
  */
@@ -150,7 +176,7 @@ export function printPagesOf(units: readonly Paintable[]): Paintable[] {
 }
 
 interface PixelPage extends PageSpec { /** Raster size and its opaque pixels, RGBA. */ width: number; height: number; rgba: Uint8ClampedArray | Uint8Array }
-type SurfaceOptions = { signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void }
+type SurfaceOptions = { signal: AbortSignal; title?: string; /** The word for Print, on the button a phone shows when its browser wants a tap to print. */ printLabel?: string; onNotice(problem: PrintProblem): void }
 const live = new WeakMap<Document, PrintJob>()
 /** How long the PDF frame may take to load before the job prints as image pages instead. */
 export const PDF_FRAME_LOAD_MS = 10_000

@@ -130,7 +130,6 @@ describe('print through a PDF', () => {
     expect(notice).not.toHaveBeenCalled()
     job!.dispose()
   })
-  const imagesLoad = () => setInterval(() => root.querySelectorAll('iframe').forEach(f => f.contentDocument?.querySelectorAll('img').forEach(i => i.dispatchEvent(new Event('load')))), 1)
   it('a phone or a tablet prints from the frame as images; a desktop without a PDF viewer does not', () => {
     const win = (nav: object) => ({ navigator: nav }) as unknown as Window
     const iphone = { pdfViewerEnabled: true, maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' }
@@ -139,6 +138,33 @@ describe('print through a PDF', () => {
     expect(printsFromFrame(win({ pdfViewerEnabled: true, maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.1 Safari/605.1.15' }))).toBe(true)
     expect(printsFromFrame(win({ pdfViewerEnabled: false, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0' }))).toBe(false)
     expect(printsFromFrame(win({ pdfViewerEnabled: true, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0' }))).toBe(true)
+  })
+  const imagesLoad = () => setInterval(() => root.querySelectorAll('iframe').forEach(f => f.contentDocument?.querySelectorAll('img').forEach(i => i.dispatchEvent(new Event('load')))), 1)
+  it('on a phone whose tap is spent, a Print button takes a fresh tap and prints inside it; with the tap alive it prints at once', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
+    const tap = { isActive: false }
+    vi.stubGlobal('navigator', { pdfViewerEnabled: true, maxTouchPoints: 5, userActivation: tap, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Mobile/15E148 Safari/604.1' })
+    const ac = new AbortController()
+    let feed = imagesLoad()
+    let job = await printDocument([page()], root, { ...opts(), signal: ac.signal, printLabel: 'Drucken' })
+    clearInterval(feed)
+    const button = document.querySelector<HTMLButtonElement>('[data-officeview-print-confirm]')!
+    expect(button.textContent).toBe('Drucken'); expect(framePrint).not.toHaveBeenCalled()
+    button.click()
+    expect(framePrint).toHaveBeenCalledTimes(1); expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
+    // A job that ends takes its button with it.
+    feed = imagesLoad()
+    job = await printDocument([page()], root, { ...opts(), signal: ac.signal })
+    clearInterval(feed)
+    expect(document.querySelector('[data-officeview-print-confirm]')).not.toBeNull()
+    job!.dispose()
+    expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
+    tap.isActive = true
+    feed = imagesLoad()
+    job = await printDocument([page()], root, { ...opts(), signal: ac.signal })
+    clearInterval(feed)
+    expect(framePrint).toHaveBeenCalledTimes(2); expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
+    job!.dispose()
   })
   it('falls back to image pages when the page policy refuses the PDF frame, although the frame reports load', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
