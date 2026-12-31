@@ -59,9 +59,18 @@ const MIN_PRINTABLE_PX = 24
 export function planSheetPrint(sheet: XlsxSheet, metrics: GridMetrics): SheetPrintPlan | undefined {
   const print = computePrintMetrics(sheet, metrics)
   if (!(print.printable.width >= MIN_PRINTABLE_PX && print.printable.height >= MIN_PRINTABLE_PX)) return undefined
-  const across = printBands(metrics.colWidthsPx, metrics.widthPx, print.printable.width / print.scale)
-  const down = across && printBands(metrics.rowHeightsPx, metrics.heightPx, print.printable.height / print.scale)
-  if (!across || !down) return undefined
+  // Fit-to-page counts pages on the continuous sheet; breaks moved back to cell edges can need one more. The scale
+  // comes down until the cell-aligned pages are within the authored limit (never below Excel's 10%).
+  const fit = sheet.pageSetup?.fitToPage ? { wide: sheet.pageSetup.fitToWidth ?? 0, tall: sheet.pageSetup.fitToHeight ?? 0 } : undefined
+  let across: PrintBand[] | undefined, down: PrintBand[] | undefined
+  for (let tries = 0; ; tries++) {
+    across = printBands(metrics.colWidthsPx, metrics.widthPx, print.printable.width / print.scale)
+    down = across && printBands(metrics.rowHeightsPx, metrics.heightPx, print.printable.height / print.scale)
+    if (!across || !down) return undefined
+    const over = !!fit && ((fit.wide > 0 && across.length > fit.wide) || (fit.tall > 0 && down.length > fit.tall))
+    if (!over || print.scale <= 0.1 || tries >= 200) break
+    print.scale = Math.max(0.1, print.scale * 0.98)
+  }
   const pages = across.length * down.length
   return pages > STATIC_SHEET_BUDGET.maxPrintPages ? undefined : { print, across, down, pages }
 }

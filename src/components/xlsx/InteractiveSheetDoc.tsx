@@ -3394,7 +3394,10 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       printJob.current?.abort()
       const job = printJob.current = new AbortController()
       const note = dependentsSaved ? 'sheet.pivotPrintAll' : changed ? 'sheet.pivotPrint' : null
+      // Pictures left out for the image memory budget are named, sheet by sheet: the printout is not complete.
+      const missing = (pages.refusedImages ?? []).flatMap((n, index) => n > 0 ? [{ n, index, name: doc.sheets[index]?.name ?? '' }] : [])
       if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) })
+      else if (missing.length) announce({ id: 'sheet.printPictures', failed: true, line: t => missing.map(m => t('sheet.printPictures', { name: m.name || t('sheet.unnamed', { n: m.index + 1 }), n: m.n })).join(' ') })
       else if (note) announce(plain(note))
       try {
         await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })

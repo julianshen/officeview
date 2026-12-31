@@ -87,6 +87,14 @@ describe('a sheet as paper pages', () => {
     expect(second.hash).not.toBe(first.hash)
     expect(() => renderSheetPrintPage(sheet, createCanvas(8, 8).getContext('2d') as unknown as CanvasRenderingContext2D, m, plan, plan.pages)).toThrow(RangeError)
   })
+  it('fit-to-page holds on cell-aligned pages: three wide columns asked onto two pages make two', () => {
+    const sheet = grid(4, 3, { pageSetup: { fitToPage: true, fitToWidth: 2, fitToHeight: 0 } })
+    const m = computeMetrics(sheet)
+    m.colWidthsPx.fill(500); m.widthPx = 1500
+    const plan = planSheetPrint(sheet, m)!
+    expect(plan.across.length).toBeLessThanOrEqual(2)
+    for (const [a, b] of plan.across) expect((b - a) * plan.print.scale).toBeLessThanOrEqual(plan.print.printable.width + 1e-6)
+  })
   it('margins that leave no page give no plan, and the sheet unit prints whole', () => {
     const sheet = grid(30, 4, { pageMargins: { left: 4.249999, right: 4.25, top: 0.75, bottom: 0.75, header: 0.3, footer: 0.3 } })
     expect(planSheetPrint(sheet, computeMetrics(sheet))).toBeUndefined()
