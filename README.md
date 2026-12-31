@@ -1540,6 +1540,16 @@ The [recovery rules](validation/vba-native/2026-12-28/V12.md) cover overflow (6)
 
 Use [`CInt` or `CLng`](https://learn.microsoft.com/en-us/office/vba/language/concepts/getting-started/type-conversion-functions) for numeric inputs. Both round to the nearest whole number, with ties to even, then check the signed 16-bit or 32-bit range. For example, `CInt(2.5)` gives 2, `CLng(3.5@)` gives 4 and `CInt(32767.5)` overflows. Assignments, function results and `ByVal` parameters follow the same rule, including arguments from worksheet cells. Text, Boolean, Date and Empty do not convert to integers. `ByRef` requires the exact declared type.
 
+For explicit conversions in both procedures and formula functions, these [VBA functions](https://learn.microsoft.com/en-us/office/vba/language/concepts/getting-started/type-conversion-functions) accept a limited set of inputs. Their names are reserved.
+
+| Function | Accepted inputs | Example |
+| --- | --- | --- |
+| `CDbl` | Numeric values and Booleans. True becomes −1. Currency must round-trip through Double. | `CDbl(2000000000) * 3` gives 6000000000. |
+| `CBool` | Booleans and numeric values. Only zero is false. | `CBool(-0.0001@)` gives True. |
+| `CStr` | Strings, Empty, Booleans and whole numbers within Long bounds. Empty becomes an empty string. | `"INV-" & CStr(12)` gives `INV-12`. |
+
+Dates, parsing strings as numbers or Booleans, and formatting fractional values as text are unsupported. An omitted Optional argument must still be checked with `IsMissing`.
+
 Use whole-number operands for loop bounds, steps, array subscripts and cell indices. These positions reject Double and Currency inputs. An Integer loop counter can overflow on the final `Next` after 32767. Use Long for large loops.
 
 Block `Select Case` evaluates its selector once. It accepts Integer, Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
