@@ -26,11 +26,11 @@ const words = (what: CfDescriptor | undefined, s: TextSource = EN) => what && cf
 
 /** Every kind of description: its key, and the English and the Traditional Chinese of before. */
 const CASES: [string, CfDescriptor | undefined, string, string][] = [
-  ['cf-unavailable', describeCfUnavailable(), 'Conditional formatting unavailable', '無法使用條件式格式設定'],
-  ['cf-unavailable', describeCfWin({}, new Set(['fill']), undefined), 'Conditional formatting unavailable', '無法使用條件式格式設定'],
-  ['cf-unavailable', describeCfWin({}, undefined, 'cf-unsupported-rule'), 'Conditional formatting unavailable', '無法使用條件式格式設定'],
-  ['cf:fill', describeCfWin({ 'fill.bg': 'FFFFC7CE' }, undefined, undefined), 'Conditional formatting applied: fill', '已套用條件式格式設定：填滿'],
-  ['cf:border+fill+font+numfmt', describeCfWin({ 'numFmt.code': '0', 'font.bold': true, 'fill.bg': 'x', 'border.top': 'thin' }, undefined, undefined), 'Conditional formatting applied: border, fill, font, number format', '已套用條件式格式設定：框線、填滿、字型、數字格式'],
+  ['cf-unavailable', describeCfUnavailable(), 'Conditional formatting unavailable', '無法使用設定格式化的條件'],
+  ['cf-unavailable', describeCfWin({}, new Set(['fill']), undefined), 'Conditional formatting unavailable', '無法使用設定格式化的條件'],
+  ['cf-unavailable', describeCfWin({}, undefined, 'cf-unsupported-rule'), 'Conditional formatting unavailable', '無法使用設定格式化的條件'],
+  ['cf:fill', describeCfWin({ 'fill.bg': 'FFFFC7CE' }, undefined, undefined), 'Conditional formatting applied: fill', '已套用設定格式化的條件：填滿'],
+  ['cf:border+fill+font+numfmt', describeCfWin({ 'numFmt.code': '0', 'font.bold': true, 'fill.bg': 'x', 'border.top': 'thin' }, undefined, undefined), 'Conditional formatting applied: border, fill, font, number format', '已套用設定格式化的條件：框線、填滿、字型、數值格式'],
   ['cf:dataBar', describeCfWin({}, undefined, undefined, undefined, { fraction: 0.72 }), 'Data bar, 72% of range', '資料橫條 72%'],
   ['cf:iconSet', describeCfWin({}, undefined, undefined, undefined, undefined, { bucket: 1, buckets: 3 }), 'Icon 2 of 3', '圖示 2/3'],
   ['cf:dataBar+iconSet', describeCfWin({}, undefined, undefined, undefined, { fraction: 0.72 }, { bucket: 1, buckets: 3 }), 'Data bar, 72% of range, Icon 2 of 3', '資料橫條 72%、圖示 2/3'],

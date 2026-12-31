@@ -467,9 +467,12 @@ describe('legacy controller', () => {
   test('clearSearch: its search event is the controller\'s; the person clearing later is the person\'s', FIRST_PAINT_TEST, async () => {
     const ui = await mount()
     const box = await ui.findByRole('searchbox', {}, FIRST_PAINT_WAIT) as HTMLInputElement
+    // The searchbox can mount before the initial empty match list commits.
+    // Flush that update before subscribing so it cannot race the first query.
+    await frame()
     const events: ViewerEvent[] = []
     ui.c.on((e) => events.push(e))
-    await ui.c.search('gamma')
+    expect(await ui.c.search('gamma')).toMatchObject({ query: 'gamma', total: 1 })
     act(() => ui.c.clearSearch())
     await waitFor(() => expect(events).toContainEqual({ type: 'search', query: '', total: 0, source: 'controller' }))
     // A clear of an empty query changes nothing, so it claims nothing.

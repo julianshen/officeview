@@ -61,7 +61,7 @@ const SAME: Record<string, string[]> = {
   'zh-CN': ['sheet.ruleOne', 'pivot.quarterLabel'],
   'zh-TW': ['sheet.ruleOne', 'pivot.quarterLabel', 'pivot.periodInYear', 'pivot.periodRange'],
   ja: ['sheet.ok', 'pivot.quarterLabel'],
-  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'pivot.quarterLabel', 'pivot.monthInYear', 'show.trigger', 'show.link', 'show.timer'],
+  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.operator', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'pivot.quarterLabel', 'pivot.monthInYear', 'show.trigger', 'show.link', 'show.timer'],
   es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne', 'pivot.formatGeneral', 'pivot.monthInYear'],
   ko: ['controls.chartValues'],
 }
@@ -78,5 +78,5 @@ it('en-GB keeps the spelling that en-US changed', () => {
 })
 it('a partial table holds only what differs from the one it falls back to', () => {
   for (const [table, base] of [[enGB, english], [zhHK, zhTW]] as const)
-    for (const key of Object.keys(table)) expect(text(table, 'x', key), key).not.toBe(text(base, 'x', key))
+    for (const key of Object.keys(table)) expect(text(table, 'en', key), key).not.toBe(text(base, 'en', key))
 })

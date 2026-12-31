@@ -12,12 +12,15 @@ in git history.
 
 ### Added
 
+- The VBA source panel can now display unlocked projects that have an unused zero flag at the end of a compressed chunk, even when another chunk follows. Execution checks still reject those projects.
+
 - Find text across readable VBA modules in local workbooks, documents and presentations. The source panel adds the message IDs `macros.find`, `macros.next`, `macros.previous`, `macros.noMatches` and `macros.location` (name, line).
 
-- **The interface is translated (`locale`, `messages`).** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` now also translate pivot tables, slicers and timelines (menus, field list, dialogs and refusals), the slideshow, local and streamed, and Presenter View. The two props are no longer experimental: while the package is below 1.0 a message id may change in a minor version, and this file will say so. A running show keeps the language it started in, and the presenter clock follows `locale` when it is set. Every translation is still a draft that no native speaker has reviewed; the README lists each language's status. The card painted where a chart cannot be drawn and the labels of a timeline follow the language too, on screen, in a show and in print; on streamed pages, which the server paints for all readers at once, they do not. Still in English: the panel that runs macros. Without these props nothing changes.
+- **The interface is translated (`locale`, `messages`).** `<OfficeDoc>`, `<OfficeFile>` and `useOfficeFile` now also translate pivot tables, slicers and timelines (menus, field list, dialogs and refusals), the slideshow, local and streamed, and Presenter View. The two props are no longer experimental: while the package is below 1.0 a message id may change in a minor version, and this file will say so. A running show keeps the language it started in, and the presenter clock follows `locale` when it is set. Claude has checked every translation against the glossary, but no native speaker has reviewed one, so all are still drafts; the README lists each language's status. The card painted where a chart cannot be drawn and the labels of a timeline follow the language too, on screen, in a show and in print; on streamed pages, which the server paints for all readers at once, they do not. The panel that runs macros is translated too, with the message ids `macroRun.*`; the names of VBA and worksheet functions, a fault's technical name and the text a macro shows stay as they are. Without these props nothing changes.
 - **The assistant in the reader's language (`@officeview/assistant/ui`).** `<OfficeAssistant>` follows the `locale` of the viewer it is in or beside, or takes its own `locale` and `messages`; `title` and `placeholder` still win. Each language is a file of its own in the package, loaded on demand. `<Pencil>` takes a `label`. The agent's replies, the tools and `describeStep` stay as they are.
 
 - Confirm the active cell and a selected rectangle before using `ActiveCell` and `Selection` in an Excel procedure. Procedure projects reserve both names. Deploy the worker and viewer together.
+- Excel macro confirmations preserve repeated spaces in workbook names, sheet names and direct function arguments. Quoted text shows invisible characters such as direction controls as escapes. The underlying values stay unchanged.
 - Excel procedures can qualify a literal worksheet name or index with `ThisWorkbook`. That name is reserved in procedure projects.
 - Review and recalculate an entire invoice table after a procedure edits its inputs, without applying a filter.
 - Add explicit `CDbl`, `CBool` and `CStr` conversions in confirmed procedures and pure functions. The worker reserves these three names.
@@ -45,6 +48,8 @@ in git history.
 ### Fixed
 
 - Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
+
+- A confirmed direct Excel function call now uses the same 15 significant digits for numeric formula literals as a reviewed formula chain. Both actions refuse nonzero literals that would become zero. Cell references retain their stored precision.
 
 ## [0.15.0] - 2026-12-29
 

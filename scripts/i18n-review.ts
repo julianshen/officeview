@@ -44,6 +44,7 @@ const WHERE: Record<AreaOf<Key>, string> = {
   paged: 'Page toolbar, status line and thumbnails',
   stream: 'Pages streamed from a server: search, copy and print',
   macros: 'The panel that shows the macros of a file',
+  macroRun: 'The panel that runs macros: what a person reads before agreeing to run code',
   errors: 'A file that does not open, and notices about one that does',
   sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',
   pivot: 'Pivot tables, slicers and timelines in a spreadsheet: buttons, menus, dialogs and notices',
@@ -60,6 +61,7 @@ const VALUES = {
   'sheet.notice': { detail: 'technical message' },
   'sheet.loadFailed': { detail: 'technical message' },
   'sheet.loadFailedStorage': { detail: 'technical message' },
+  'macroRun.fault': { detail: 'technical name' },
   'pivot.failed': { detail: 'technical message' },
   'pivot.dayInMonth': { month: 'MAR', d: 5 },
   'pivot.monthInYear': { month: 'MAR', y: '2024' },
@@ -67,7 +69,7 @@ const VALUES = {
   'pivot.periodRange': { from: 'MAR', to: 'MAY' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
-type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'pivot.failed' | 'controls.chartWhyOther'
+type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'pivot.failed' | 'macroRun.fault' | 'controls.chartWhyOther'
 /** In English these show the technical message as it is. This is what the translations say in its place. */
 const MEANING: Record<Technical, string> = {
   'errors.open': 'This file could not be opened. (technical message)',
@@ -150,6 +152,7 @@ const MEANING: Record<Technical, string> = {
   'sheet.manySorted': 'Too many sheets are sorted or filtered. Clear the sort and filter of another sheet first.',
   'sheet.manyHits': 'There are too many matches. Narrow the search.',
   'sheet.copyLarge': 'There is too much to copy. Choose a smaller range.',
+  'macroRun.fault': 'The macro operation could not be completed. (technical name)',
   'pivot.failed': 'This pivot table cannot be changed. (technical message)',
   'pivot.asSaved': 'This pivot table is shown as it was saved and cannot be changed.',
   'pivot.overlap': 'With this change the pivot table would cover other cells.',

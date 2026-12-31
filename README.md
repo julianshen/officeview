@@ -183,8 +183,8 @@ and Presenter View, and what a screen reader hears.
 | `de` | German | draft |
 | `es` | Spanish | draft |
 
-**Draft** means that Claude wrote the translation and no native speaker has reviewed it yet; then it is marked
-"reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
+**Draft** means that Claude wrote and checked the translation and no native speaker has reviewed it yet; then it is
+marked "reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
 message in English, its translation and where it is read. The words follow Microsoft Office
 ([glossary](docs/i18n/glossary.md)).
 
@@ -199,9 +199,9 @@ message in English, its translation and where it is read. The words follow Micro
   While the package is below 1.0 an id may change in a minor version; the changelog says so.
 - `useOfficeFile` takes both in its options, for the `message` and `notices` it returns.
 - [`@officeview/assistant`](packages/assistant) has the same languages and follows the viewer beside it.
-- **Not translated:** the document itself, and the numbers and dates in its cells; the panel that runs macros, until a
-  fluent speaker has checked its sentences; the technical details of an unusual error, which follow a translated
-  sentence; and `Error.message`, the diagnostics a host receives and the console.
+- **Not translated:** the document itself, and the numbers and dates in its cells; the text a
+  macro shows; the technical details of an unusual error, which follow a translated sentence; and `Error.message`, the
+  diagnostics a host receives and the console.
 - On **streamed** pages and sheets, two texts are part of the picture the server paints once for all readers, so they
   do not follow `locale`: the card painted where a chart cannot be drawn is in English, and timeline labels are in the
   workbook's language.
@@ -1228,7 +1228,7 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 ### VBA source and execution policy
 
-**Inspecting VBA source.** Choose **Macros** beside the local viewer to read a module as plain text. The reader loads on demand and labels likely automatic procedures. It withholds locked projects and projects whose protection state cannot be verified. Copying follows `allowCopy`. Hiding the notice also hides the panel. A streamed document, a detached model without its local package handle, or an ambiguous multi-project file has no source panel. Compiled code, form layouts and signature verification are outside this viewer.
+**Inspecting VBA source.** Choose **Macros** beside the local viewer to read a module as plain text. The reader loads on demand and labels likely automatic procedures. It withholds locked projects and projects whose protection state cannot be verified. Copying follows `allowCopy`. Hiding the notice also hides the panel. A streamed document, a detached model without its local package handle, or an ambiguous multi-project file has no source panel. Compiled code, form layouts and signature verification are outside this viewer. The panel accepts an unused zero flag at the end of a compressed chunk, including before the next chunk. Execution checks still reject projects with this padding.
 
 In Excel, Word and PowerPoint files with readable source, use **Find in modules** to search the project. Enter moves forward and Shift+Enter moves backward, wrapping across modules. The panel shows the module name and line and highlights one match. Search treats punctuation literally, ignores ASCII letter case and preserves other characters. It never runs the code.
 
@@ -1251,7 +1251,7 @@ The host is responsible for the actual GET response and the integrity of the ass
 Use the same props with `OfficeDoc` and a locally parsed workbook. The warning stays visible in enabled mode even with `macroNotice={false}`. Each action creates a fresh, short-lived worker. Opening a document, selecting a cell, recalculating, following a link and viewing source cannot start one.
 
 - Choose **Choose a macro** and select a public standard-module Sub without parameters, or click a supported bound shape or button. You can click any visible part of a bound shape, even across frozen panes or after resizing rows and columns. Check the workbook, sheet and procedure, then choose **Run once**.
-- For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
+- For a direct whole-cell custom formula such as `Tax(A1)`, select its cell and choose the matching Function from the procedure list. Review its arguments and saved value, then choose **Calculate this cell once**. Only that cell receives a result. In both direct calls and formula chains, numeric literals in the worksheet formula keep the first 15 significant digits. Numbers read from cells retain their stored precision. Later runs can read the result even when the original formula had no saved value or showed an error. No automatic recalculation follows.
 - For a numeric output that depends on a custom formula, select the output, choose **Choose a macro**, then **Review formula chain**. Check the worksheet, cells, functions and limits before choosing **Calculate chain once**. If C2 is `A2*B2`, D2 is `AddFee(C2)` and E2 is `SUM(C2:D2)`, confirming E2 updates C2, D2 and E2 together. A failure keeps the previous view. Nothing else recalculates.
 - After a Sub edits an input, select a dependent numeric formula and choose **Review dependent formula**. Review the edited inputs and all formula cells to update, then choose **Recalculate once**. For example, after a Sub writes 254 to C2, a saved result of −99 for `D2=C2*2` stays visible until you confirm. The result then becomes 508. This action sends no VBA source. Use **Review formula chain** for formulas that call custom functions.
 - To update several formulas together, enter addresses such as `C2:D2, F2` in **Dependent formulas on this sheet** and choose **Review batch**. Without a filter, each output must depend on at least one edited input. Check the outputs and their shared prerequisites, then choose **Recalculate once**. If any calculation fails, all previous values stay in place. See [batch limits and examples](validation/vba-native/2026-12-28/V16.md).
@@ -2094,6 +2094,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run scan:macros example.xlsm` | [Inspect local Office files](validation/vba-native/2026-12-31/V50.md) without running VBA. Reports source availability and static Excel binding diagnostics only. |
 | `bun run test:macros:verify` | [Run the isolated worker and viewer checks together](validation/vba-native/2026-12-31/V41.md) and replay recorded Excel worksheet controls. Add [`--expanded`](validation/vba-native/2026-12-31/V47.md) for 300 synthetic workbooks across 50 button and 50 function workflows and [616 worksheet checks](validation/vba-native/2026-12-31/V48.md). Supply `--native owner-results.json` to check independent VBA results offline. |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
@@ -2101,6 +2102,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run test:macros:subtotals` | [Replay procedure subtotals](validation/vba-native/2026-12-28/V19.md) and [filtered formula results](validation/vba-native/2026-12-28/V20.md) against Excel worksheet controls. |
 | `bun run test:macros:edges` | [Compare 37 worker cases with recorded Excel worksheet controls](validation/vba-native/2026-12-28/V18.md) for sorting, filtering, lookup, rounding and conversion. |
 | `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
+| `bun run test:macros:workflows plan.json` | [Compare independently registered business workflows](validation/vba-native/2026-12-31/V54.md) using offline observations. Missing results and refusals stay in the eligible count. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
 | `bun run test:server` | The stream server's tests (`server/`) |

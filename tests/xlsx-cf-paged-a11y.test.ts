@@ -324,7 +324,7 @@ describe('the viewer frame host source announces icons as the other legs do (Tas
       expect(legs, `row ${row}`).toEqual({ resident: want, worker: want, semantic: want })
     })
     const withheld = await run(false)
-    const unavailable = { key: 'cf-unavailable', text: '無法使用條件式格式設定' }
+    const unavailable = { key: 'cf-unavailable', text: '無法使用設定格式化的條件' }
     withheld.forEach((legs, row) => expect(legs, `row ${row}`).toEqual({ resident: unavailable, worker: unavailable, semantic: unavailable }))
   })
   it('InteractiveSheetDoc builds its forced-paged semantic hosts with createFrameHostSource', async () => {

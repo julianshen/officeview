@@ -1,0 +1,178 @@
+{
+  "repository": "apache/poi",
+  "revision": "93b6a820f4aaefd7b062615f843799947872cb24",
+  "cases": [
+    {
+      "path": "test-data/document/45690.docm",
+      "size": 49596,
+      "sha256": "fb55e9c737e015195fe33f076fabdaca91e44fbdb602e46b6a8d04572ed479f6",
+      "status": "source-only",
+      "modules": 2,
+      "sourceDigest": "91f319a6302bfa6bd71ac43e2fd60446d8bbc2268275f4fb732ba13a8e359cab"
+    },
+    {
+      "path": "test-data/document/60158.docm",
+      "size": 15617,
+      "sha256": "51377b41d9843b9418ef27be036fdbe74fa13c1dfa2b2a501191b1a24ca586b0",
+      "status": "unreadable",
+      "modules": 2,
+      "sourceDigest": "0497d5c9b36f47feb1af4c720de3ce4a52a54571daccef1f51d8e2e5bc9c3f46",
+      "viewStatus": "source-only"
+    },
+    {
+      "path": "test-data/document/SimpleMacro.docm",
+      "size": 15517,
+      "sha256": "fd591958fcf5322f72c0a740e9606309c949254bda4c3d9bd966481ddf220563",
+      "status": "source-only",
+      "modules": 2,
+      "sourceDigest": "f1a869ffd56da63f1b3de98921bdd53de73ed26fbe5e0281409f545510f94493"
+    },
+    {
+      "path": "test-data/document/cpansearch.perl.org_src_tobyink_acme-rundoc-0.001_word-lib_hello_world.docm",
+      "size": 9216,
+      "sha256": "e1932cabff103076c8da28b76d6ddd99ad32534876d9ee70d6186a6b7f16b4ce",
+      "status": "scan-error"
+    },
+    {
+      "path": "test-data/slideshow/PPTWithAttachments.pptm",
+      "size": 235317,
+      "sha256": "c8f9621c78c6d46fe5e6dfcdb28b9f033bc531934843ecf81e1c3e198e8627da",
+      "status": "source-only",
+      "modules": 1,
+      "sourceDigest": "5589b1b1c61a32d6d9b96d327222ac244f8501f69ba3782385968bb505722db2"
+    },
+    {
+      "path": "test-data/slideshow/SimpleMacro.pptm",
+      "size": 41578,
+      "sha256": "8a3573c82fd07a301d7f175b8bee646c0b58eb8a945bd0ff408225b6e2b89b15",
+      "status": "source-only",
+      "modules": 1,
+      "sourceDigest": "d66255c5f0e745bd4078dcd943fe31c8bb064d5f8fcd01b2c42e06904234d2f3"
+    },
+    {
+      "path": "test-data/slideshow/testPPT.ppsm",
+      "size": 36545,
+      "sha256": "a59f5f63571880c9e1d153d165847c51122969a0bb8d6f5a3258e694eaf754e4",
+      "status": "no-vba"
+    },
+    {
+      "path": "test-data/slideshow/testPPT.pptm",
+      "size": 36541,
+      "sha256": "d8c6e14116eafecc8c6efa30aa40d755729d4cd3d97550dc9f77fa3c1562eb5b",
+      "status": "no-vba"
+    },
+    {
+      "path": "test-data/spreadsheet/0-www-crossref-org.lib.rivier.edu_education-files_suffix-generator.xlsm",
+      "size": 28479,
+      "sha256": "8108853394e1ab8964f13d0ee81c122ebabd0c5587a9dfeb934340e7a8d333f1",
+      "status": "parse-refused",
+      "feature": "reset",
+      "candidates": 2,
+      "modules": 6,
+      "sourceDigest": "a05f3526cfa5988a65196f134e93e46003af0688791f7f47e871eea013691b0d"
+    },
+    {
+      "path": "test-data/spreadsheet/45431.xlsm",
+      "size": 13817,
+      "sha256": "b3518c4e22f19e14781999fa74f9c849c8548d757a3c5c3d7c6b995371dbc94c",
+      "status": "analyzed",
+      "candidates": 1,
+      "modules": 5,
+      "sourceDigest": "f7e91f6549653b1e75a6a875b7a72a5733befb791b3168a265112224e9d0fb51"
+    },
+    {
+      "path": "test-data/spreadsheet/47026.xlsm",
+      "size": 8203,
+      "sha256": "d685d5f88a356f2c2c4847efa22d9ad727d3c1338edcf2152fbc454d7bb5bc0d",
+      "status": "no-vba"
+    },
+    {
+      "path": "test-data/spreadsheet/47089.xlsm",
+      "size": 17007,
+      "sha256": "f944e4f0eeeb68bd88dc544c014a9453260c4c2175b102030bb9a494665f9406",
+      "status": "no-vba"
+    },
+    {
+      "path": "test-data/spreadsheet/57181.xlsm",
+      "size": 334727,
+      "sha256": "2cf7459faa9d15c1deef4c410fc05142c4f57ebee622668e2526d7b3e34e08fa",
+      "status": "unreadable",
+      "modules": 10,
+      "sourceDigest": "5efedd5ba25bd79ca070f738b663b9cb0e08faae723effcd8cc9af3d00e50830",
+      "viewStatus": "identity-refused"
+    },
+    {
+      "path": "test-data/spreadsheet/60512.xlsm",
+      "size": 66151,
+      "sha256": "bc94f5699255e8c093908e56f909827861b5baeed0b9c13bfc792530e2065268",
+      "status": "no-vba"
+    },
+    {
+      "path": "test-data/spreadsheet/61495-test.xlsm",
+      "size": 20344,
+      "sha256": "08635e6c25de224844bbcc0167015a48f461e5f2ab76e6ff50e0e10843f487b7",
+      "status": "unreadable",
+      "modules": 2,
+      "sourceDigest": "7998607bde3944c90c377f11fc111e654760573e89898ac4a51c755f97632ed5",
+      "viewStatus": "identity-refused"
+    },
+    {
+      "path": "test-data/spreadsheet/62629_target.xlsm",
+      "size": 33015,
+      "sha256": "45734b66da5ae8c5268129b4ec7272d1850ac649afe1330fcb15b1962877e56c",
+      "status": "unreadable",
+      "modules": 7,
+      "sourceDigest": "5e331027d0682b55a9bd9eeb05e204b8ac46db6ab567c6b999d44472063c401b",
+      "viewStatus": "identity-refused"
+    },
+    {
+      "path": "test-data/spreadsheet/64420.xlsm",
+      "size": 10062,
+      "sha256": "a60d8b0163e1d2f0699ab55c588e674dd28a1d31dd666e88af7a62b251c5112b",
+      "status": "no-vba",
+      "xlm": 1
+    },
+    {
+      "path": "test-data/spreadsheet/ExcelWithAttachments.xlsm",
+      "size": 62646,
+      "sha256": "34779a3208c1625d22058ae1f9dbe5afbde9c815785b77b1d883b4ef03ff42ee",
+      "status": "analyzed",
+      "candidates": 1,
+      "modules": 5,
+      "sourceDigest": "843f2e7c36130de6c957f57261bd39e5b4769e1cb0d90838dce4d2736b3dd49b"
+    },
+    {
+      "path": "test-data/spreadsheet/SimpleMacro.xlsm",
+      "size": 13796,
+      "sha256": "f76c986f4ebc25c2cc57c088b2511a1269f4bd61d6223a2ab58db351da348ba6",
+      "status": "parse-refused",
+      "feature": "trailing syntax",
+      "candidates": 1,
+      "modules": 5,
+      "sourceDigest": "4b90cb90946a5040a46e816df29e3df217a0a551539d55898473dd71664d7000"
+    },
+    {
+      "path": "test-data/spreadsheet/mv-calculator-final-2-20-2013.xlsm",
+      "size": 603138,
+      "sha256": "7e7121abc05437469fac86612ee8f3e3118a0ecd5f93f95fe984f4a68d01d73d",
+      "status": "protected-or-unknown"
+    },
+    {
+      "path": "test-data/spreadsheet/testNames.xlsm",
+      "size": 13290,
+      "sha256": "2283c7bbffb916e9764b3dd0338a48f2a8b1685e6acc0e93482c3433578fd85f",
+      "status": "parse-refused",
+      "feature": "trailing syntax",
+      "candidates": 1,
+      "modules": 3,
+      "sourceDigest": "2b225941d64d4c45297bd2a526d3cdd00db351f499962104006952838d2396c0"
+    },
+    {
+      "path": "test-data/spreadsheet/xlmmacro.xlsm",
+      "size": 8768,
+      "sha256": "e9ac8d566a43e3c3b6949e7de538705211b22af3fa1d147762d6ff1383df8092",
+      "status": "no-vba",
+      "xlm": 1
+    }
+  ]
+}

@@ -1,8 +1,9 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement } from 'react'
+import { Fragment, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import { controlBox, controlsFor, type Binding } from '../../xlsx/vba/bindings'
 import type { ViewportSize } from '../../xlsx/view/scrollWindow'
 import { paneRegions, type PaneRect, type PaneRegion } from '../../xlsx/view/frozenPanes'
 import type { GridSelectionPart, ScrollWindow } from '../../xlsx/view/contracts'
+import { discoverProcedures } from '../../xlsx/vba/discovery'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
@@ -11,6 +12,14 @@ import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
 import type { XlsxDocument, XlsxDrawing } from '../../xlsx/types'
+import { macroRun } from '../../i18n/en/macroRun'
+import { TextContext, useText } from '../../i18n/react'
+
+/** Holds the place of a list of cells or a sheet name in a message. The panel puts the marked-up names there. */
+const AT = '\uE000'
+type CellsKey = { [K in keyof typeof macroRun]: (typeof macroRun)[K] extends (args: { cells: string }) => string ? K : never }[keyof typeof macroRun]
+/** What the status line says: a message, or the technical name of a fault. */
+type Status = '' | { [K in keyof typeof macroRun]: (typeof macroRun)[K] extends string ? K : never }[keyof typeof macroRun] | { detail: string }
 
 function addressList(addresses: readonly string[]) {
   // Local A1 references contain only ASCII letters, digits and colons.
@@ -35,7 +44,7 @@ export function gridPick(row?: number, col?: number, part?: GridSelectionPart): 
 function selectionSummary([r, c, top, left, bottom, right]: GridPick) {
   const cell = (row: number, col: number) => columnToLetters(col - 1) + row
   const first = cell(top, left), last = cell(bottom, right)
-  return 'Active cell ' + cell(r, c) + ' · Selection ' + first + (first === last ? '' : ':' + last)
+  return { cell: cell(r, c), range: first + (first === last ? '' : ':' + last) }
 }
 
 export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
@@ -52,32 +61,7 @@ async function discover(doc: XlsxDocument, read: ProjectReader): Promise<Source>
   const snapshot = new WorkbookSnapshot(doc)
   const project = readProject(await read(MAX_PROJECT), true)
   if (project.protected) throw new Error('Project locked or protection unknown.')
-  const modules = project.modules.filter(m => m.kind === 'standard')
-  const choices: ProcedureChoice[] = []
-  const names = new Set<string>()
-  let bytes = 0
-  for (const [index, module] of modules.entries()) {
-    bytes += new TextEncoder().encode(module.text).length
-    const unit = module.name.toLowerCase()
-    if (names.has(unit) || !/^[a-z][a-z0-9_]{0,254}$/.test(unit) || bytes > 1048576) throw new Error('Unsupported module inventory.')
-    names.add(unit)
-    const declarations = /^[ \t]*(?:public[ \t]+)?(sub|function)[ \t]+([a-z][a-z0-9_]{0,254})[ \t]*(?:\(([^()\r\n]*)\))?[ \t]*(?:as[ \t]+(?:integer|long|double|currency|boolean|string|variant|date)[ \t]*)?(?:'[^\r\n]*)?$/gim
-    // Mask quoted defaults for discovery only. Parentheses within a string
-    // do not close the parameter list. The worker still receives the original.
-    const headers = module.text.replace(/"[^"\r\n]*"/g, '""')
-    for (const m of headers.matchAll(declarations)) {
-      const fn = m[1].toLowerCase() === 'function'
-      // Formula arguments cross the worker boundary as values. Only a
-      // local helper can receive a reference, including VBA's default mode.
-      if (m[3]?.trim() && (!fn || m[3].split(',').some(arg => !/^[ \t]*(?:optional[ \t]+)?byval[ \t]+/i.test(arg)))) continue
-      if (/^(auto_?(?:open|close|activate|deactivate|exec|exit|new)|(?:workbook|worksheet|document|presentation|application|userform)_.*)$/i.test(m[2])) continue
-      if (choices.length >= 256) throw new Error('Too many procedures.')
-      // Only the worker can validate the signature. The hint ensures even a
-      // one-cell Range argument goes through the explicit chain review.
-      const rangeArgs = m[3]?.split(',').map(arg => /\bas[ \t]+range[ \t]*$/i.test(arg))
-      choices.push({ index, name: m[2], fn, rangeArgs })
-    }
-  }
+  const { modules, choices } = discoverProcedures(project)
   if (!choices.length) throw new Error('No eligible public procedures.')
   return { snapshot, choices, modules }
 }
@@ -99,12 +83,15 @@ function controlFragments(box: PaneRect, regions: PaneRegion[], zoom: number) {
 let epoch = 0
 const empty: Overlay = new Map()
 export default function MacroSheet({ doc, title, read, children }: Props) {
+  const t = useText(macroRun), text = useContext(TextContext)
+  /** For names from the file, whose language is unknown. */
+  const own = text?.tag && ''
   const [document] = useState(() => ++epoch)
   const [source, setSource] = useState<Source>()
   const [cursor, setCursor] = useState<Cursor>({ sheet: 0 })
   const [selection, select] = useState<number | ReturnType<WorkbookSnapshot['reviewChain']>>()
   const [batch, setBatch] = useState('')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<Status>('')
   const [messages, setMessages] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [overlay, publish] = useState(empty)
@@ -119,7 +106,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   }, [])
   useLayoutEffect(() => stop, [stop])
   const move = useCallback((sheet: number, row?: number, col?: number, part?: GridSelectionPart) => {
-    if (state.current.current) setStatus('Cancelled after navigation.')
+    if (state.current.current) setStatus('macroRun.moved')
     stop()
     setBusy(false)
     select(undefined)
@@ -147,7 +134,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         ? source.snapshot.reviewDependent(cursor.cell, overlay)
         : source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
     } catch (e) {
-      setStatus(e instanceof Error && /^Macro(Unsupported|Limit)Error/.test(e.message) ? e.message : 'MacroUnsupportedError (formula chain)')
+      setStatus(e instanceof Error && /^Macro(Unsupported|Limit)Error/.test(e.message) ? { detail: e.message } : { detail: 'MacroUnsupportedError (formula chain)' })
     }
   }
   const target = chosen?.fn && cursor.cell
@@ -167,13 +154,13 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         const found = project.choices.filter(c => c.name.toLowerCase() === binding.name)
         const choice = found[0]
         if (found.length !== 1 || choice.fn || (binding.module && project.modules[choice.index].name.toLowerCase() !== binding.module)) {
-          setStatus('MacroUnsupportedError (missing or ambiguous button binding)')
+          setStatus({ detail: 'MacroUnsupportedError (missing or ambiguous button binding)' })
           return
         }
         select(project.choices.indexOf(choice))
       }
     } catch {
-      if (state.current.generation === generation) setStatus('Unavailable. Check workbook restrictions, project protection and supported procedures.')
+      if (state.current.generation === generation) setStatus('macroRun.unavailable')
     } finally { if (state.current.generation === generation) setBusy(false) }
   }
 
@@ -184,7 +171,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       const box = controlBox(control, doc.sheets[sheet], sized)
       if (!box) return null
       const { label, binding, legacy } = control
-      const title = 'Review macro for ' + label
+      const title = t('macroRun.buttonFor', { name: label })
       const onClick = () => void prepare(binding)
       return controlFragments(box, regions, scroll.zoom).map(({ kind, ...rect }, part) => {
         const style: CSSProperties = {
@@ -195,9 +182,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         }
         // Extra pieces extend the pointer area only. Keep one stable button
         // even when a different pane becomes the largest after scrolling.
-        if (part) return <span key={index + kind} data-macro-fragment="" aria-hidden="true" title={title}
+        if (part) return <span key={index + kind} data-macro-fragment="" aria-hidden="true" lang={text?.tag} title={title}
           style={style} onClick={busy ? undefined : onClick} />
-        return <button key={index} data-macro-fragment="" type="button" disabled={busy}
+        return <button key={index} data-macro-fragment="" type="button" disabled={busy} lang={text?.tag}
           aria-label={title} title={title} onClick={onClick} style={style}>
           {legacy ? binding.name : null}
         </button>
@@ -215,7 +202,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     const version = live.generation
     setBusy(true)
     setMessages([])
-    setStatus('Running once…')
+    setStatus('macroRun.running')
     select(undefined)
     try {
       const result = await dispatchOnce(event.nativeEvent, true, { document, overlay: version, run: ++live.run }, controller.signal, w => {
@@ -238,9 +225,9 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
       const accepted = action.chain ? action.chain.accept(result) : source.snapshot.accept(result, overlay, action.invocation.cell)
       publish(accepted.overlay)
       setMessages(accepted.messages)
-      setStatus('Run complete.')
+      setStatus('macroRun.complete')
     } catch (e) {
-      if (version === live.generation) setStatus(e instanceof Error && /^Macro[A-Za-z]+Error/.test(e.message) ? e.message : 'MacroProtocolError')
+      if (version === live.generation) setStatus(e instanceof Error && /^Macro[A-Za-z]+Error/.test(e.message) ? { detail: e.message } : { detail: 'MacroProtocolError' })
     } finally {
       if (live.current === controller) {
         live.current = undefined
@@ -254,7 +241,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     stop()
     select(undefined)
     publish(source.snapshot.clearFilter(overlay))
-    setStatus('Filter cleared.')
+    setStatus('macroRun.filterCleared')
   }
   function reset() {
     stop()
@@ -263,105 +250,117 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     select(undefined)
     setBusy(false)
     setMessages([])
-    setStatus('Saved values restored.')
+    setStatus('macroRun.restored')
   }
 
+  /** A paragraph's sentences, apart by a space where the language writes one. */
+  const gap = /^(?:zh|ja)/.test(text?.tag ?? '') ? '' : ' '
+  /** Insert workbook text after splitting the translated message so data cannot supply extra placeholders. */
+  const place = (message: string, part: ReactNode) => message.split(/(\uE000)/).map((piece, i) =>
+    i % 2 ? <Fragment key={i}>{part}</Fragment> : piece)
+  const list = (key: CellsKey, addresses: readonly string[]) => place(t(key, { cells: AT }), addressList(addresses))
+  // Keep untrusted text inside its own directional boundary. JSON quoting
+  // distinguishes real escape sequences from text containing a literal backslash.
+  function reviewText(text: string, quoted = false) {
+    const visible = JSON.stringify(text).replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]/gu,
+      char => char.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
+    return <bdi dir="ltr" lang={own} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {quoted ? visible : visible.slice(1, -1)}
+    </bdi>
+  }
+  const sheetName = (index: number) => reviewText(doc.sheets[index].name)
+  const where = <>{title === undefined ? <bdi>{t('macroRun.workbook')}</bdi> : reviewText(title)} · {sheetName(cursor.sheet)}</>
+
   return <>
-    <section aria-label="Manual Excel macros" style={{ padding: '6px 12px', maxHeight: '30vh', overflow: 'auto' }}>
-      <strong>Experimental macros require confirmation.</strong> {doc.macros?.[0].signed ? 'Signature present, unverified.' : 'Unsigned.'}
-      {!source && <button type="button" disabled={busy} onClick={() => void prepare()}>Choose a macro</button>}
+    <section aria-label={t('macroRun.panel')} lang={text?.tag} style={{ padding: '6px 12px', maxHeight: '30vh', overflow: 'auto' }}>
+      <strong>{t('macroRun.experimental')}</strong>{gap}{t(doc.macros?.[0].signed ? 'macroRun.signed' : 'macroRun.unsigned')}
+      {!source && <button type="button" disabled={busy} onClick={() => void prepare()}>{t('macroRun.choose')}</button>}
       {source && <>
-        {!filter && <label> Procedure <select disabled={busy} value={typeof selection === 'number' ? selection : ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
-          <option value="">Choose a procedure or select a formula cell</option>
+        {!filter && <label> {t('macroRun.procedure')} <select disabled={busy} value={typeof selection === 'number' ? selection : ''} onChange={e => select(e.target.value ? Number(e.target.value) : undefined)}>
+          <option value="">{t('macroRun.pick')}</option>
           {source.choices.map((choice, i) => choice.fn && choice.name.toLowerCase() !== formula?.name.toLowerCase() ? null :
-            <option key={i} value={i}>{source.modules[choice.index].name}.{choice.name}</option>)}
+            <option key={i} value={i} lang={own}>{source.modules[choice.index].name}.{choice.name}</option>)}
         </select></label>}
-        {!filter && canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain('chain')}>Review formula chain</button>}
+        {!filter && canReview && !chain && <button type="button" disabled={busy} onClick={() => reviewChain('chain')}>{t('macroRun.reviewChain')}</button>}
         {canReview && !chain && canCalculate && <button type="button" disabled={busy}
-          onClick={() => reviewChain('dependent')}>{filter ? 'Review filtered formula' : 'Review dependent formula'}</button>}
+          onClick={() => reviewChain('dependent')}>{t(filter ? 'macroRun.reviewFiltered' : 'macroRun.reviewDependent')}</button>}
         {canCalculate && selection === undefined && !busy && <div>
-          <label>Dependent formulas on this sheet <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
+          <label>{t('macroRun.batch')} <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
             onChange={e => setBatch(e.target.value)} /></label>
-          <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>Review batch</button>
-          {canReviewAll && <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('allRows')}>Review all rows</button>}
+          <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>{t('macroRun.reviewBatch')}</button>
+          {canReviewAll && <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('allRows')}>{t('macroRun.reviewAllRows')}</button>}
         </div>}
         {chain && <div>
-          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {chain.outputs
-            ? <>Outputs {addressList(chain.outputs)}</>
-            : <>Output {addressList(chain.addresses.slice(-1))}</>}</p>
-          <p>Updates these formula cells together in this view: {addressList(chain.updateSpans ?? chain.addresses)}.</p>
-          {!!chain.references.length && <p>Cross-sheet references: {addressList(chain.references)}.</p>}
-          {!!chain.lookups.length && <p>{chain.lookups.join(' and ')} use{chain.lookups.length === 1 ? 's' : ''} the first exact match. A missing key cancels the calculation.</p>}
-          {chain.hasIndex && <p>INDEX selects one numeric cell by position. An invalid position cancels the calculation.</p>}
-          {chain.xlookups.map(({ cell, fallback }, i) => <p key={i}>XLOOKUP in {addressList([cell])} uses the first exact match.
-            {fallback === undefined ? ' A missing key cancels the calculation.' : ' A missing key returns ' + fallback + '.'}</p>)}
-          {chain.summaries.length > 0 && <p>Range calculations use {chain.summaries.join(', ')}.
-            Blank cells, saved text and Booleans are skipped. Numeric zero counts.
-            With no numbers, AVERAGE cancels the run. MIN, MAX and COUNT return zero.</p>}
-          {chain.rounding.map(({ fn, cells }) => <p key={fn}>{fn} in {addressList(cells)} rounds {
-            fn === 'ROUND' ? 'to the nearest value, with ties away from zero' : fn === 'ROUNDUP' ? 'away from zero' : 'toward zero'}.</p>)}
-          {!!chain.products.length && <p>SUMPRODUCT in {addressList(chain.products)} multiplies corresponding values and adds the products.
-            Division by zero cancels the calculation.</p>}
-          {!!chain.aggregates.length && <p>Conditional calculations use {chain.aggregates.join(', ')}.
-            All conditions must match. {chain.aggregates.some(fn => fn.startsWith('AVERAGE'))
-              ? 'An average with no matches cancels the calculation. Other conditional functions return zero for no matches.'
-              : 'No matches return zero.'} Criteria like "007" compare as numbers, even when quoted.</p>}
-          {chain.hasTextLookup && <p>Text comparisons ignore ASCII case and preserve spaces and leading zeros.
-            {!!chain.textKeys.length && <> {chain.aggregates.length ? 'Text inputs' : 'Text keys'}: {addressList(chain.textKeys)}.</>}</p>}
-          {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
-          {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
-          {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}.
-            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.
-            {chain.largeSubtotals.length > 0 && ' A SUBTOTAL of two verified calculated columns can include up to 2,000 visible cells.'}</p>}
-          {chain.largeSubtotals.map(({ range, included, total }) => <p key={range}>SUBTOTAL uses {included.toLocaleString('en-US')} visible cells
-            {' '}out of {total.toLocaleString('en-US')} in {addressList([range])}.</p>)}
-          {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.
-            {chain.subtotalGroups.map((group, i) => <p key={i}>SUBTOTAL ranges in order: {addressList(group)}.</p>)}
+          <p>{where} · {chain.outputs ? list('macroRun.outputs', chain.outputs) : list('macroRun.output', chain.addresses.slice(-1))}</p>
+          <p>{list('macroRun.updates', chain.updateSpans ?? chain.addresses)}</p>
+          {!!chain.references.length && <p>{list('macroRun.references', chain.references)}</p>}
+          {!!chain.lookups.length && <p>{t('macroRun.lookups', { names: chain.lookups })}</p>}
+          {chain.hasIndex && <p>{t('macroRun.index')}</p>}
+          {chain.xlookups.map(({ cell, fallback }, i) => <p key={i}>{fallback === undefined ? list('macroRun.xlookup', [cell])
+            : place(t('macroRun.xlookupElse', { cells: AT, value: fallback }), addressList([cell]))}</p>)}
+          {chain.summaries.length > 0 && <p>{t('macroRun.summaries', { names: chain.summaries })}</p>}
+          {chain.rounding.map(({ fn, cells }) => <p key={fn}>{list(
+            fn === 'ROUND' ? 'macroRun.round' : fn === 'ROUNDUP' ? 'macroRun.roundUp' : 'macroRun.roundDown', cells)}</p>)}
+          {!!chain.products.length && <p>{list('macroRun.products', chain.products)}</p>}
+          {!!chain.aggregates.length && <p>{t(chain.aggregates.some(fn => fn.startsWith('AVERAGE'))
+            ? 'macroRun.conditionalAverage' : 'macroRun.conditional', { names: chain.aggregates })}</p>}
+          {chain.hasTextLookup && <p>{t('macroRun.textRule')}
+            {!!chain.textKeys.length && <>{gap}{list(chain.aggregates.length ? 'macroRun.textInputs' : 'macroRun.textKeys', chain.textKeys)}</>}</p>}
+          {!!chain.calculations.length && <p>{list('macroRun.visibleRows', chain.calculations)}</p>}
+          {!!chain.tableInputs.length && <p>{list('macroRun.tableColumns', chain.tableInputs)}</p>}
+          {!!chain.inputs.length && <p>{place(t(chain.subtotalInputs.length ? 'macroRun.inputRanges' : 'macroRun.inputs',
+            { cells: AT, n: chainLimits.rangeCells }), addressList(chain.inputs))}
+            {chain.largeSubtotals.length > 0 && gap + t('macroRun.largeSubtotal')}</p>}
+          {chain.largeSubtotals.map(({ range, included, total }) => <p key={range}>{
+            place(t('macroRun.subtotalOf', { cells: AT, n: included, total }), addressList([range]))}</p>)}
+          {!!chain.subtotalGroups.length && <div>{t('macroRun.separately')}
+            {chain.subtotalGroups.map((group, i) => <p key={i}>{list('macroRun.subtotalOrder', group)}</p>)}
           </div>}
-          {chain.allRows ? <p>SUBTOTAL uses {chain.allRows.operations.join(', ')} over all {chain.allRows.total} data rows
-            {' '}of {chain.allRows.name} on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.allRows.sheet].name}</bdi>.
-            No filter is applied. Edited inputs: {addressList(chain.edited)}. No VBA source is sent.</p> :
-          chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
-            {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
-            {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
-            {!!chain.subtotalInputs.length && <> Recalculate visible input formulas in {addressList(chain.subtotalInputs)} before taking the subtotal.</>}
-            {' '}{chain.filtered.operations.includes('COUNTA')
-              ? 'Hidden rows and blanks are skipped. COUNTA also counts saved text and Booleans.'
-              : 'Hidden rows, blanks, saved text and Booleans are skipped.'} No VBA source is sent.
-            Clearing the filter restores earlier formula values and keeps procedure edits.</p> :
-          chain.dependent ? <p>Recalculates worksheet formulas from edited inputs {addressList(chain.edited)}. No VBA source is sent.</p> :
-          <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
-            Source may differ from compiled Office code.</p>}
-          {!!chain.tableCells && <p>This batch includes {chain.tableCells} visible calculated cells.
-            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.
-            SUBTOTAL can use up to {rowLimits.subtotalRefs} additional references to calculated table cells.</p>}
-          <p>{chain.tableCells ? 'Other formulas allow' : 'One run, up to'} {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations. One run shares 100,000 steps, 16 MiB and 2 seconds.</p>
-          {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
-          <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>
+          {chain.allRows ? <p>{place(t('macroRun.allRows',
+            { names: chain.allRows.operations, total: chain.allRows.total, table: chain.allRows.name, sheet: AT }), sheetName(chain.allRows.sheet))}
+            {gap}{list('macroRun.edited', chain.edited)}{gap}{t('macroRun.noSource')}</p> :
+          chain.filtered ? <p>{place(t('macroRun.filteredRows',
+            { names: chain.filtered.operations, n: chain.filtered.visible, total: chain.filtered.total, sheet: AT }), sheetName(chain.filtered.sheet))}
+            {!!chain.edited.length && <>{gap}{list('macroRun.edited', chain.edited)}</>}
+            {!!chain.subtotalInputs.length && <>{gap}{list('macroRun.recalculateFirst', chain.subtotalInputs)}</>}
+            {gap}{t(chain.filtered.operations.includes('COUNTA') ? 'macroRun.skippedCounta' : 'macroRun.skipped')}
+            {gap}{t('macroRun.noSource')}{gap}{t('macroRun.clearing')}</p> :
+          chain.dependent ? <p>{list('macroRun.dependent', chain.edited)}{gap}{t('macroRun.noSource')}</p> :
+          <p>{t('macroRun.runsFor', { names: chain.functions.map(f => source.modules[f.module].name + '.' + f.name) })}</p>}
+          {!!chain.tableCells && <p>{t('macroRun.tableLimits',
+            { n: chain.tableCells, cells: rowLimits.cells, rounds: rowLimits.rounds, ops: rowLimits.ops, refs: rowLimits.subtotalRefs })}</p>}
+          <p>{t(chain.tableCells ? 'macroRun.otherLimits' : 'macroRun.limits',
+            { cells: chainLimits.cells, calls: chainLimits.calls, ops: chainLimits.ops })}</p>
+          {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>{t('macroRun.editBatch')}</button>}
+          <button type="button" disabled={busy} onClick={run}>{t(chain.dependent ? 'macroRun.recalculate' : 'macroRun.calculateChain')}</button>
         </div>}
         {!filter && chosen && invocation && <div>
-          <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {source.modules[chosen.index].name}.{chosen.name}</p>
-          <p>Runs source only. It may differ from compiled Office code. {invocation.cell
-            ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
-            : 'May change cell values, sort or filter rows including table rows across this workbook and display messages.'}</p>
-          {!chosen.fn && <p>{cursor.pick ? selectionSummary(cursor.pick) :
-            'ActiveCell and Selection unavailable. Select a single rectangle of up to 4,096 cells on an unsorted, unfiltered sheet.'}</p>}
-          {invocation.cell && <p>Saved value: {String(saved && saved.value != null ? saved.value : 'Unavailable')}</p>}
-          {invocation.cell && <p>Call: {invocation.name}({invocation.args.map(v => JSON.stringify(v)).join(', ')})</p>}
-          <button type="button" disabled={busy} onClick={run}>{chosen.fn ? 'Calculate this cell once' : 'Run once'}</button>
+          <p>{where} · <span lang={own}>{source.modules[chosen.index].name}.{chosen.name}</span></p>
+          <p>{t('macroRun.sourceOnly')}{gap}{invocation.cell
+            ? t('macroRun.updatesOnly', { cell: columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) })
+            : t('macroRun.mayChange')}</p>
+          {!chosen.fn && <p>{cursor.pick ? t('macroRun.selection', selectionSummary(cursor.pick)) : t('macroRun.noSelection')}</p>}
+          {invocation.cell && <p>{saved && saved.value != null
+            ? place(t('macroRun.savedValue', { value: AT }), typeof saved.value === 'string' ? reviewText(saved.value, true) : String(saved.value))
+            : t('macroRun.noSavedValue')}</p>}
+          {invocation.cell && <p>{place(t('macroRun.call', { call: AT }),
+            <span dir="ltr" lang={own}>{invocation.name}({invocation.args.map((v, i) => <Fragment key={i}>
+              {i > 0 && ', '}{typeof v === 'string' ? reviewText(v, true) : JSON.stringify(v)}
+            </Fragment>)})</span>)}</p>}
+          <button type="button" disabled={busy} onClick={run}>{t(chosen.fn ? 'macroRun.calculateCell' : 'macroRun.runOnce')}</button>
         </div>}
       </>}
-      {busy && <button type="button" onClick={() => { stop(); setBusy(false); setStatus('Cancelled.') }}>Cancel</button>}
+      {busy && <button type="button" onClick={() => { stop(); setBusy(false); setStatus('macroRun.stopped') }}>{t('macroRun.cancel')}</button>}
       {filter && <>
-        <p>Filtered <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[filter.sheet].name}</bdi>. {filter.hidden.length} rows hidden. Clear the filter to show all rows, keep procedure edits and discard filtered calculations.</p>
-        <button type="button" disabled={busy} onClick={clearFilter}>Clear filter</button>
+        <p>{place(t('macroRun.filtered', { sheet: AT, n: filter.hidden.length }), sheetName(filter.sheet))}</p>
+        <button type="button" disabled={busy} onClick={clearFilter}>{t('macroRun.clearFilter')}</button>
       </>}
       {(overlay.size > 0 || filter) && <>
-        <p>Unsaved view only. Dependent formulas and charts may show stale values. Printing is disabled until reset.</p>
-        <button type="button" onClick={reset}>Reset to saved values</button>
+        <p>{t('macroRun.unsaved')}</p>
+        <button type="button" onClick={reset}>{t('macroRun.reset')}</button>
       </>}
-      <div role="status">{status}</div>
-      {messages.map((m, i) => <p key={i}>Macro message: {m}</p>)}
+      <div role="status">{status && (typeof status === 'string' ? t(status) : t('macroRun.fault', status))}</div>
+      {messages.map((m, i) => <p key={i}>{t('macroRun.message', { text: m })}</p>)}
     </section>
     {children(view, move, layer)}
   </>
