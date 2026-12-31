@@ -35,6 +35,8 @@ export async function zlibDeflate(bytes: Uint8Array): Promise<Uint8Array> {
     const stream = new CompressionStream('deflate'), writer = stream.writable.getWriter(), reader = stream.readable.getReader()
     // Written and read together: the stream holds little, and a write waits for its reader.
     const written = writer.write(bytes as Uint8Array<ArrayBuffer>).then(() => writer.close())
+    // Awaited below; a failed read must not leave this one unhandled.
+    written.catch(() => {})
     const chunks: Uint8Array[] = []
     let size = 0
     for (;;) {
@@ -83,7 +85,9 @@ export class PdfWriter {
   }
   addPage(page: PdfImagePage): void {
     const { widthPt: w, heightPt: h } = page
-    if (!(w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h))) throw new RangeError('PDF page size must be finite and positive')
+    // Sizes are written to a thousandth of a point: one that rounds to zero is no page.
+    if (!(Number.isFinite(w) && Number.isFinite(h) && Math.round(w * 1000) > 0 && Math.round(h * 1000) > 0)) throw new RangeError('PDF page size must be finite and positive')
+    if (!(Number.isSafeInteger(page.width) && Number.isSafeInteger(page.height) && page.width > 0 && page.height > 0)) throw new RangeError('PDF image size must be a positive whole number of pixels')
     const image = this.object(`<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${page.flate.length} >>`, page.flate)
     const content = ascii(`q ${num(w)} 0 0 ${num(h)} 0 0 cm /Im0 Do Q`)
     const contents = this.object(`<< /Length ${content.length} >>`, content)

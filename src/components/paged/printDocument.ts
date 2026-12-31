@@ -139,6 +139,8 @@ export function printPagesOf(units: readonly Paintable[]): Paintable[] {
 interface PixelPage extends PageSpec { /** Raster size and its opaque pixels, RGBA. */ width: number; height: number; rgba: Uint8ClampedArray | Uint8Array }
 type SurfaceOptions = { signal: AbortSignal; title?: string; onNotice(problem: PrintProblem): void }
 const live = new WeakMap<Document, PrintJob>()
+/** How long the PDF frame may take to load before the job prints as image pages instead. */
+export const PDF_FRAME_LOAD_MS = 10_000
 
 /**
  * The PDF print surface: the pages are written into one PDF, each at its own
@@ -149,7 +151,7 @@ const live = new WeakMap<Document, PrintJob>()
  * falls back to image pages); the frame lives until the next job, an abort or
  * `dispose`, because a PDF frame reports no dependable `afterprint`.
  */
-async function pdfSurface(count: number, themeRoot: HTMLElement, opts: SurfaceOptions, produce: (index: number) => Promise<PixelPage | null>, release?: () => void): Promise<PrintJob | null | 'unprintable'> {
+async function pdfSurface(count: number, themeRoot: HTMLElement, opts: SurfaceOptions, produce: (index: number) => Promise<PixelPage | null | 'unprintable'>, release?: () => void): Promise<PrintJob | null | 'unprintable'> {
   const doc = themeRoot.ownerDocument
   let url: string | undefined, frame: HTMLIFrameElement | undefined, disposed = false, stopWaiting: (() => void) | undefined
   const dispose = () => {
@@ -170,6 +172,7 @@ async function pdfSurface(count: number, themeRoot: HTMLElement, opts: SurfaceOp
       if (gone()) { dispose(); return null }
       const page = await produce(index)
       if (gone()) { dispose(); return null }
+      if (page === 'unprintable') { dispose(); return 'unprintable' }
       if (!page) throw new Error('Page rasterization failed')
       const flate = await zlibDeflate(rgbOf(page.rgba))
       if (gone()) { dispose(); return null }
@@ -186,25 +189,42 @@ async function pdfSurface(count: number, themeRoot: HTMLElement, opts: SurfaceOp
     // Kept rendered (not display:none): a browser lays out and prints only a frame it draws.
     frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0'
     const loading = frame
-    await new Promise<void>((resolve, reject) => {
-      const done = (error?: Error) => {
-        loading.removeEventListener('load', loaded); loading.removeEventListener('error', failed)
-        stopWaiting = undefined
-        error ? reject(error) : resolve()
-      }
-      const loaded = () => done(), failed = () => done(new Error('The print PDF failed to load'))
-      stopWaiting = () => done()
-      loading.addEventListener('load', loaded, {once: true}); loading.addEventListener('error', failed, {once: true})
-      loading.src = url!
-      themeRoot.appendChild(loading)
-    })
+    // A page policy (CSP `frame-src`, `child-src` or `object-src`) can refuse the frame or the PDF inside it and the
+    // frame still reports `load`; a browser set to download PDFs may never report it. Either way the image pages print.
+    let refused = false
+    const violated = (event: SecurityPolicyViolationEvent) => {
+      if (event.blockedURI === url || /^(frame|child|object)-src$/.test(event.effectiveDirective)) { refused = true; stopWaiting?.() }
+    }
+    doc.addEventListener('securitypolicyviolation', violated)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const done = (error?: Error) => {
+          loading.removeEventListener('load', loaded); loading.removeEventListener('error', failed)
+          stopWaiting = undefined
+          error ? reject(error) : resolve()
+        }
+        const loaded = () => done(), failed = () => { refused = true; done() }
+        stopWaiting = () => done()
+        loading.addEventListener('load', loaded, {once: true}); loading.addEventListener('error', failed, {once: true})
+        timer = setTimeout(() => { refused = true; done() }, PDF_FRAME_LOAD_MS)
+        loading.src = url!
+        themeRoot.appendChild(loading)
+      })
+      // A refusal is reported as the frame loads, or just after: one turn of the event loop lets it arrive.
+      if (!refused && !gone()) await new Promise<void>(resolve => { stopWaiting = resolve; setTimeout(resolve, 0) })
+      stopWaiting = undefined
+    } finally { clearTimeout(timer); doc.removeEventListener('securitypolicyviolation', violated) }
     if (gone()) { dispose(); return null }
+    if (refused) { dispose(); return 'unprintable' }
     const job = {frame, dispose}
     try { frame.contentWindow!.print() } catch {
       // The viewer's frame cannot be reached or printed here: the image pages can.
       dispose()
       return 'unprintable'
     }
+    // Two jobs can overlap up to here: whichever registered meanwhile is released, never orphaned.
+    live.get(doc)?.dispose()
     live.set(doc, job)
     return job
   } catch {
@@ -254,7 +274,8 @@ export async function printRasters(
       const head = new DataView(await page.png.slice(0, 24).arrayBuffer())
       const sized = head.byteLength === 24 && head.getUint32(12) === 0x49484452
       const width = sized ? head.getUint32(16) : Math.ceil(page.widthPx), height = sized ? head.getUint32(20) : Math.ceil(page.heightPx)
-      if (!(width > 0 && height > 0 && width <= PRINT_MAX_AXIS && height <= PRINT_MAX_AXIS && width * height * 4 <= PRINT_MAX_BYTES)) return null
+      // A raster this workspace cannot hold decoded still prints as an image page, as it always did.
+      if (!(width > 0 && height > 0 && width <= PRINT_MAX_AXIS && height <= PRINT_MAX_AXIS && width * height * 4 <= PRINT_MAX_BYTES)) return 'unprintable'
       const rgba = await decodePng(page.png, canvas, width, height)
       clear()
       return rgba && { widthPx: page.widthPx, heightPx: page.heightPx, width, height, rgba }
@@ -279,8 +300,10 @@ export async function printDocument(units: readonly Paintable[], themeRoot: HTML
     canvas.width = Math.ceil(page.spec.widthPx * scale)
     canvas.height = Math.ceil(page.spec.heightPx * scale)
     const ctx = canvas.getContext('2d', readback ? { willReadFrequently: true } : undefined)!
+    // The whole backing store, before the scale: a page of a fractional size has a last row and column the page
+    // itself does not reach, and those must be paper white, not transparent (black once alpha is dropped).
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.scale(scale, scale)
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, page.spec.widthPx, page.spec.heightPx)
     page.paint(ctx)
     return ctx
   }

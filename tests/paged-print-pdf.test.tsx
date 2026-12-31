@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canPrintPdf, planPrintJob, printDocument, printPagesOf, printRasters } from '../src/components/paged/printDocument'
+import { canPrintPdf, PDF_FRAME_LOAD_MS, planPrintJob, printDocument, printPagesOf, printRasters } from '../src/components/paged/printDocument'
 import type { Paintable } from '../src/render/paint'
 
 const letter = { widthPx: 816, heightPx: 1056 }
@@ -128,6 +128,69 @@ describe('print through a PDF', () => {
     expect(job!.frame.contentDocument!.querySelectorAll('img')).toHaveLength(2)
     expect(root.querySelectorAll('iframe')).toHaveLength(1)
     expect(notice).not.toHaveBeenCalled()
+    job!.dispose()
+  })
+  const imagesLoad = () => setInterval(() => root.querySelectorAll('iframe').forEach(f => f.contentDocument?.querySelectorAll('img').forEach(i => i.dispatchEvent(new Event('load')))), 1)
+  it('falls back to image pages when the page policy refuses the PDF frame, although the frame reports load', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
+    autoLoad = false
+    const pending = printDocument([page()], root, opts())
+    await vi.waitFor(() => expect(root.querySelector('iframe[data-officeview-print-frame="pdf"]')).not.toBeNull())
+    const frame = root.querySelector('iframe')!
+    frame.dispatchEvent(new Event('load'))
+    document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'object-src', blockedURI: '' }))
+    const feed = imagesLoad()
+    const job = await pending
+    clearInterval(feed)
+    expect(job!.frame.getAttribute('data-officeview-print-frame')).toBe('')
+    expect(frame.isConnected).toBe(false)
+    expect(framePrint).toHaveBeenCalledTimes(1); expect(notice).not.toHaveBeenCalled()
+    job!.dispose()
+  })
+  it('falls back to image pages when the PDF frame never loads', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
+    autoLoad = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const pending = printDocument([page()], root, opts())
+      await vi.waitFor(() => expect(root.querySelector('iframe[data-officeview-print-frame="pdf"]')).not.toBeNull())
+      await vi.advanceTimersByTimeAsync(PDF_FRAME_LOAD_MS + 1)
+      vi.useRealTimers()
+      const feed = imagesLoad()
+      const job = await pending
+      clearInterval(feed)
+      expect(job!.frame.getAttribute('data-officeview-print-frame')).toBe('')
+      expect(root.querySelectorAll('iframe')).toHaveLength(1); expect(notice).not.toHaveBeenCalled()
+      job!.dispose()
+    } finally { vi.useRealTimers() }
+  })
+  it('two overlapping jobs leave one frame, never an orphan', async () => {
+    const other = new AbortController()
+    const [a, b] = await Promise.all([printDocument([page()], root, opts()), printDocument([page()], root, { ...opts(), signal: other.signal })])
+    expect(root.querySelectorAll('iframe')).toHaveLength(1)
+    expect([a!.frame.isConnected, b!.frame.isConnected].filter(Boolean)).toHaveLength(1)
+    other.abort()
+  })
+  it('fills the whole canvas white before it scales, so a fractional page has no transparent edge', async () => {
+    const calls: string[] = []
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+      const canvas = this
+      return { scale: () => calls.push('scale'), fillRect: (_x: number, _y: number, w: number, h: number) => calls.push(`fill ${w}x${h}`), set fillStyle(_v: string) {}, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }), canvas } as unknown as CanvasRenderingContext2D
+    } as never)
+    const job = await printDocument([page({ widthPx: 793.7, heightPx: 1122.5 })], root, opts())
+    expect(calls.slice(0, 2)).toEqual(['fill 1588x2245', 'scale'])
+    job!.dispose()
+  })
+  it('a server raster too large to decode here prints as an image page instead of failing', async () => {
+    vi.stubGlobal('createImageBitmap', vi.fn())
+    const bytes = new Uint8Array(33); bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+    new DataView(bytes.buffer).setUint32(16, 5000); new DataView(bytes.buffer).setUint32(20, 4000)
+    const pending = printRasters([{ widthPx: 2500, heightPx: 2000, png: new Blob([bytes], { type: 'image/png' }) }], root, opts())
+    const feed = imagesLoad()
+    const job = await pending
+    clearInterval(feed)
+    expect(job!.frame.getAttribute('data-officeview-print-frame')).toBe('')
+    expect(createImageBitmap).not.toHaveBeenCalled(); expect(notice).not.toHaveBeenCalled()
     job!.dispose()
   })
   it('a page that cannot be drawn fails the job with a notice and leaves nothing behind', async () => {

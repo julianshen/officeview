@@ -58,5 +58,9 @@ describe('the print PDF', () => {
     const writer = new PdfWriter()
     expect(() => writer.addPage({ widthPt: 0, heightPt: 10, width: 1, height: 1, flate: new Uint8Array(1) })).toThrow(RangeError)
     expect(() => writer.addPage({ widthPt: 10, heightPt: NaN, width: 1, height: 1, flate: new Uint8Array(1) })).toThrow(RangeError)
+    // A size that would be written as 0, and an image with no whole pixel size.
+    expect(() => writer.addPage({ widthPt: 0.0004, heightPt: 10, width: 1, height: 1, flate: new Uint8Array(1) })).toThrow(RangeError)
+    expect(() => writer.addPage({ widthPt: 10, heightPt: 10, width: 1.5, height: 1, flate: new Uint8Array(1) })).toThrow(RangeError)
+    expect(writer.pages).toBe(0)
   })
 })
