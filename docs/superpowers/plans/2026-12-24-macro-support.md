@@ -73,6 +73,8 @@ Four date analogues are reported separately.
 [V41](../../../validation/vba-native/2026-12-31/V41.md) checks worker and viewer recordings from one build against the saved controls and reports native VBA evidence separately.
 [V47](../../../validation/vba-native/2026-12-31/V47.md) expands the optional browser comparison to 50 button and 50 function workflows.
 [V48](../../../validation/vba-native/2026-12-31/V48.md) compares all 300 inputs against macro-free Excel worksheet calculations. Native VBA results and independent holdout coverage remain pending.
+[V49](../../../validation/vba-native/2026-12-31/V49.md) checks enforcement of the isolated worker's browser policy and forbidden names.
+[V57](../../../validation/vba-native/2026-12-31/V57.md) checks source viewing across seven macro-enabled formats, including paged spreadsheet access, in two browser engines.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
