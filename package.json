@@ -79,6 +79,7 @@
     "test:macros:subtotals": "bun scripts/test-vba-subtotals.ts",
     "test:macros:edges": "bun scripts/test-vba-edges.ts",
     "test:macros:business": "bun scripts/test-vba-business.ts",
+    "scan:macros": "node scripts/scan-vba.ts",
     "test:macros:verify": "bun scripts/test-vba-verify.ts",
     "test:macros:reference": "bun scripts/test-vba-reference.ts",
     "test:macros:native": "bun scripts/vba-native.ts",
