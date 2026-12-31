@@ -2089,6 +2089,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run test:macros:subtotals` | [Replay procedure subtotals](validation/vba-native/2026-12-28/V19.md) and [filtered formula results](validation/vba-native/2026-12-28/V20.md) against Excel worksheet controls. |
 | `bun run test:macros:edges` | [Compare 37 worker cases with recorded Excel worksheet controls](validation/vba-native/2026-12-28/V18.md) for sorting, filtering, lookup, rounding and conversion. |
 | `bun run test:macros:reference --manifest` | [V6 input manifest and offline comparison](validation/vba-native/2026-12-28/V6.md) for 198 button and function inputs. Missing native VBA evidence stays unverified. |
+| `bun run test:macros:workflows plan.json` | [Compare independently registered business workflows](validation/vba-native/2026-12-31/V54.md) using offline observations. Missing results and refusals stay in the eligible count. |
 | `bun run test:browser` | Playwright browser tests of the viewer |
 | `bun run test:browser:stream` | Playwright tests of the stream viewer against the reference server |
 | `bun run test:server` | The stream server's tests (`server/`) |

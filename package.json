@@ -81,6 +81,7 @@
     "test:macros:business": "bun scripts/test-vba-business.ts",
     "test:macros:verify": "bun scripts/test-vba-verify.ts",
     "test:macros:reference": "bun scripts/test-vba-reference.ts",
+    "test:macros:workflows": "bun scripts/test-vba-workflows.ts",
     "test:macros:native": "bun scripts/vba-native.ts",
     "test:browser": "playwright test --config playwright.viewer.config.ts",
     "test:browser:stream": "playwright test --config playwright.viewer.config.ts --project stream --project stream-4b --project stream-4c",
