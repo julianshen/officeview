@@ -9,13 +9,16 @@ import { invoiceOrders } from './vba-invoice'
 import { calculatedOrders } from './vba-calculated'
 import baselineHashes from './vba-case-hashes.json'
 import { BUSINESS_CASES } from './vba-business-cases'
+import { PROSPECTIVE } from './vba-prospective'
+import prospectiveHashes from './vba-prospective-hashes.json'
 import businessHashes from './vba-business-hashes.json'
 import { WorkbookSnapshot } from '../../src/xlsx/vba/overlay'
 import { columnToLetters } from '../../src/xlsx/view/coordinates'
 
 const expanded = (window as unknown as { __ovVbaExpanded?: boolean }).__ovVbaExpanded
-const VBA_CASES = expanded ? [...baseline, ...BUSINESS_CASES] : baseline
-const hashes = { ...baselineHashes, ...businessHashes }
+const prospective = (window as unknown as { __ovVbaProspective?: boolean }).__ovVbaProspective
+const VBA_CASES = prospective ? PROSPECTIVE : expanded ? [...baseline, ...BUSINESS_CASES] : baseline
+const hashes = { ...baselineHashes, ...businessHashes, ...prospectiveHashes }
 
 // Evidence for the browser script, on request only: every document the macro
 // viewer builds from an overlay is described here, from the overlay and the
@@ -62,7 +65,7 @@ const ordinary = ['normal', 'signed', 'locked', 'automatic', 'rollback'] as cons
 // A button exercises the string functions together, independently of
 // the pinned business reference set.
 const labels = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'CleanLabels', target: { button: 'Clean labels' },
   input: { A2: 'sku_07:Paid', B2: 'pending', C2: -1 }, formulas: {},
   source: [
@@ -77,7 +80,7 @@ const labels = buildVbaCase({
 })
 // A missing second key must clear the first hit without losing its edit.
 const orders = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'Ship', target: { button: 'Check orders' },
   input: { A2: 'RED', A3: 'BLUE', B2: 'open', B3: 'open', C2: 'pending' }, formulas: {},
   source: [
@@ -92,7 +95,7 @@ const orders = buildVbaCase({
 // Separate from the recorded business cases. Keep tied regions together,
 // then exercise filter-only reset and clearing a filter after visible edits.
 const rows = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'Arrange', target: { button: 'Sort rows' },
   input: {
     A1: 'Amount', B1: 'Code', C1: 'Region',
@@ -110,7 +113,7 @@ const rows = buildVbaCase({
   ].join('\r\n'),
 })
 const criteria = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'Unpaid', target: { button: 'Filter unpaid orders' },
   input: { A1: 'Amount', B1: 'Paid', A2: 99, A3: 100, A4: 150, B4: 'Yes', A5: 499, A6: 500 },
   formulas: {},
@@ -122,14 +125,14 @@ const criteria = buildVbaCase({
 })
 // Two outputs share B2. E2 fails at evaluation and F2 is unrelated.
 const batch = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'SetUnits', target: { button: 'Set units' },
   input: { A2: 3, B2: -1, C2: -2, D2: -3, E2: -4, F2: -5 },
   formulas: { B2: 'A2*10', C2: 'B2+5', D2: 'B2-5', E2: 'A2/0', F2: '10+1' },
   source: 'Sub SetUnits()\r\nRange("A2").Value2 = 7\r\nEnd Sub',
 })
 const tableRows = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
+  ...baseline.find(item => item.id === 'B16-ordinary')!,
   entry: 'ArrangeTable', target: { button: 'Arrange orders' },
   input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30,
     D1: -1, E1: -2, F1: -3, G1: -4 },
@@ -144,7 +147,7 @@ const tableRows = buildVbaCase({
   ].join('\r\n'),
 })
 const subtotalTable = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
+  ...baseline.find(item => item.id === 'B16-ordinary')!,
   entry: 'TotalOrders', target: { button: 'Total orders' },
   input: { A1: 'Amount', B1: 'Posted', A2: 5, B2: 10, A3: 8, B3: 20, A4: 5, B4: 30 }, formulas: {},
   source: [
@@ -155,7 +158,7 @@ const subtotalTable = buildVbaCase({
   ].join('\r\n'),
 })
 const dashboard = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
+  ...baseline.find(item => item.id === 'B16-ordinary')!,
   entry: 'FilterOrders', target: { button: 'Filter orders' },
   input: { A1: 'Amount', B1: 'Posted', A2: 100, B2: 10, A3: 500, B3: 999, A4: 499, B4: 30, D1: -1 },
   formulas: { D1: 'SUBTOTAL(9,B2:B4)' },
@@ -173,7 +176,7 @@ const dashboard = buildVbaCase({
   ].join('\r\n'),
 })
 const lineTotals = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'SelectLines', target: { button: 'Select lines' },
   input: { A1: 'Price', B1: 'Quantity', C1: 'Total', A2: 1, B2: 3, C2: -11,
     A3: 500, B3: 9, C3: -12, A4: 8, B4: 5, C4: -13 },
@@ -188,7 +191,7 @@ const lineTotals = buildVbaCase({
   ].join('\r\n'),
 })
 const orderCounts = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'CountOrders', target: { button: 'Count orders' },
   input: { A1: 'Region', B1: 'Code', A2: 'East', B2: 'SKU-7', A3: 'West', B3: 'Hidden',
     A4: 'East', B4: false, A5: 'East', B5: 0, A6: 'East' },
@@ -205,7 +208,7 @@ const orderCounts = buildVbaCase({
   ].join('\r\n'),
 })
 const selectedCells = buildVbaCase({
-  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  ...baseline.find(item => item.id === 'B8-ordinary')!,
   entry: 'InspectCells', target: { button: 'Inspect cells' },
   input: { A2: 4, B2: 6, C2: -1, D2: -1 }, formulas: {},
   source: ['Sub InspectCells()', 'Range("C2").Value2 = ActiveCell.Value2',

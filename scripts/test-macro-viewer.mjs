@@ -13,6 +13,8 @@ import './build-macro-worker.mjs'
 const expanded = process.env.OV_VBA_EXPANDED === '1'
 const observationsPath = process.env.OV_VBA_OBSERVATIONS
 if (observationsPath && existsSync(observationsPath)) throw new Error('OV_VBA_OBSERVATIONS already exists: ' + observationsPath)
+const prospective = process.env.OV_VBA_PROSPECTIVE === '1'
+if (prospective && (expanded || !observationsPath)) throw Error('Prospective checks require a separate observation file and no expansion')
 const observations = []
 const allRowsPath = process.env.OV_VBA_ALL_ROWS_VIEWER
 if (allRowsPath && existsSync(allRowsPath)) throw Error('Choose a new all-row observation file')
@@ -36,7 +38,7 @@ let holdPreflight = false
 const server = createServer((req, res) => {
   if (req.url === '/') {
     res.setHeader('Content-Type', 'text/html')
-    const observe = `<script>window.__ovVbaObserve = true; window.__ovVbaExpanded = ${expanded}</script>`
+    const observe = `<script>window.__ovVbaObserve = true; window.__ovVbaExpanded = ${expanded}; window.__ovVbaProspective = ${prospective}</script>`
     return res.end('<!doctype html><meta charset="utf-8"><div id="demo"></div>' + observe + '<script type="module" src="/app.js"></script>')
   }
   res.setHeader('Content-Type', 'text/javascript')
@@ -260,7 +262,7 @@ try {
   await button('Reset to saved values').click()
   await verify(5,10)
   const workflows = JSON.parse(await page.locator('body').getAttribute('data-workflows'))
-  assert.equal(workflows.length, expanded ? 300 : 198)
+  assert.equal(workflows.length, prospective ? 16 : expanded ? 300 : 198)
   // What the fixture page saw WorkbookSnapshot.view build, never the expectations.
   const observedView = () => page.evaluate(() => window.__ovVbaView)
   const seenSnapshots = new Set()
@@ -933,6 +935,9 @@ try {
           assert.match(review, /Read-only inputs: A2:A4/)
           assert.match(review, /1,024 cells per range/)
           assert.match(review, /Updates these formula cells together in this view: C2\./)
+        } else if (prospective) {
+          assert.ok(review.includes('Updates these formula cells together in this view: D2.'))
+          assert.ok(review.includes('Read-only inputs: ' + (id.startsWith('F52-') ? 'A2:C2' : 'A2:B2')))
         } else if (expanded && /^F(?:2[6-9]|[34][0-9]|50)-/.test(id)) {
           assert.ok(review.includes('Updates these formula cells together in this view: D2.'))
           if (/^F(?:4[6-9]|50)-/.test(id)) assert.match(review, /Read-only inputs: A2:[BC]2/)

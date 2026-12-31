@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { caseAction, caseTable, CASE_CONTEXT, VBA_CASES } from '../tests/helpers/vba-cases'
 import hashes from '../tests/helpers/vba-case-hashes.json'
 import { BUSINESS_CASES } from '../tests/helpers/vba-business-cases'
+import { PROSPECTIVE } from '../tests/helpers/vba-prospective'
+import prospectiveHashes from '../tests/helpers/vba-prospective-hashes.json'
 import businessHashes from '../tests/helpers/vba-business-hashes.json'
 
 type Value = number | string | boolean | null
@@ -24,6 +26,8 @@ function describeCases(cases: typeof VBA_CASES, pins: Record<string, string>) {
 }
 export const manifest = describeCases(VBA_CASES, hashes)
 const expanded = [...manifest, ...describeCases(BUSINESS_CASES, businessHashes)]
+const prospective = describeCases(PROSPECTIVE, prospectiveHashes)
+export const prospectiveSuite = { schema: 1, manifestSha256: sha(JSON.stringify(prospective)), cases: prospective }
 export const expandedSuite = { schema: 1, manifestSha256: sha(JSON.stringify(expanded)), cases: expanded }
 export const suite = { schema: 1, manifestSha256: sha(JSON.stringify(manifest)), cases: manifest }
 type CaseIndex = Map<string, typeof manifest[number]>
@@ -76,8 +80,8 @@ type Outcome = 'exact' | 'missing' | 'different'
 const counts = () => ({ exact: 0, different: 0, missing: 0 })
 const track = () => ({ inputs: counts(), workflows: counts() })
 
-export function compareVba(viewer: unknown, native?: unknown, extended = false) {
-  const { cases: manifest, manifestSha256 } = extended ? expandedSuite : suite
+export function compareVba(viewer: unknown, native?: unknown, extended: boolean | 'prospective' = false) {
+  const { cases: manifest, manifestSha256 } = extended === 'prospective' ? prospectiveSuite : extended ? expandedSuite : suite
   const ids = new Map(manifest.map(c => [c.id, c]))
   check(ids.size === manifest.length, 'duplicate manifest input')
   fields(viewer, ['schema', 'workerSha256', 'browser', 'cases'])
@@ -151,4 +155,23 @@ export function compareVba(viewer: unknown, native?: unknown, extended = false) 
   for (const [name, outcome] of families)
     tracks[name.startsWith('B') ? 'buttons' : 'functions'].workflows[outcome]++
   return { manifestSha256, browser: viewer.browser, workerSha256: viewer.workerSha256, office: office ?? null, tracks, workflows: Object.fromEntries(families), results }
+}
+
+// Compare independently of native evidence. A synthetic match must never
+// fill a missing native observation or mask a disagreement with one.
+export function compareProspective(viewer: unknown, native?: unknown) {
+  const comparison = compareVba(viewer, native, 'prospective')
+  const cases = new Map((viewer as { cases: Observation[] }).cases.map(item => [item.id, item]))
+  const scenarios = new Map<string, { track: string; feature: string; exact: number; different: number }>()
+  for (const item of PROSPECTIVE) {
+    const actual = cases.get(item.id)!
+    const text = Object.fromEntries(Object.entries(item.expected).map(([key, v]) =>
+      [key, typeof v === 'boolean' ? String(v).toUpperCase() : String(v)]))
+    const row = scenarios.get(item.workflow) ?? { track: caseAction(item), feature: item.entry, exact: 0, different: 0 }
+    if (isDeepStrictEqual(actual.sheets, [{ name: 'Data', values: item.expected }]) &&
+        isDeepStrictEqual(actual.data, text)) row.exact++
+    else row.different++
+    scenarios.set(item.workflow, row)
+  }
+  return { synthetic: Object.fromEntries(scenarios), native: comparison }
 }
