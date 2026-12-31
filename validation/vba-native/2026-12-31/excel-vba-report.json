@@ -1,0 +1,733 @@
+{
+ "inputs": {
+  "button": {
+   "match": 126,
+   "display-differs": 16,
+   "value-differs": 1
+  },
+  "function": {
+   "match": 59,
+   "display-differs": 1,
+   "value-differs": 1
+  }
+ },
+ "workflows": {
+  "button": {
+   "match": 45,
+   "display-differs": 3,
+   "value-differs": 1
+  },
+  "function": {
+   "match": 22,
+   "value-differs": 1
+  }
+ },
+ "missing": 96,
+ "strict": 92,
+ "notExecuted": [],
+ "dependents": 105,
+ "differing": [
+  {
+   "id": "B4-bulk-tie-down",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      100,
+      "100"
+     ],
+     "excel": [
+      100,
+      "$100.00 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      1115.05,
+      "1115.05"
+     ],
+     "excel": [
+      1115.05,
+      "$1,115.05 "
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      1065.05,
+      "1065.05"
+     ],
+     "excel": [
+      1065.05,
+      "$1,065.05 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-bulk-tie-up",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      100.02,
+      "100.02"
+     ],
+     "excel": [
+      100.02,
+      "$100.02 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      1115.17,
+      "1115.17"
+     ],
+     "excel": [
+      1115.17,
+      "$1,115.17 "
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      1065.17,
+      "1065.17"
+     ],
+     "excel": [
+      1065.17,
+      "$1,065.17 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-threshold",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      100,
+      "100"
+     ],
+     "excel": [
+      100,
+      "$100.00 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      1115,
+      "1115"
+     ],
+     "excel": [
+      1115,
+      "$1,115.00 "
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      1065,
+      "1065"
+     ],
+     "excel": [
+      1065,
+      "$1,065.00 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-small-tie-even",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      61.28,
+      "61.28"
+     ],
+     "excel": [
+      61.28,
+      "$61.28 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      951.78,
+      "951.78"
+     ],
+     "excel": [
+      951.78,
+      "$951.78 "
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      901.78,
+      "901.78"
+     ],
+     "excel": [
+      901.78,
+      "$901.78 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-small-tie-odd",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      58.28,
+      "58.28"
+     ],
+     "excel": [
+      58.28,
+      "$58.28 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      905.78,
+      "905.78"
+     ],
+     "excel": [
+      905.78,
+      "$905.78 "
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      855.78,
+      "855.78"
+     ],
+     "excel": [
+      855.78,
+      "$855.78 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-credit-tie-even",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      -61.28,
+      "-61.28"
+     ],
+     "excel": [
+      -61.28,
+      "($61.28)"
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      -921.78,
+      "-921.78"
+     ],
+     "excel": [
+      -921.78,
+      "($921.78)"
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      -971.78,
+      "-971.78"
+     ],
+     "excel": [
+      -971.78,
+      "($971.78)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B4-credit-tie-odd",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      -58.28,
+      "-58.28"
+     ],
+     "excel": [
+      -58.28,
+      "($58.28)"
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      -875.78,
+      "-875.78"
+     ],
+     "excel": [
+      -875.78,
+      "($875.78)"
+     ]
+    },
+    {
+     "cell": "Data!E2",
+     "role": "written",
+     "officeview": [
+      -925.78,
+      "-925.78"
+     ],
+     "excel": [
+      -925.78,
+      "($925.78)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B6-partial",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      85.1,
+      "85.1"
+     ],
+     "excel": [
+      85.1,
+      "$85.10 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      35.15,
+      "35.15"
+     ],
+     "excel": [
+      35.15,
+      "$35.15 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B6-full",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      0,
+      "0"
+     ],
+     "excel": [
+      0,
+      "$0.00 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      120,
+      "120"
+     ],
+     "excel": [
+      120,
+      "$120.00 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B6-unused",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      0,
+      "0"
+     ],
+     "excel": [
+      0,
+      "$0.00 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      19.95,
+      "19.95"
+     ],
+     "excel": [
+      19.95,
+      "$19.95 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B6-zero",
+   "outcome": "value-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      7.125,
+      "7.125"
+     ],
+     "excel": [
+      7.13,
+      "$7.13 "
+     ]
+    },
+    {
+     "cell": "Data!D2",
+     "role": "written",
+     "officeview": [
+      0,
+      "0"
+     ],
+     "excel": [
+      0,
+      "$0.00 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B7-ordinary",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      120,
+      "120"
+     ],
+     "excel": [
+      120,
+      "$120.00 "
+     ]
+    },
+    {
+     "cell": "Data!C3",
+     "role": "written",
+     "officeview": [
+      68,
+      "68"
+     ],
+     "excel": [
+      68,
+      "$68.00 "
+     ]
+    },
+    {
+     "cell": "Data!C4",
+     "role": "written",
+     "officeview": [
+      46,
+      "46"
+     ],
+     "excel": [
+      46,
+      "$46.00 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B7-cents",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      19.9,
+      "19.9"
+     ],
+     "excel": [
+      19.9,
+      "$19.90 "
+     ]
+    },
+    {
+     "cell": "Data!C3",
+     "role": "written",
+     "officeview": [
+      6.05,
+      "6.05"
+     ],
+     "excel": [
+      6.05,
+      "$6.05 "
+     ]
+    },
+    {
+     "cell": "Data!C4",
+     "role": "written",
+     "officeview": [
+      2.75,
+      "2.75"
+     ],
+     "excel": [
+      2.75,
+      "$2.75 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B7-refunds",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      -7,
+      "-7"
+     ],
+     "excel": [
+      -7,
+      "($7.00)"
+     ]
+    },
+    {
+     "cell": "Data!C3",
+     "role": "written",
+     "officeview": [
+      -2.5,
+      "-2.5"
+     ],
+     "excel": [
+      -2.5,
+      "($2.50)"
+     ]
+    },
+    {
+     "cell": "Data!C4",
+     "role": "written",
+     "officeview": [
+      -0.25,
+      "-0.25"
+     ],
+     "excel": [
+      -0.25,
+      "($0.25)"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B7-offset",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!C2",
+     "role": "written",
+     "officeview": [
+      0,
+      "0"
+     ],
+     "excel": [
+      0,
+      "$0.00 "
+     ]
+    },
+    {
+     "cell": "Data!C3",
+     "role": "written",
+     "officeview": [
+      -20,
+      "-20"
+     ],
+     "excel": [
+      -20,
+      "($20.00)"
+     ]
+    },
+    {
+     "cell": "Data!C4",
+     "role": "written",
+     "officeview": [
+      20,
+      "20"
+     ],
+     "excel": [
+      20,
+      "$20.00 "
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B11-system-1900",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!A2",
+     "role": "other",
+     "officeview": [
+      45351,
+      "2/29/2024"
+     ],
+     "excel": [
+      45351,
+      "2024/2/29"
+     ]
+    },
+    {
+     "cell": "Data!B2",
+     "role": "written",
+     "officeview": [
+      45352,
+      "3/1/2024"
+     ],
+     "excel": [
+      45352,
+      "2024/3/1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "B11-system-1904",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!A2",
+     "role": "other",
+     "officeview": [
+      43889,
+      "2/29/2024"
+     ],
+     "excel": [
+      43889,
+      "2024/2/29"
+     ]
+    },
+    {
+     "cell": "Data!B2",
+     "role": "written",
+     "officeview": [
+      43890,
+      "3/1/2024"
+     ],
+     "excel": [
+      43890,
+      "2024/3/1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "F11-system-1900",
+   "outcome": "display-differs",
+   "cells": [
+    {
+     "cell": "Data!A2",
+     "role": "other",
+     "officeview": [
+      45351,
+      "2/29/2024"
+     ],
+     "excel": [
+      45351,
+      "2024/2/29"
+     ]
+    },
+    {
+     "cell": "Data!B2",
+     "role": "written",
+     "officeview": [
+      45352,
+      "3/1/2024"
+     ],
+     "excel": [
+      45352,
+      "2024/3/1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "F11-system-1904",
+   "outcome": "value-differs",
+   "cells": [
+    {
+     "cell": "Data!A2",
+     "role": "other",
+     "officeview": [
+      43889,
+      "2/29/2024"
+     ],
+     "excel": [
+      43889,
+      "2024/2/29"
+     ]
+    },
+    {
+     "cell": "Data!B2",
+     "role": "written",
+     "officeview": [
+      43890,
+      "3/1/2024"
+     ],
+     "excel": [
+      45352,
+      "2028/3/2"
+     ]
+    }
+   ]
+  }
+ ]
+}

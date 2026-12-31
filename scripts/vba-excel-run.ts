@@ -1,0 +1,155 @@
+/**
+ * Runs benchmark cases as real VBA in desktop Excel for Mac and records the cells afterwards.
+ *
+ * One generated workbook is open at a time and Excel must hold no other workbook: the benchmark's procedures
+ * write to whichever sheet is active. Every script addresses the workbook by its unique name and checks its path.
+ * Nothing is saved, no Excel setting is changed, and the only prompt answered is the macro question for the
+ * generated workbook itself.
+ */
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { caseAction, type VbaCase } from '../tests/helpers/vba-cases'
+import { excelCase, functionCells, SHEET } from './vba-excel-project'
+import { osa, q, runScript, waitFor, workbookNames } from './xlsx-refs/excel'
+
+const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'))
+const SETTLE = '1'
+const STEP_MS = 30_000
+const ENABLE = ['啟用巨集', 'Enable Macros']
+const ERRORS: Record<string, string> = {
+  2000: '#NULL!', 2007: '#DIV/0!', 2015: '#VALUE!', 2023: '#REF!', 2029: '#NAME?', 2036: '#NUM!', 2042: '#N/A',
+}
+
+export type Cell = { kind: 'number' | 'text' | 'boolean' | 'error' | 'blank'; value: number | string | boolean | null; text: string; formula: boolean }
+export type Snapshot = Record<string, Record<string, Cell>>
+export interface Capture {
+  id: string
+  /** Cells as Excel loaded the workbook, before the action. */
+  before: Snapshot
+  after: Snapshot
+  state: string
+  action: string
+}
+
+const unhex = (hex: string) => String.fromCharCode(...(hex.match(/.{4}/g) ?? []).map(h => parseInt(h, 16)))
+function bits(hex: string): number {
+  const view = new DataView(new ArrayBuffer(8))
+  view.setBigUint64(0, BigInt('0x' + hex))
+  return view.getFloat64(0)
+}
+export function parseProbe(out: string): Record<string, Cell> {
+  const cells: Record<string, Cell> = {}
+  for (const line of out.split('\n')) {
+    if (!line) continue
+    const [address, kind, payload, text, formula] = line.split('\t')
+    const shown = unhex(text)
+    const cell = (k: Cell['kind'], value: Cell['value']) => { cells[address] = { kind: k, value, text: shown, formula: formula === 'f' } }
+    if (kind === 'n') cell('number', bits(payload))
+    else if (kind === 's') cell('text', unhex(payload))
+    else if (kind === 'b') cell('boolean', payload === '1')
+    else if (kind === 'x') cell('error', ERRORS[payload] ?? 'error ' + payload)
+    else if (kind === 'e') cell('blank', null)
+    else throw Error('Excel reported a value type the probe does not carry: ' + line)
+  }
+  return cells
+}
+
+/**
+ * Excel may keep its untouched startup workbook: never saved and unmodified. Anything else stops the run.
+ * Returns the number of such blank workbooks.
+ */
+const BLANKS = [
+  'set blanks to 0',
+  'repeat with i from 1 to (count of workbooks)',
+  'set other to workbook i',
+  'set f to (full name of other as string)',
+  'if f does not contain "/" and f does not contain ":" then',
+  'if not (saved of other) then error "a blank workbook was modified"',
+  'set blanks to blanks + 1',
+  'end if',
+  'end repeat',
+]
+const ours = (path: string) => [
+  ...BLANKS,
+  'if (count of workbooks) is not blanks + 1 then error "another workbook is open"',
+  `set wb to workbook "${q(basename(path))}"`,
+  'set p to (full name of wb as string)',
+  'if p does not start with "/" then set p to POSIX path of p',
+  `if p is not "${q(path)}" then error "the workbook path is not ours"`,
+  'if (name of active workbook) is not (name of wb) then error "our workbook is not the active one"',
+]
+const empty = () => runScript([...BLANKS, 'return (count of workbooks) - blanks']) === '0'
+const savedNames = () => (workbookNames() ?? ['?']).filter(n => /\.xls/i.test(n) || n === '?')
+
+/** Presses the macro question's enable button if Excel is showing it. Returns what it pressed. */
+function allowMacros(): string {
+  return osa([
+    'tell application "System Events" to tell process "Microsoft Excel"',
+    'repeat with w in windows',
+    'repeat with b in (buttons of w)',
+    `if (name of b) is in {${ENABLE.map(n => '"' + n + '"').join(', ')}} then`,
+    'set n to name of b', 'click b', 'return n',
+    'end if', 'end repeat', 'end repeat', 'return ""', 'end tell',
+  ], 20_000)
+}
+
+export function excelReady(): void {
+  const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
+  if (osa(['application "' + excel + '" is running']) !== 'true') throw Error('Start Excel with no workbook open first')
+  if (!empty()) throw Error('Excel has an open workbook; nothing was opened')
+}
+
+export async function runCase(item: VbaCase): Promise<Capture> {
+  const bytes = await excelCase(item)
+  const dir = mkdtempSync(join(ROOT, '.vba-native-'))
+  const name = `ov-${randomUUID()}.xlsm`, path = join(dir, name)
+  const macro = (procedure: string, ...args: string[]) =>
+    `run VB macro "'${q(name)}'!${procedure}"` + args.map((a, i) => ` arg${i + 1} "${q(a)}"`).join('')
+  const sheets = [SHEET, ...(item.lines ? [item.lines.name] : [])]
+  const snapshot = (): Snapshot => Object.fromEntries(sheets.map(sheet =>
+    [sheet, parseProbe(runScript([...ours(path), 'return ' + macro('OvProbe.OvProbeSheet', sheet)], STEP_MS))]))
+  let mayBeOpen = false
+  try {
+    writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
+    execFileSync('open', ['-g', '-a', 'Microsoft Excel', path])
+    mayBeOpen = true
+    waitFor(() => {
+      allowMacros()
+      let names: string[]
+      try { names = savedNames() } catch { return false }
+      if (names.some(each => each !== name)) throw Error('another workbook was opened during the run')
+      return names.length === 1
+    }, 'open ' + name, 60_000)
+    const before = snapshot()
+    const action = caseAction(item)
+    if ('button' in item.target) runScript([...ours(path), macro('Book.' + item.entry)], STEP_MS)
+    else {
+      // Entering each saved formula makes Excel call the function with the project fully loaded.
+      for (const [cell, formula] of functionCells(item))
+        runScript([...ours(path), `set formula of (range "${cell}" of worksheet "${SHEET}" of wb) to "=${q(formula)}"`], STEP_MS)
+    }
+    const after = snapshot()
+    const state = runScript([...ours(path), 'return ' + macro('OvProbe.OvProbeState')])
+    runScript([...ours(path), 'close wb saving no'])
+    waitFor(() => empty(), 'close ' + name)
+    mayBeOpen = false
+    execFileSync('sleep', [SETTLE])
+    return { id: item.id, before, after, state, action }
+  } catch (error) {
+    if (mayBeOpen) {
+      try {
+        runScript([...ours(path), 'close wb saving no'], 20_000)
+        waitFor(() => empty(), 'close ' + name, 20_000)
+        mayBeOpen = false
+      } catch (cleanup) {
+        throw Error(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`)
+      }
+    }
+    throw Error(item.id + ': ' + error)
+  } finally {
+    if (!mayBeOpen) rmSync(dir, { recursive: true, force: true })
+  }
+}
