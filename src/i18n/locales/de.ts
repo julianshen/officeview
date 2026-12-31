@@ -978,10 +978,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': 'Wegen eines Wechsels der Position abgebrochen.',
   'macroRun.filterCleared': 'Filter gelöscht.',
   'macroRun.restored': 'Gespeicherte Werte wiederhergestellt.',
-  'macroRun.sortHeader': 'Bei Überschriften in der ersten Zeile Header:=xlYes angeben, bei Daten Header:=xlNo. Eine automatische Erkennung ist nicht möglich.',
-  'macroRun.filterCriterion': 'Verwenden Sie einfachen Text wie "East" oder eine Zahl ohne Anführungszeichen wie 5. Für Zahlenvergleiche einen Operator verwenden, etwa ">=5".',
+  'macroRun.sortHeader': 'Geben Sie Header:=xlYes an, wenn die erste Zeile Überschriften enthält, oder Header:=xlNo, wenn sie Daten enthält. Überschriften werden nicht automatisch erkannt.',
+  'macroRun.filterCriterion': 'Verwenden Sie einfachen Text wie "East" oder eine Zahl ohne Anführungszeichen wie 5. Verwenden Sie für einen Zahlenvergleich einen Operator, etwa ">=5".',
   'macroRun.writeLimit': 'Pro Ausführung können höchstens 1.000 verschiedene Zellen beschrieben werden. Ändern Sie weniger Zellen.',
-  'macroRun.workLimit': 'Die Berechnungsgrenze wurde erreicht. Reduzieren Sie die Zeilen oder Schleifendurchläufe.',
+  'macroRun.workLimit': 'Die Ausführung hat ihre Berechnungsgrenze erreicht. Versuchen Sie es mit weniger Zeilen oder weniger Schleifendurchläufen.',
   'macroRun.unavailable': 'Nicht verfügbar. Prüfen Sie die Einschränkungen der Arbeitsmappe, den Projektschutz und die unterstützten Prozeduren.',
   'macroRun.fault': ({ detail }) => `Der Makrovorgang konnte nicht abgeschlossen werden. (${detail})`,
 }

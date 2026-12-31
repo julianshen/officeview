@@ -175,16 +175,16 @@ and Presenter View, and what a screen reader hears.
 | --- | --- | --- |
 | `en-US` (default) | English (United States) | original |
 | `en-GB` | English (United Kingdom) | original |
-| `zh-CN` | Chinese, Simplified | draft |
-| `zh-TW` | Chinese, Traditional (Taiwan) | draft |
-| `zh-HK` | Chinese, Traditional (Hong Kong) | draft |
-| `ja` | Japanese | draft |
-| `ko` | Korean | draft |
-| `de` | German | draft |
-| `es` | Spanish | draft |
+| `zh-CN` | Chinese, Simplified | reviewed by Claude |
+| `zh-TW` | Chinese, Traditional (Taiwan) | reviewed by Claude |
+| `zh-HK` | Chinese, Traditional (Hong Kong) | reviewed by Claude |
+| `ja` | Japanese | reviewed by Claude |
+| `ko` | Korean | reviewed by Claude |
+| `de` | German | reviewed by Claude |
+| `es` | Spanish | reviewed by Claude |
 
-**Draft** means that Claude wrote and checked the translation and no native speaker has reviewed it yet; then it is
-marked "reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
+**Reviewed by Claude** means that Claude wrote the translation and read every message again to correct it. No native
+speaker has reviewed any of these languages. To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
 message in English, its translation and where it is read. The words follow Microsoft Office
 ([glossary](docs/i18n/glossary.md)).
 
