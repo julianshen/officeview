@@ -341,8 +341,8 @@ the show then covers the assistant until it ends.
 ### Languages
 
 The assistant's buttons, labels, step lines and notices come in American and British English, Simplified and
-Traditional Chinese (Taiwan and Hong Kong), Japanese, Korean, German and Spanish. They were drafted by Claude, and no
-native speaker has reviewed them yet.
+Traditional Chinese (Taiwan and Hong Kong), Japanese, Korean, German and Spanish. They were written and checked by
+Claude, and no native speaker has reviewed them yet.
 
 - **Beside a viewer you need to do nothing.** The assistant uses the language of the viewer (its `locale` prop) and
   follows a change. A viewer without one, or an `officeview` before 0.15, which has no languages, means English.

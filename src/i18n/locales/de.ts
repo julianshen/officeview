@@ -510,7 +510,7 @@ const messages: ViewerMessages = {
   'sheet.conditionFirst': ({ name }) => `${name}: erster Wert`,
   'sheet.conditionSecond': ({ name }) => `${name}: zweiter Wert`,
   'sheet.type': 'Typ',
-  'sheet.operator': 'Vergleichsoperator',
+  'sheet.operator': 'Operator',
   'sheet.value': 'Wert',
   'sheet.through': 'Bis',
   'sheet.period': 'Zeitraum',

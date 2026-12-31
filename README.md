@@ -183,8 +183,8 @@ and Presenter View, and what a screen reader hears.
 | `de` | German | draft |
 | `es` | Spanish | draft |
 
-**Draft** means that Claude wrote the translation and no native speaker has reviewed it yet; then it is marked
-"reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
+**Draft** means that Claude wrote and checked the translation and no native speaker has reviewed it yet; then it is
+marked "reviewed". To review one, run `bun scripts/i18n-review.ts <folder>`: it writes one CSV file per language with every
 message in English, its translation and where it is read. The words follow Microsoft Office
 ([glossary](docs/i18n/glossary.md)).
 

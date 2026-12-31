@@ -2,7 +2,7 @@
 
 The words the viewer's interface uses in each language. They follow Microsoft Office, so a reader meets the same names
 they know from Word, Excel and PowerPoint. Look here before translating a message, and add a term here before using a new
-one. No native speaker has reviewed this list yet.
+one. Claude has checked every translation against this list. No native speaker has reviewed it yet.
 
 To check a translation, make the sheets with `bun scripts/i18n-review.ts <folder>`. There is one CSV file for each
 language, with every message in English and in translation and the place where it is read. Excel and Numbers open them.
@@ -20,6 +20,19 @@ column has one.
 | `ko` | Statements in 합니다체. Instructions end in 하세요, as in Office. |
 | `de` | Formal "Sie". |
 | `es` | Neutral, for Spain and Latin America, with "usted". |
+
+## Brackets and quotation marks
+
+A value that Excel itself writes in brackets, such as (空白), and a code in brackets inside a name, such as 文本 (@), keep Excel's form.
+
+| Language | Brackets | A name in quotation marks |
+|---|---|---|
+| `zh-CN` | Full width, no space: 图表（3） | “名称” |
+| `zh-TW`, `zh-HK` | Full width, no space: 圖表（3） | 「名稱」 |
+| `ja` | Half width, a space before and, inside a sentence, after: グラフ (3) | 「名前」 |
+| `ko` | Half width, no space before: 차트(3). A space after a full sentence. | "이름" |
+| `de` | Half width, a space before | „Name“ |
+| `es` | Half width, a space before | “nombre” |
 
 ## General
 
