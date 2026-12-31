@@ -90,6 +90,17 @@ const NONZERO_DIGIT_RE = /[1-9]/
 const FORBIDDEN_SHEET_CHARS_RE = /[\[\]:*?\/\\]/
 const AMBIGUOUS_UNQUOTED_SHEET_RE = /^(?:true|false|r|c|[a-z]{1,3}[0-9]+|r[0-9]*c[0-9]*)$/i
 
+// Both formula paths pass unsigned decimal tokens after checking syntax.
+// Check the original magnitude before dropping digits. A nonzero literal
+// can also underflow *after* truncation at the binary64 subnormal boundary.
+export function formulaMagnitude(raw: string): number | undefined {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER) return
+  const parsed = worksheetLiteral(raw)
+  if (parsed === 0 && NONZERO_DIGIT_RE.test(raw)) return
+  return parsed
+}
+
 function isUnquotedSheetToken(token: string): boolean {
   return token.length > 0 &&
     IDENT_START_RE.test(token[0]!) &&
@@ -511,13 +522,7 @@ export function planChain(
           unsupported('numeric literal')
         }
       }
-      const raw = src.slice(start, pos)
-      const value = Number(raw)
-      if (!Number.isFinite(value) || value > Number.MAX_SAFE_INTEGER || (value === 0 && NONZERO_DIGIT_RE.test(raw))) {
-        unsupported('numeric precision')
-      }
-      // Check the supplied magnitude before truncating the significand.
-      return worksheetLiteral(raw)
+      return formulaMagnitude(src.slice(start, pos)) ?? unsupported('numeric precision')
     }
 
     function parseImmediateToken(): string {

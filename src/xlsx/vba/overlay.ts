@@ -6,7 +6,7 @@ import { columnToLetters, isValidCoordinate, lettersToColumn } from '../view/coo
 import type { XlsxCell, XlsxDocument, XlsxRow } from '../types'
 import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
-import { batchTargets, planChain } from './chain'
+import { batchTargets, formulaMagnitude, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
 import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
@@ -178,8 +178,11 @@ export class WorkbookSnapshot {
       const text = part[1]
       if (text.startsWith('"')) args.push(text.slice(1, -1).replace(/""/g, '"'))
       else if (/^(true|false)$/i.test(text)) args.push(text.toLowerCase() === 'true')
-      else if (Number.isFinite(Number(text)) && Math.abs(Number(text)) <= Number.MAX_SAFE_INTEGER) args.push(Number(text))
-      else {
+      else if (/^[+\d-]/.test(text)) {
+        const magnitude = formulaMagnitude(text.replace(/^[+-]/, ''))
+        if (magnitude === undefined) return
+        args.push(text[0] === '-' ? -magnitude : magnitude)
+      } else {
         const ref = /^\$?([a-z]{1,3})\$?(\d+)$/i.exec(text)
         if (!ref) return
         let col: number

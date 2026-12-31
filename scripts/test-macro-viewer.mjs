@@ -295,6 +295,29 @@ try {
     }
     return shown
   }
+  // The reviewed direct call must show the same number the worker gets.
+  // Check a literal against a cell reference and a larger formula.
+  await switchTo('literal-precision')
+  await button('Choose a macro').click()
+  await menu.waitFor()
+  for (const [address, arg, expected] of [['B2', '4503599627370490', -6], ['C2', '4503599627370496', 0], ['D2', null, -6]]) {
+    const first = requests.length
+    await page.getByRole('textbox', { name: 'Go To cell' }).fill(address)
+    await button('Go To').press('Enter')
+    await grid.locator('[role="gridcell"][aria-selected="true"]').filter({ hasText: address + ',' }).waitFor({ state: 'attached' })
+    if (arg) {
+      await menu.selectOption({ label: 'Book.Gap' })
+      await page.getByText('Call: Gap(' + arg + ')', { exact: true }).waitFor()
+    } else await button('Review formula chain').click()
+    await checkCells('literal before', { B2: -99, C2: -99, D2: -99 })
+    assert.equal(requests.length, first)
+    await button(arg ? 'Calculate this cell once' : 'Calculate chain once').click()
+    await button('Reset to saved values').waitFor()
+    assert.deepEqual(requests.slice(first), ['HEAD', 'GET'])
+    await checkCells('literal result', { B2: -99, C2: -99, D2: -99, [address]: expected })
+    await button('Reset to saved values').click()
+    await checkCells('literal reset', { B2: -99, C2: -99, D2: -99 })
+  }
   await switchTo('selected-cells')
   await button('Choose a macro').waitFor()
   await grid.press('Control+Home')
