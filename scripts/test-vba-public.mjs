@@ -8,9 +8,10 @@ import JSZip from 'jszip'
 import { runnerImport } from 'vite'
 
 const args = process.argv.slice(2)
-const padding = args[0] === '--view-padding'
-if (padding) args.shift()
-if (args.length !== 1) throw Error('Usage: node scripts/test-vba-public.mjs [--view-padding] <fixture-directory>')
+const mode = args.shift()
+if (!['--baseline', '--view-padding'].includes(mode) || args.length !== 1)
+  throw Error('Usage: node scripts/test-vba-public.mjs (--baseline|--view-padding) <fixture-directory>')
+const padding = mode === '--view-padding'
 
 const pins = JSON.parse(readFileSync('validation/vba-native/2026-12-31/poi.json', 'utf8'))
 const options = { configFile: false, envFile: false }
@@ -44,7 +45,7 @@ const totals = { packages: 0, vba: 0, readable: 0, modules: 0, strict: 0, bound:
 for (const [index, expected] of pins.cases.entries()) {
   const bytes = readPinned(index, expected)
   const result = await scanVba(bytes)
-  const status = padding && expected.viewStatus || expected.status
+  const status = padding && expected.viewStatus ? expected.viewStatus : expected.status
   assert.equal(result.status, status, expected.path)
   if (status === 'scan-error') {
     // This .docm actually starts with the binary compound-file signature.
