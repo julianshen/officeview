@@ -1219,6 +1219,8 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 **Inspecting VBA source.** Choose **Macros** beside the local viewer to read a module as plain text. The reader loads on demand and labels likely automatic procedures. It withholds locked projects and projects whose protection state cannot be verified. Copying follows `allowCopy`. Hiding the notice also hides the panel. A streamed document, a detached model without its local package handle, or an ambiguous multi-project file has no source panel. Compiled code, form layouts and signature verification are outside this viewer.
 
+In Excel, Word and PowerPoint files with readable source, use **Find in modules** to search the project. Enter moves forward and Shift+Enter moves backward, wrapping across modules. The panel shows the module name and line and highlights one match. Search treats punctuation literally, ignores ASCII letter case and preserves other characters. It never runs the code.
+
 ### Experimental Excel macro execution
 
 Macros never run automatically. They run only when the host opts in and the person confirms one action inside a sandbox. The source viewer works independently. Execution is off by default, including for signed files. A signature is reported but never verified or trusted.

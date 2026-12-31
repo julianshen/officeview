@@ -33,6 +33,7 @@ export const SAMPLES: { [K in FnKeys]: Parameters<ViewerMessages[K]>[0] } = {
   'stream.copyQuota': { n: 20 },
   'stream.page': { n: 3 },
   'stream.paragraph': { n: 3, total: 10 },
+  'macros.location': { name: 'Module1', line: 7 },
   'macros.standard': { name: 'Name1' },
   'macros.document': { name: 'Name1' },
   'macros.class': { name: 'Name1' },
