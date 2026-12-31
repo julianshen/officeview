@@ -253,7 +253,7 @@ export class Excel implements Adapter {
     return v.number(slot, t) - 1
   }
   reserves(name: string) {
-    return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
+    return name === 'thisworkbook' || name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
       name === 'rows' || name === 'columns' || name === 'application' || name === 'worksheetfunction' || constants.has(name) ||
       name === 'xlascending' || name === 'xldescending' || name === 'xlyes' || name === 'xlno' ||
       name === 'xlor' || name === 'xland' || name === 'xlcelltypevisible'
@@ -273,7 +273,14 @@ export class Excel implements Adapter {
     const name = (node: number) => s.word(s.token[node])
     const ungroupedName = (node: number) => s.tag[node] === Tag.Name && !s.flags[node]
     const sheetArgOf = (node: number) => {
-      if (s.tag[node] !== Tag.Call || !ungroupedName(s.a[node]) || name(s.a[node]) !== 'worksheets') return 0
+      const target = s.a[node]
+      if (s.tag[node] !== Tag.Call || name(target) !== 'worksheets') return 0
+      // ThisWorkbook only qualifies this literal sheet lookup. Never
+      // evaluate the root or create a workbook object in the interpreter.
+      if (!ungroupedName(target)) {
+        const root = s.a[target]
+        if (s.tag[target] !== Tag.Member || !ungroupedName(root) || name(root) !== 'thisworkbook') return 0
+      }
       const sheet = s.b[node]
       return sheet && !s.next[sheet] && (s.tag[sheet] === Tag.Number || s.tag[sheet] === Tag.Text) ? sheet : 0
     }
