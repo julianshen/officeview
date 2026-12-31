@@ -23,7 +23,7 @@ export type PlainKey = { [K in keyof typeof sheet]: (typeof sheet)[K] extends st
 export const mayWrap = (notice: SheetNotice | null | undefined): boolean => !!notice?.failed
 /** What went as asked, or is still going. Any other message without arguments is a failure. */
 const ROUTINE: ReadonlySet<PlainKey> = new Set<PlainKey>(['sheet.allSelected', 'sheet.cleared', 'sheet.noRecords', 'sheet.sorted', 'sheet.filterApplied', 'sheet.filterReplaced', 'sheet.filterSame', 'sheet.filterSameReplaced', 'sheet.filterCleared', 'sheet.filterClearedSaved', 'sheet.sizesReset', 'sheet.canceled',
-  'sheet.copied', 'sheet.copyWaiting', 'sheet.copyCanceled', 'sheet.resolving', 'sheet.classPending', 'sheet.valuesLoading', 'sheet.pivotExpanded', 'sheet.pivotCollapsed'])
+  'sheet.copied', 'sheet.copyWaiting', 'sheet.copyCanceled', 'sheet.resolving', 'sheet.classPending', 'sheet.valuesLoading', 'sheet.pivotExpanded', 'sheet.pivotCollapsed', 'sheet.printPreparing'])
 export const plain = (key: PlainKey): SheetNotice => ({ id: key, line: (t) => t(key), ...(ROUTINE.has(key) ? {} : { failed: true }) })
 
 const english = say(EN, sheet)

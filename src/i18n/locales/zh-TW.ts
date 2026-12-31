@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': '若要列印此試算表，請在檢視器中按 Ctrl/Cmd+P。',
   'sheet.printLargeFile': '此檔案太大，無法在此列印其儲存格和圖形。請改為複製選取的範圍。',
   'sheet.printChanged': '準備列印時活頁簿已變更，請重新列印。',
+  'sheet.printPreparing': '正在準備要列印的頁面…',
   'sheet.printFailed': '無法列印，請再試一次。',
   'sheet.printOmitted': ({ name }) => `記憶體不足，未列印工作表「${name}」。`,
   'sheet.printPictures': ({ name, n }, f) => `記憶體不足，工作表「${name}」中有 ${f.num(n)} 張影像未列印。`,

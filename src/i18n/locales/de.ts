@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': 'Um diese Tabelle zu drucken, drücken Sie in der Ansicht Strg/Cmd+P.',
   'sheet.printLargeFile': 'Diese Datei ist zu groß, um ihre Zellen und Zeichnungen hier zu drucken. Kopieren Sie stattdessen einen ausgewählten Bereich.',
   'sheet.printChanged': 'Die Arbeitsmappe wurde während der Druckvorbereitung geändert. Drucken Sie erneut.',
+  'sheet.printPreparing': 'Seiten werden für den Druck vorbereitet …',
   'sheet.printFailed': 'Drucken ist nicht möglich. Versuchen Sie es erneut.',
   'sheet.printOmitted': ({ name }) => `Das Blatt „${name}“ wird nicht gedruckt, weil der Arbeitsspeicher nicht ausreicht.`,
   'sheet.printPictures': ({ name, n }, f) => `Blatt „${name}“: ${f.num(n)} ${f.plural(n, { one: 'Bild wird', other: 'Bilder werden' })} nicht gedruckt, weil der Arbeitsspeicher nicht ausreicht.`,

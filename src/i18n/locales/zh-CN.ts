@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': '要打印此电子表格，请在查看器中按 Ctrl/Cmd+P。',
   'sheet.printLargeFile': '此文件太大，无法在此打印其单元格和图形。请改为复制所选区域。',
   'sheet.printChanged': '准备打印时工作簿已更改，请重新打印。',
+  'sheet.printPreparing': '正在准备要打印的页面…',
   'sheet.printFailed': '无法打印，请重试。',
   'sheet.printOmitted': ({ name }) => `内存不足，未打印工作表“${name}”。`,
   'sheet.printPictures': ({ name, n }, f) => `内存不足，工作表“${name}”中有 ${f.num(n)} 张图像未打印。`,

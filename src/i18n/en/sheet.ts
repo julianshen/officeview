@@ -93,6 +93,7 @@ export const sheet = {
   'sheet.printHint': 'To print this spreadsheet, press Ctrl/Cmd+P inside the viewer.',
   'sheet.printLargeFile': 'This spreadsheet cannot be printed from the large-file view: neither its cells nor its drawings are printed. Copy a selected range instead.',
   'sheet.printChanged': 'The workbook changed while print was preparing; please print again.',
+  'sheet.printPreparing': 'Preparing pages to print…',
   'sheet.printFailed': 'Print unavailable; try again.',
   'sheet.printOmitted': ({ name }: { name: string }) => `Sheet “${name}” is omitted from print: it exceeds the print memory budget.`,
   'sheet.printPictures': ({ name, n }: { name: string; n: number }) => `Sheet “${name}”: ${n} picture${n === 1 ? ' is' : 's are'} omitted from print (image memory budget).`,

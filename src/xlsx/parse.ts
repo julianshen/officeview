@@ -32,6 +32,7 @@ import { dynamicMetadataIndices } from './metadata'
 import { decodeXlsxString } from './strings'
 import { resolveSheetColor, type SheetColorContext } from './sheetColors'
 import { defaultColumnWidthPx, defaultRowPtOf, maxDigitWidthPx, sheetFormat } from './columnWidth'
+import { pageMarginsFrom, pageSetupFrom } from './pageSetup'
 import { MAX_COLS, MAX_ROWS, formatA1 } from './view/coordinates'
 import { PackageError } from '../core/package-error'
 import { parseSparklineGroups, SPARKLINE_EXTENSION_URI, SPREADSHEETML_NS, X14_SPARKLINE_NS, MAX_POINTS_PER_SHEET, MAX_SPARKLINE_GROUPS_PER_SHEET } from './sparklines/parseGroups'
@@ -722,34 +723,9 @@ async function parseSheet(
   if (frozen) sheet.frozen = frozen
   const setupPr = getChildren(getChildren(data, 'sheetPr')[0], 'pageSetUpPr')[0]
   const setupNode = getChildren(data, 'pageSetup')[0]
-  if (setupNode || setupPr) {
-    const a = attrs(setupNode)
-    const num = (v: unknown): number | undefined => {
-      const n = typeof v === 'string' ? parseFloat(v) : NaN
-      return Number.isFinite(n) ? n : undefined
-    }
-    const fitToPageAttr = setupPr ? attrs(setupPr).fitToPage : undefined
-    sheet.pageSetup = {
-      ...(num(a.paperSize) !== undefined ? { paperSizeId: num(a.paperSize) } : {}),
-      ...(a.orientation === 'landscape' || a.orientation === 'portrait' ? { orientation: a.orientation } : {}),
-      ...(num(a.scale) !== undefined ? { scale: num(a.scale) } : {}),
-      ...(num(a.fitToWidth) !== undefined ? { fitToWidth: num(a.fitToWidth) } : {}),
-      ...(num(a.fitToHeight) !== undefined ? { fitToHeight: num(a.fitToHeight) } : {}),
-      ...(fitToPageAttr === '1' || fitToPageAttr === 'true' ? { fitToPage: true } : fitToPageAttr !== undefined ? { fitToPage: false } : {}),
-    }
-  }
+  if (setupNode || setupPr) sheet.pageSetup = pageSetupFrom(attrs(setupNode), setupPr ? attrs(setupPr).fitToPage : undefined)
   // Excel defaults (inches) when the element is absent.
-  const marginsNode = getChildren(data, 'pageMargins')[0]
-  const inches = (v: unknown, fallback: number): number => {
-    const n = typeof v === 'string' ? parseFloat(v) : NaN
-    return Number.isFinite(n) && n >= 0 ? n : fallback
-  }
-  const ma = attrs(marginsNode)
-  sheet.pageMargins = {
-    left: inches(ma.left, 0.7), right: inches(ma.right, 0.7),
-    top: inches(ma.top, 0.75), bottom: inches(ma.bottom, 0.75),
-    header: inches(ma.header, 0.3), footer: inches(ma.footer, 0.3),
-  }
+  sheet.pageMargins = pageMarginsFrom(attrs(getChildren(data, 'pageMargins')[0]))
   const sheetData = getChildren(data, 'sheetData')[0]
   // Excel's implicit positions: a <row> without r follows the previous row and
   // a <c> without r follows the previous cell of its row (A1-relative start).
