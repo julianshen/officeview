@@ -262,6 +262,36 @@ export class Scalars {
       case 'year': case 'month': case 'day': case 'weekday':
         return this.put(slot, Kind.Long, datePart(this.s, t, name, arg(0, Kind.Date)), t)
       case 'isempty': return this.put(slot, Kind.Boolean, Number(this.type[slot] === Kind.Empty), t)
+      case 'cdbl': {
+        const type = this.type[slot]
+        // VBA True converts to -1, independently of the internal Boolean slot.
+        if (type === Kind.Boolean) return this.put(slot, Kind.Double, this.bool(slot, t) ? -1 : 0, t)
+        if (type !== Kind.Long && type !== Kind.Double && type !== Kind.Currency)
+          return this.s.fail('Unsupported', 'CDbl argument', t)
+        return this.copy(slot, slot, t, Kind.Double)
+      }
+      case 'cbool': {
+        const type = this.type[slot]
+        if (type === Kind.Boolean) return
+        if (type !== Kind.Long && type !== Kind.Double && type !== Kind.Currency)
+          return this.s.fail('Unsupported', 'CBool argument', t)
+        const nonzero = type === Kind.Currency ? this.units[slot] !== 0n : this.value[slot] !== 0
+        return this.put(slot, Kind.Boolean, Number(nonzero), t)
+      }
+      case 'cstr': {
+        // Only spell whole Long-range numbers. No locale-dependent decimal,
+        // scientific or calendar formatting, and no lossy Currency conversion.
+        const type = this.type[slot]
+        if (type === Kind.String) return
+        if (type === Kind.Empty) return this.string(slot, '', t)
+        if (type === Kind.Boolean) return this.string(slot, this.bool(slot, t) ? 'True' : 'False', t)
+        let n: number
+        if (type === Kind.Currency && this.units[slot] % 10_000n === 0n) n = Number(this.units[slot] / 10_000n)
+        else if (type === Kind.Long || type === Kind.Double) n = this.value[slot]
+        else return this.s.fail('Unsupported', 'CStr argument', t)
+        if ((n | 0) !== n) return this.s.fail('Unsupported', 'CStr argument', t)
+        return this.string(slot, String(n), t)
+      }
       case 'ccur': return this.amount(slot, this.money(slot, t, true), t)
       case 'cint': return this.put(slot, Kind.Integer, this.whole(slot, t, 16, 'CInt argument'), t)
       case 'clng': return this.put(slot, Kind.Long, this.whole(slot, t, 32, 'CLng argument'), t)

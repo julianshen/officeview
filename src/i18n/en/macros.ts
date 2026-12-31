@@ -1,3 +1,5 @@
+import type { Fmt } from '../types'
+
 /** English for the macro source panel. */
 export const macros = {
   'macros.button': 'Macros',
@@ -9,6 +11,11 @@ export const macros = {
   'macros.none': 'No VBA modules found.',
   'macros.source': 'VBA source',
   'macros.module': 'Module',
+  'macros.find': 'Find in modules',
+  'macros.previous': 'Previous match',
+  'macros.next': 'Next match',
+  'macros.noMatches': 'No matches',
+  'macros.location': ({ name, line }: { name: string; line: number }, f: Fmt) => `${name}, line ${f.num(line)}`,
   'macros.standard': ({ name }: { name: string }) => `${name} (standard)`,
   'macros.document': ({ name }: { name: string }) => `${name} (document)`,
   'macros.class': ({ name }: { name: string }) => `${name} (class)`,

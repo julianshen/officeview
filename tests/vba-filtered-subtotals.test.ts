@@ -291,3 +291,19 @@ it('bounds large subtotal inputs before reading data and requires a fully calcul
   expect(cells[2].ops).toEqual([{kind:'ref',index:0}, {kind:'ref',index:1},
     {kind:'range', ...rect('A2','B1001'), visibleRows:1}, {kind:'subtotal', code:109, argc:1}])
 })
+
+it('only extends the operation budget for verified table inputs to batch subtotals', () => {
+  const column = { col: 1, formula: '[@Amount]*2', parts: [0, '*', '2'] }
+  const build = (repeats: number, calculated: boolean) =>
+    planChain(addr('D1'), cell => {
+      if (!cell.row) return { value: -1, formula: 'SUBTOTAL(109,' + Array(repeats).fill('B2:B501').join(',') + ')' }
+      if (cell.col === 1 && calculated) return { value: -1, formula: 'A' + (cell.row + 1) + '*2', column }
+      return { value: 1 }
+    }, () => undefined, undefined, undefined, undefined, undefined, true, [addr('E1')],
+    { ...filter, bottom: 500, hidden: [] })
+
+  // Two outputs read 8,000 values, calculated from just 500 rows.
+  expect(build(8, true).cells).toHaveLength(502)
+  expect(() => build(9, true)).toThrow('total ops')
+  expect(() => build(4, false)).toThrow('total ops')
+})

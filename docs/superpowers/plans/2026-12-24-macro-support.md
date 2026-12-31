@@ -61,6 +61,18 @@ Four date analogues are reported separately.
 [V29](../../../validation/vba-native/2026-12-29/V29.md) adds combined subtotals to procedures and filtered worksheet reviews, preserving repeated references.
 [V30](../../../validation/vba-native/2026-12-30/V30.md) captures discounted invoices and tax on rounded net amounts in a macro-free Excel workbook.
 [V31](../../../validation/vba-native/2026-12-30/V31.md) recalculates same-row column dependencies in filtered reviews and compares the resulting invoice with V30.
+[V32](../../../validation/vba-native/2026-12-30/V32.md) records invoice controls at several order counts.
+[V33](../../../validation/vba-native/2026-12-30/V33.md) reuses verified calculated columns in a filtered batch.
+[V34](../../../validation/vba-native/2026-12-30/V34.md) extends the macro-free Excel controls to 1,000 orders.
+[V35](../../../validation/vba-native/2026-12-30/V35.md) recalculates 250 visible invoices.
+[V36](../../../validation/vba-native/2026-12-30/V36.md) records a filtered 1,000-order table in Excel.
+[V37](../../../validation/vba-native/2026-12-30/V37.md) recalculates 250 visible orders from that 1,000-order table.
+[V38](../../../validation/vba-native/2026-12-31/V38.md) adds explicit review of all orders without filtering.
+[V39](../../../validation/vba-native/2026-12-31/V39.md) extends the review to 500 orders.
+[V40](../../../validation/vba-native/2026-12-31/V40.md) checks 3,000 calculated cells and six outputs for 1,000 orders.
+[V41](../../../validation/vba-native/2026-12-31/V41.md) checks worker and viewer recordings from one build against the saved controls and reports native VBA evidence separately.
+[V47](../../../validation/vba-native/2026-12-31/V47.md) expands the optional browser comparison to 50 button and 50 function workflows.
+[V48](../../../validation/vba-native/2026-12-31/V48.md) compares all 300 inputs against macro-free Excel worksheet calculations. Native VBA results and independent holdout coverage remain pending.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 

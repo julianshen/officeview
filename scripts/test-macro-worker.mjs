@@ -6,6 +6,7 @@ import { rangeLocalChecks } from './vba-range-local-checks.mjs'
 import { stringChecks } from './vba-string-checks.mjs'
 import { errorChecks } from './vba-error-checks.mjs'
 import { integerTypeChecks } from './vba-integer-type-checks.mjs'
+import { explicitConversionChecks } from './vba-explicit-conversion-checks.mjs'
 import { conversionChecks } from './vba-conversion-checks.mjs'
 import { currencyCellChecks } from './vba-currency-cell-checks.mjs'
 import { edgeChecks, recordEdges } from './vba-edge-checks.mjs'
@@ -32,6 +33,8 @@ import { rangeChecks } from './vba-range-checks.mjs'
 import { tableRowChecks } from './vba-table-row-checks.mjs'
 import { tableChecks } from './vba-table-checks.mjs'
 import { navigationChecks } from './vba-navigation-checks.mjs'
+import { selectionChecks } from './vba-selection-checks.mjs'
+import { thisWorkbookChecks } from './vba-thisworkbook-checks.mjs'
 import { namedChecks } from './vba-named-checks.mjs'
 import { chainChecks } from './vba-chain-checks.mjs'
 import { bulkChecks } from './vba-bulk-checks.mjs'
@@ -65,7 +68,7 @@ import { dispatchOnce } from '/host.js'
 const output = document.querySelector('output')
 let run = 0
 document.querySelector('button').onclick = async event => {
-  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, tableRows = [], chain, dependent, batch, templates, epoch = 0, active = 0 } = JSON.parse(document.querySelector('textarea').value)
+  const { source, name, pure, args, enabled, cancel, replay, interrupt, workbook, named, tables, tableRows = [], chain, dependent, batch, templates, epoch = 0, active = 0, pick } = JSON.parse(document.querySelector('textarea').value)
   const controller = new AbortController()
   document.getElementById('cancel').onclick = () => controller.abort()
   try {
@@ -110,7 +113,8 @@ document.querySelector('button').onclick = async event => {
       }
       w.write(args.length); for (const value of args) w.scalar(value)
       if (!pure) {
-        w.write(workbook.length); w.write(active)
+        w.write(workbook.length); w.write(pick ? (active | (1 << 18)) >>> 0 : active)
+        if (pick) for (const coordinate of pick) w.write(coordinate)
         for (const [sheet, [name, cells, unsafe]] of workbook.entries()) {
           w.string(name); w.write(cells.length + (unsafe ? 0x80000000 : 0) + (tableRows.includes(sheet) ? 0x40000000 : 0))
           for (const [r, c, state, v] of cells) { w.write(r); w.write(c); w.write(state); w.scalar(v) }
@@ -220,6 +224,7 @@ try {
   await stringChecks(check, sub)
   await integerTypeChecks(check, sub)
   await conversionChecks(check, sub)
+  await explicitConversionChecks(check, sub)
   await summaryChainChecks(check)
   await summarySubChecks(check)
   await roundingChainChecks(check)
@@ -243,6 +248,8 @@ try {
   const dashboard = await dashboardChecks(check, sub)
   const subtotals = await subtotalChecks(check, sub)
   const filteredTotals = await subtotalChainChecks(check)
+  await selectionChecks(check, sub)
+  await thisWorkbookChecks(check, sub)
   await namedChecks(check)
   await navigationChecks(check)
   await chainChecks(check)

@@ -2,7 +2,8 @@
 // enter the generated XLSX. No VBA or cached output is copied. All formulas are defined here.
 import { controlBook, readControlBook } from './vba-control-book'
 import { VBA_CASES, type VbaCase } from '../tests/helpers/vba-cases'
-import { suite } from './vba-reference'
+import { BUSINESS_CASES } from '../tests/helpers/vba-business-cases'
+import { expandedSuite, suite } from './vba-reference'
 import { digest } from './excel-precision-grid'
 
 type Value = string | boolean | number
@@ -100,17 +101,73 @@ function formulas(c: VbaCase): Formulas {
     case 'F24': return { ...rounds, F2: 'ROUND(C2+D2-E2,4)' }
     case 'B24': return summary
     case 'F25': return { ...summary, F2: 'B2+D2-C2+E2' }
+    // V47 controls compare final results for these inputs only. They model
+    // business decisions independently of the macro's control flow.
+    case 'B25': return { D2: 'UPPER(SUBSTITUTE(TRIM(A2)," ","-"))' }
+    case 'B26': return { D2: 'IFERROR(IF(FIND("@",A2)>1,LOWER(RIGHT(A2,LEN(A2)-FIND("@",A2))),"Review"),"Review")' }
+    case 'B27': return { D2: 'IF(LEN(A2)>4,"****"&RIGHT(A2,4),"Redacted")' }
+    case 'B28': return { D2: 'SUBSTITUTE(UPPER(LEFT(A2,FIND("/",A2)-1))&MID(A2,FIND("/",A2),LEN(A2)),"/","-")' }
+    case 'B29': return { D2: 'IF(OR(LEFT(A2,2)="JP",LEFT(A2,2)="TW"),"Pacific",IF(OR(LEFT(A2,2)="DE",LEFT(A2,2)="FR"),"Europe","Manual"))' }
+    case 'B30': return { D2: 'MAX(0,B2-A2-C2)' }
+    case 'B31': return { D2: 'ROUNDUP(A2/B2,0)' }
+    case 'B32': return { D2: 'IF(A2>0,1,IF(B2>0,2,IF(C2>0,3,0)))' }
+    case 'B33': return { D2: 'IFERROR(MATCH("Free",B2:C2,0)+1,IF(A2="Free",1,"Queue"))' }
+    case 'B34': return { D2: 'IF(ABS(A2-B2)>C2,"Hold","Accept")' }
+    case 'B35': return { D2: '"Lot-"&C2' }
+    case 'B36': return { D2: '-SUMIF(A2:C2,"<0")' }
+    case 'B37': return { D2: 'MATCH(MAX(A2:C2),A2:C2,0)' }
+    case 'B38': return { D2: 'IF(C2="air",A2,IF(C2="sea",B2,NA()))' }
+    case 'B39': return { D2: 'ROUND(MAX(0,A2-B2),4)' }
+    case 'B40': return { D2: 'IF(AND(A2>B2,C2>=30),"Escalate","Monitor")' }
+    case 'B41': return { D2: 'IF(B2=0,"No units",A2/B2)' }
+    case 'B42': return { D2: 'ROUND(C2-SUM(A2:B2),4)' }
+    case 'B43': return { D2: cents('A2*B2') }
+    case 'B44': return { D2: 'IF(A2<0,A2,IF(SUM(A2:B2)<0,SUM(A2:B2),SUM(A2:C2)))' }
+    case 'B45': return { D2: 'IF(EXACT(A2,"Unpaid"),0,IF(EXACT(B2,"Unpaid"),1,IF(EXACT(C2,"Unpaid"),2,3)))' }
+    case 'B46': return { D2: 'DAY(EOMONTH(DATE(A2,B2,1),0))' }
+    case 'B47': return { D2: 'IF(WEEKDAY(DATE(A2,B2,C2),2)>5,"Queue","Send")' }
+    case 'B48': return { D2: 'YEAR(DATE(A2,B2+C2,1))*100+MONTH(DATE(A2,B2+C2,1))' }
+    case 'B49': return { D2: 'IF(C2<=0,0,IF(B2<=0,1,IF(A2<=0,2,3)))' }
+    case 'B50': return { D2: 'IF(EXACT(A2,"OK"),1,0)+IF(EXACT(B2,"OK"),2,0)+IF(EXACT(C2,"OK"),3,0)' }
+    case 'F26': return { D2: 'ROUND(MIN(A2,40)*B2+MAX(0,A2-40)*C2,4)' }
+    case 'F27': return { D2: 'A2+MIN(5,C2)-B2' }
+    case 'F28': return { D2: 'MIN(A2,ROUND(B2*C2,4))' }
+    case 'F29': return { D2: 'ROUND(MAX(A2-B2,0)*C2,4)' }
+    case 'F30': return { D2: 'ROUND(IF(A2=5,B2/10+C2,IF(AND(A2>=3,A2<=4),B2/20,0)),4)' }
+    case 'F31': return { D2: 'ROUNDUP(A2/B2,0)+C2' }
+    case 'F32': return { D2: 'PRODUCT(A2:C2)' }
+    case 'F33': return { D2: 'MAX(0,A2-B2)*C2' }
+    case 'F34': return { D2: 'CHOOSE(A2,3,5,9)*B2+C2' }
+    case 'F35': return { D2: 'IF(C2=0,-1,(A2-B2)/C2)' }
+    case 'F36': return { D2: 'B2-A2+IF(B2<A2,1440,0)-C2' }
+    case 'F37': return { D2: 'A2*B2+C2' }
+    case 'F38': return { D2: cents('(A2-B2)*C2') }
+    case 'F39': return { D2: 'MIN(MAX(0,A2-B2),C2)' }
+    // Neither F40 input accumulates fractional cents at an intermediate step.
+    case 'F40': return { D2: 'ROUND(A2*((1+B2)^C2-1),2)' }
+    case 'F41': return { D2: 'ROUND(MAX(A2-C2,0)*B2,4)' }
+    case 'F42': return { D2: 'ROUND(A2-SUM(B2:C2),4)' }
+    case 'F43': return { D2: '12*(C2-A2)+1-B2' }
+    case 'F44': return { D2: '10*(A2-IF(B2<C2,1,0))+INT(MOD(B2-C2,12)/3)+1' }
+    case 'F45': return { D2: 'IF(DATE(A2,B2,C2)>DATE(2024,3,1),0,IF(DATE(A2,B2,C2)>=DATE(2024,3,1)-30,1,2))' }
+    case 'F46': return { D2: 'MAX(0,B2-A2,C2-B2)' }
+    case 'F47': return { D2: 'COUNTIF(A2:B2,">"&C2)' }
+    case 'F48': return { D2: 'MAX(A2:C2)-MIN(A2:C2)' }
+    case 'F49': return { D2: 'IF(A2<0,-A2,IF(SUM(A2:B2)<0,-SUM(A2:B2),MAX(0,-SUM(A2:C2))))' }
+    case 'F50': return { D2: 'ROUND((3*A2+B2)/4+C2,4)' }
   }
+  throw Error('No worksheet control for ' + c.workflow)
 }
 
 type Control = { ref: string; formula: string; id: string; sheet: string; address: string; literal?: never }
 type Probe = Control | { ref: string; literal: Value; formula?: never } | { ref: 'Z1'; formula: string; literal?: never }
-export function businessControls() {
-  return businessGrid().filter((p): p is Control => 'id' in p)
+export function businessControls(expanded = false) {
+  return businessGrid(expanded).filter((p): p is Control => 'id' in p)
 }
-export function businessGrid() {
+export function businessGrid(expanded = false) {
   const grid: Probe[] = [{ ref: 'Z1', formula: '37+5' }]
-  for (const [i, c] of VBA_CASES.entries()) {
+  const cases = expanded ? [...VBA_CASES, ...BUSINESS_CASES] : VBA_CASES
+  for (const [i, c] of cases.entries()) {
     const base = 8 * i
     const ref = (a: string) => a[0] + (base + Number(a.slice(1)))
     const f = formulas(c)
@@ -121,7 +178,7 @@ export function businessGrid() {
     if (c.lines) for (const a of c.lines.outputs)
       if (!/^A[23]$/.test(a) || !f['M' + a[1]]) throw Error('missing line control ' + c.id + a)
     for (const [a, literal] of Object.entries(input)) {
-      if (!/^[A-T][1-6]$/.test(a) || typeof literal === 'string' && !/^[ a-zA-Z0-9.+-]+$/.test(literal))
+      if (!/^[A-T][1-6]$/.test(a) || typeof literal === 'string' && !/^[ a-zA-Z0-9.@/+-]+$/.test(literal))
         throw Error('unexpected literal ' + c.id + ' ' + a)
       if (!f[a]) grid.push({ ref: ref(a), literal })
     }
@@ -134,11 +191,11 @@ export function businessGrid() {
   return grid
 }
 
-export const businessBook = () => controlBook(businessGrid())
-export const readBusinessBook = (bytes: Uint8Array, saved: boolean) => readControlBook(businessGrid(), bytes, saved)
+export const businessBook = (expanded = false) => controlBook(businessGrid(expanded))
+export const readBusinessBook = (bytes: Uint8Array, saved: boolean, expanded = false) => readControlBook(businessGrid(expanded), bytes, saved)
 
-export async function captureBusiness(bytes: Uint8Array, excel: string) {
+export async function captureBusiness(bytes: Uint8Array, excel: string, expanded = false) {
   if (!excel.trim()) throw Error('missing version')
-  return { source: 'Excel worksheet controls', excel, manifestSha256: suite.manifestSha256, inputSha256: digest(await businessBook()),
-    savedSha256: digest(bytes), values: await readBusinessBook(bytes, true) }
+  return { source: 'Excel worksheet controls', excel, manifestSha256: (expanded ? expandedSuite : suite).manifestSha256, inputSha256: digest(await businessBook(expanded)),
+    savedSha256: digest(bytes), values: await readBusinessBook(bytes, true, expanded) }
 }

@@ -215,7 +215,7 @@ export interface InteractiveSheetDocProps {
   allowMacroExecution?: boolean
   /** Internal, source coordinates only. */
   macroLayer?: import('./MacroSheet').MacroLayer
-  macroCursor?: (sheet: number, row?: number, col?: number) => void
+  macroCursor?: (sheet: number, row?: number, col?: number, part?: GridSelection['ranges'][number]) => void
   /** @internal Authoritative source port; the viewer owns its release. */
   source?: WorkbookSource
   background?: string
@@ -1352,9 +1352,13 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     props.navigation.pane = pane
     props.navigation.sheets.set(activeSheetId, { selection, zoom: scroll.zoom, gutter, offset: scroll.logicalOrigin })
   }, [props.navigation, activeSheetId, selection, scroll, pane, gutter])
+  // Do not turn separate areas or a reordered display into a bounding box.
+  const macroPart = entry && !entry.view.filter && !entry.view.sort && entry.view.order.kind === 'identity' &&
+    selection.ranges.length === 1 && (!selection.gesture || selection.gesture.kind === 'cells')
+    ? selection.ranges[0] : undefined
   useLayoutEffect(() => {
-    props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col)
-  }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col])
+    props.macroCursor?.(sheetIds.indexOf(activeSheetId), activeCell?.row, activeCell?.col, macroPart)
+  }, [props.macroCursor, sheetIds, activeSheetId, activeCell?.row, activeCell?.col, macroPart])
   useEffect(() => {
     if (!streamCells || !streamLoaded || !entry || !scroll || !activeSheetId) return
     if (streamA11yMode === 'focused') { if (activeCell) streamCells.focus(activeSheetId, streamViewGen, activeCell); return }

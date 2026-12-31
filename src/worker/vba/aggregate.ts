@@ -1,6 +1,6 @@
 import { comparisonNumber } from '../../core/worksheetMath'
 import type { Syntax } from './syntax'
-import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, type SummaryKind, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
+import { aggregateFirstCriterion, aggregateRange, aggregateValueRange, chainLimits, fitsSummaryRange, isLookupText, MAX_PRODUCT_RANGES, MAX_SUMMARY_RANGES, type SummaryKind, parseCriterion, validAggregateArity, type AggregateKind } from './wire'
 
 type Scalar = number | string
 type Criterion = NonNullable<ReturnType<typeof parseCriterion>>
@@ -116,7 +116,7 @@ export function sumProduct(s: Syntax, t: number, argc: number,
 // divisor. Even COUNT visits the full input so a late error aborts the run.
 export function summarize(s: Syntax, t: number, kind: SummaryKind | 'sum' | 'counta', argc: number,
   rows: (arg: number) => number, cols: (arg: number) => number,
-  read: (arg: number, index: number) => number | undefined) {
+  read: (arg: number, index: number) => number | undefined, tableSubtotal = false) {
   if (!Number.isInteger(argc) || argc < 1 || argc > MAX_SUMMARY_RANGES)
     s.fail('Unsupported', 'summary arguments', t)
   let count = 0, result = 0
@@ -125,7 +125,7 @@ export function summarize(s: Syntax, t: number, kind: SummaryKind | 'sum' | 'cou
     const h = rows(i), w = cols(i)
     if (!Number.isInteger(h) || !Number.isInteger(w) || h < 1 || w < 1)
       s.fail('Unsupported', 'range dimensions', t)
-    if (h > chainLimits.rangeCells || w > Math.floor(chainLimits.rangeCells / h))
+    if (!fitsSummaryRange(h, w, tableSubtotal))
       s.fail('Limit', 'range elements', t)
     for (let j = 0; j < h * w; j++) {
       s.spend(t)

@@ -8,10 +8,13 @@ import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
+// A sheet qualifier is either literal or captured, never both. Reserve
+// the pair for a frozen selection. CELLS narrows it to the active cell.
+const PICKED = QUALIFIED | REF_SHEET
 // One navigation step, applied to the rectangle its receiver yields. DERIVED
 // means an earlier step left that rectangle in the first argument's target.
 const OFFSET = 1 << 15, RESIZE = 1 << 16, USED = 1 << 17, REGION = 1 << 18, DERIVED = 1 << 19, COUNT = 1 << 20
@@ -68,6 +71,7 @@ export class Excel implements Adapter {
   private readonly ranges: Int32Array
   private readonly tables: Tables
   private readonly active: number
+  private readonly pick?: GridPick
   private readonly sheets: number
   // First and last used cell of each sheet. A zero first row means none.
   private readonly extents: Int32Array
@@ -123,10 +127,14 @@ export class Excel implements Adapter {
     this.tables = new Tables(s, v, TABLE_NAME)
     this.sheets = input.uint()
     const active = input.uint()
-    this.active = (active & ~(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY)) >>> 0
+    this.active = (active & ~(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY | GRID_PICK)) >>> 0
     this.defaultFormat = (active & DEFAULT_FORMATTED_TEXT ? FORMATTED_TEXT : 0) |
       (active & DEFAULT_CURRENCY ? CURRENCY_CELL : 0)
     if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
+    if (active & GRID_PICK) {
+      this.pick = [input.uint(), input.uint(), input.uint(), input.uint(), input.uint(), input.uint()]
+      if (!validPick(this.pick)) s.fail('Protection', 'selection')
+    }
     let total = 0
     for (let i = 0; i < this.sheets; i++) {
       this.names[i] = SHEET_NAME + i
@@ -253,7 +261,7 @@ export class Excel implements Adapter {
     return v.number(slot, t) - 1
   }
   reserves(name: string) {
-    return name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
+    return name === 'selection' || name === 'activecell' || name === 'thisworkbook' || name === 'activesheet' || name === 'worksheets' || name === 'range' || name === 'cells' ||
       name === 'rows' || name === 'columns' || name === 'application' || name === 'worksheetfunction' || constants.has(name) ||
       name === 'xlascending' || name === 'xldescending' || name === 'xlyes' || name === 'xlno' ||
       name === 'xlor' || name === 'xland' || name === 'xlcelltypevisible'
@@ -273,7 +281,14 @@ export class Excel implements Adapter {
     const name = (node: number) => s.word(s.token[node])
     const ungroupedName = (node: number) => s.tag[node] === Tag.Name && !s.flags[node]
     const sheetArgOf = (node: number) => {
-      if (s.tag[node] !== Tag.Call || !ungroupedName(s.a[node]) || name(s.a[node]) !== 'worksheets') return 0
+      const target = s.a[node]
+      if (s.tag[node] !== Tag.Call || name(target) !== 'worksheets') return 0
+      // ThisWorkbook only qualifies this literal sheet lookup. Never
+      // evaluate the root or create a workbook object in the interpreter.
+      if (!ungroupedName(target)) {
+        const root = s.a[target]
+        if (s.tag[target] !== Tag.Member || !ungroupedName(root) || name(root) !== 'thisworkbook') return 0
+      }
       const sheet = s.b[node]
       return sheet && !s.next[sheet] && (s.tag[sheet] === Tag.Number || s.tag[sheet] === Tag.Text) ? sheet : 0
     }
@@ -379,7 +394,9 @@ export class Excel implements Adapter {
     const fieldSource = (node: number) =>
       (s.tag[node] === Tag.Member && name(node) === 'databodyrange' && !!literalCall(s.a[node], 'listcolumns')) ||
       (s.tag[node] === Tag.Call && name(s.a[node]) === 'range') || reference(node) < 0
+    const picked = (node: number) => ungroupedName(node) && (name(node) === 'selection' || name(node) === 'activecell')
     const bindRange = (owner: number, node: number): number => {
+      if (picked(node)) return RANGE_OP | PICKED | (name(node) === 'activecell' ? CELLS : 0)
       if (stepOf(node)) {
         if (node === owner) return bindStep(owner, node)
         // Admit this node as an operand of its owner. Anywhere else a bare
@@ -453,7 +470,7 @@ export class Excel implements Adapter {
     // The spellings that only bindRange can bind. Any other operand might
     // leave a scalar on the stack and no rectangle in its target. A step is
     // always a member, as a bare Offset(1) can be a macro's own function.
-    const rangeOperand = (node: number) => !!stepOf(node) || (s.tag[node] === Tag.Call
+    const rangeOperand = (node: number) => picked(node) || !!stepOf(node) || (s.tag[node] === Tag.Call
       ? name(s.a[node]) === 'range' || name(s.a[node]) === 'cells'
       : s.tag[node] === Tag.Member && ['range', 'databodyrange', 'headerrowrange'].includes(name(node)))
     const rangeArgument = (node: number, kind = RECEIVER_RANGE) => {
@@ -677,6 +694,18 @@ export class Excel implements Adapter {
       c = this.target[from + 2]
       lastRow = this.target[from + 3]
       lastCol = this.target[from + 4]
+    } else if ((op & PICKED) === PICKED) {
+      if (!this.pick) return s.fail('Unsupported', 'selection', t)
+      sheet = this.active
+      if (op & CELLS) {
+        r = lastRow = this.pick[0]
+        c = lastCol = this.pick[1]
+      } else {
+        r = this.pick[2]
+        c = this.pick[3]
+        lastRow = this.pick[4]
+        lastCol = this.pick[5]
+      }
     } else {
       if (op & QUALIFIED) {
         sheet = this.resolveSheet(arg, t)

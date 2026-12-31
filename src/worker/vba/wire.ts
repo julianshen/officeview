@@ -27,6 +27,17 @@ export const FORMATTED_TEXT = 8
 export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion
 export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
 
+// Optional procedure request field after the active-sheet word. Older
+// workers fail the sheet-index check when this bit is present.
+export const GRID_PICK = 1 << 18
+// One-based source coordinates, including both ends of the rectangle.
+export type GridPick = readonly [row: number, col: number, top: number, left: number, bottom: number, right: number]
+export function validPick(pick: GridPick) {
+  const [r, c, top, left, bottom, right] = pick
+  return pick.length === 6 && pick.every(Number.isInteger) && 1 <= top && top <= r && r <= bottom && bottom <= 1048576 &&
+    1 <= left && left <= c && c <= right && right <= 16384 && (bottom - top + 1) * (right - left + 1) <= 4096
+}
+
 // Shared spelling rules for static Excel names. Never reinterpret a cell
 // address (even an out-of-grid one) or an R1C1 selector as a writable name.
 export function isRangeName(name: string) {
@@ -51,7 +62,7 @@ export const BATCH = 4
 // Before the batch cell count. Older workers reject this as oversized.
 // Only verified table arithmetic gets a separate, bounded row budget.
 export const TABLE_BATCH = 0x524f5731
-export const rowLimits = { cells: 750, ops: 4096, rounds: 500 } as const
+export const rowLimits = { cells: 3000, ops: 16384, rounds: 2000, subtotalRefs: 6144 } as const
 export const summaryKinds = ['average', 'min', 'max', 'count'] as const
 export type SummaryKind = typeof summaryKinds[number]
 // Manually hidden rows are refused at workbook admission. Both code
@@ -73,6 +84,12 @@ export const roundingKinds = ['round', 'roundup', 'rounddown'] as const
 export type RoundingKind = typeof roundingKinds[number]
 export const MAX_PRODUCT_RANGES = 30
 export const chainLimits = { cells: 128, ops: 2048, calls: 32, args: 64, rangeCells: 1024 } as const
+// Only SUBTOTAL over verified table columns can include a pair of
+// complete 1,000-row fields. Bound dimensions before multiplying.
+export function fitsSummaryRange(height: number, width: number, tableSubtotal: boolean) {
+  return (height <= chainLimits.rangeCells && width <= Math.floor(chainLimits.rangeCells / height)) ||
+    (tableSubtotal && height <= filterLimits.tableRows && width === 2)
+}
 export enum ChainOp { Number, Ref, Call, Add, Subtract, Multiply, Divide, Negate, Range, Match, VLookup, LookupText, Aggregate, Index, XLookup, SumProduct, Rounding, Summary, Ignored, FinalAdd, FinalSubtract, Subtotal, SubtotalRanges }
 
 // Exact identifier lookup only. Do not trim, parse numbers, or give wildcard

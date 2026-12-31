@@ -8,7 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
@@ -205,6 +205,37 @@ export class WorkbookSnapshot {
     return this.reviewChain(target, overlay, [], true)
   }
 
+  // All-row review is a separate choice. Never reinterpret a real filter,
+  // infer table dimensions from the output formula, or reuse cached results.
+  private editedTable(overlay: Overlay) {
+    if (!overlay.size || this.filters.has(overlay)) return
+    const tables = this.currentTables(overlay)
+    let match: StaticTable | undefined
+    for (const table of tables) {
+      const { first, last, calculations } = table
+      if (!calculations.length || this.rowPolicy(first.sheet, tables) !== TABLE_ROWS_ONLY) continue
+      for (const change of overlay.values()) {
+        if (change.sheet !== first.sheet || change.row <= first.row || change.row > last.row ||
+            change.col < first.col || change.col > last.col || this.hasFormula(change)) continue
+        if (match) return
+        match = table
+        break
+      }
+    }
+    return match
+  }
+
+  canReviewAllRows(overlay: Overlay) {
+    return !!this.editedTable(overlay)
+  }
+
+  reviewAllRows(sheet: number, text: string, overlay: Overlay) {
+    const table = this.editedTable(overlay)
+    if (!table) throw new Error('MacroUnsupportedError (table edit)')
+    const [first, ...others] = batchTargets(sheet, text)
+    return this.plan(first!, overlay, [], true, others, table)
+  }
+
   reviewBatch(sheet: number, text: string, overlay: Overlay) {
     const [first, ...others] = batchTargets(sheet, text)
     return this.reviewChain(first!, overlay, [], true, others)
@@ -212,7 +243,16 @@ export class WorkbookSnapshot {
 
   reviewChain(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent = false,
     additional: readonly Address[] = []) {
-    const filter = this.filters.get(overlay)
+    return this.plan(target, overlay, choices, dependent, additional)
+  }
+
+  private plan(target: Address, overlay: Overlay, choices: readonly ProcedureChoice[], dependent: boolean,
+    additional: readonly Address[], tableSource?: StaticTable) {
+    const active = this.filters.get(overlay)
+    const filter = tableSource ? {
+      sheet: tableSource.first.sheet, top: tableSource.first.row, left: tableSource.first.col,
+      bottom: tableSource.last.row, right: tableSource.last.col, hidden: [] as number[], allRows: true,
+    } : active
     if (filter) requireValid(dependent && (target.sheet !== filter.sheet || !filter.hidden.includes(target.row)))
     const edited: Address[] = []
     if (!supportsChainPrecision(this.doc)) throw new Error('MacroUnsupportedError (workbook precision)')
@@ -372,8 +412,10 @@ export class WorkbookSnapshot {
     return {
       largeSubtotals: [...largeSubtotals.values()],
       tableCells, subtotalGroups: [...subtotalGroups.values()], calculations: [...calculations], dependent, edited: compact(edited), subtotalInputs: compact(subtotalInputs),
-      filtered: filter && { sheet: filter.sheet, operations: [...subtotals], visible: filter.bottom - filter.top - filter.hidden.length,
-        total: filter.bottom - filter.top },
+      allRows: tableSource && { name: tableSource.name, sheet: tableSource.first.sheet,
+        total: tableSource.last.row - tableSource.first.row, operations: [...subtotals] },
+      filtered: active && { sheet: active.sheet, operations: [...subtotals], visible: active.bottom - active.top - active.hidden.length,
+        total: active.bottom - active.top },
       outputs: outputs?.map(index => address(cells[index].cell)),
       addresses: cells.map(({ cell }) => address(cell)),
       updateSpans: tableCells ? tableSpans(cells.map(c => c.cell)) : undefined,
@@ -457,7 +499,7 @@ export class WorkbookSnapshot {
         }
         w.done()
         this.combine(next)
-        if (filter) this.filters.set(next, filter)
+        if (active) this.filters.set(next, active)
         return { overlay: next, messages: [] as string[] }
       },
     }
@@ -465,7 +507,7 @@ export class WorkbookSnapshot {
 
   // The workbook with the overlay applied, one map per sheet. Accepting and
   // encoding share these limits and date checks so an accepted overlay can always be sent.
-  private combine(overlay: Overlay) {
+  private combine(overlay: Overlay, extraBytes = 0) {
     const sheets = this.doc.sheets.map(() => new Map<string, Change>())
     for (const [sheet, ws] of this.doc.sheets.entries()) {
       for (const row of ws.rows) for (const { row: r, col, value } of row.cells) {
@@ -479,7 +521,7 @@ export class WorkbookSnapshot {
       sheets[change.sheet].set(id, change)
     }
     // Optional sections use ASCII, so each code unit occupies one byte.
-    let bytes = 8, count = 0
+    let bytes = 8 + extraBytes, count = 0
     const tables = this.currentTables(overlay)
     if (tables.length) bytes += 8
     for (const { name, columns } of tables) {
@@ -497,12 +539,14 @@ export class WorkbookSnapshot {
     return { sheets, tables }
   }
 
-  encode(w: Wire, overlay: Overlay, active: number) {
+  encode(w: Wire, overlay: Overlay, active: number, pick?: GridPick) {
     requireValid(this.doc.sheets[active] && !this.filter(overlay))
-    const { sheets, tables } = this.combine(overlay)
+    if (pick) requireValid(validPick(pick))
+    const { sheets, tables } = this.combine(overlay, pick ? 24 : 0)
     w.write(sheets.length)
     const fallback = this.doc.cellStyles?.[0]
-    w.write(active | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
+    w.write(active | (pick ? GRID_PICK : 0) | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
+    if (pick) for (const coord of pick) w.write(coord)
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
       w.write(cells.size + this.rowPolicy(index, tables))
@@ -511,8 +555,7 @@ export class WorkbookSnapshot {
         // A confirmed formula result supersedes a missing or erroneous cache.
         // The cell remains read-only even though a subsequent Sub can read it.
         const formula = source?.formula !== undefined
-        // Calculated columns can only be evaluated during a filtered
-        // review. Do not hand stale calculated values to a procedure.
+        // Calculated columns require a separately confirmed review. Do not hand stale calculated values to a procedure.
         const unavailable = this.calculated.has(id) ||
           (!overlay.has(id) && (source?.valueIsError || (formula && source.value == null)))
         const state = unavailable ? 2 : formula || this.headers.has(id) ? 1 : 0

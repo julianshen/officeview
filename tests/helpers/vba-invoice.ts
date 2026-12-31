@@ -4,7 +4,7 @@ import { fields, headers, invoiceLayout, type InvoiceScale } from './vba-invoice
 
 // Use the Excel control's formulas but seed every calculation with a stale
 // answer. The confirmed button corrects the first price before filtering.
-export async function invoiceOrders(scale?: InvoiceScale) {
+export async function invoiceOrders(scale?: InvoiceScale, filtered = true) {
   const { rows, dashboard } = invoiceLayout(scale)
   const extent = 'A1:H' + (rows.length + 1)
   const input: Record<string, CellValue> = {}, formulas: Record<string, string> = {}
@@ -22,7 +22,7 @@ export async function invoiceOrders(scale?: InvoiceScale) {
     ...VBA_CASES.find(item => item.id === 'B16-ordinary')!,
     entry: 'Invoice', target: { button: 'Invoice' }, input, formulas,
     source: ['Sub Invoice()', 'Range("B2").Value2 = 12.5',
-      'ActiveSheet.ListObjects("Orders").Range.AutoFilter 1, "Unpaid"', 'End Sub'].join('\r\n'),
+      ...(filtered ? ['ActiveSheet.ListObjects("Orders").Range.AutoFilter 1, "Unpaid"'] : []), 'End Sub'].join('\r\n'),
     lines: {
       name: 'Dashboard', formulas: { ...dashboard, G1: 'D1/0' },
       input: { A1: -41, B1: -42, C1: -43, D1: -44, E1: -45, F1: -46, G1: -47 },

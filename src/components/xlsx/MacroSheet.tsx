@@ -2,11 +2,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProper
 import { controlBox, controlsFor, type Binding } from '../../xlsx/vba/bindings'
 import type { ViewportSize } from '../../xlsx/view/scrollWindow'
 import { paneRegions, type PaneRect, type PaneRegion } from '../../xlsx/view/frozenPanes'
-import type { ScrollWindow } from '../../xlsx/view/contracts'
+import type { GridSelectionPart, ScrollWindow } from '../../xlsx/view/contracts'
 import { MAX_PROJECT } from '../../core/vba/compound'
 import { readProject, type VbaModule } from '../../core/vba/source'
 import type { ProjectReader } from '../../core/vba/access'
-import { BATCH, CHAIN, DEPENDENT, chainLimits, rowLimits } from '../../worker/vba/wire'
+import { BATCH, CHAIN, DEPENDENT, chainLimits, rowLimits, type GridPick, validPick } from '../../worker/vba/wire'
 import { dispatchOnce } from '../../worker/vba/host'
 import { WorkbookSnapshot, type Address, type Invocation, type Overlay, type ProcedureChoice } from '../../xlsx/vba/overlay'
 import { columnToLetters } from '../../xlsx/view/coordinates'
@@ -21,13 +21,29 @@ function addressList(addresses: readonly string[]) {
 }
 
 interface Source { modules: VbaModule[]; choices: ProcedureChoice[]; snapshot: WorkbookSnapshot }
-interface Cursor { sheet: number; cell?: Address }
+interface Cursor { sheet: number; cell?: Address; pick?: GridPick }
+
+// Copy the source coordinates. No selection or UI object crosses into a worker.
+export function gridPick(row?: number, col?: number, part?: GridSelectionPart): GridPick | undefined {
+  if (row === undefined || col === undefined || !part || part.rows.kind !== 'intervals' ||
+    part.rows.intervals.length !== 1 || part.cols.length !== 1) return
+  const { r0, r1 } = part.rows.intervals[0], { c0, c1 } = part.cols[0]
+  const pick: GridPick = [row + 1, col + 1, r0 + 1, c0 + 1, r1 + 1, c1 + 1]
+  return validPick(pick) ? pick : undefined
+}
+
+function selectionSummary([r, c, top, left, bottom, right]: GridPick) {
+  const cell = (row: number, col: number) => columnToLetters(col - 1) + row
+  const first = cell(top, left), last = cell(bottom, right)
+  return 'Active cell ' + cell(r, c) + ' · Selection ' + first + (first === last ? '' : ':' + last)
+}
+
 export type MacroLayer = (sheet: number, scroll: ScrollWindow, viewport: ViewportSize, sized?: readonly XlsxDrawing[]) => ReactElement | null
 interface Props {
   doc: XlsxDocument
   title?: string
   read: ProjectReader
-  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number) => void, layer: MacroLayer) => ReactElement
+  children: (model: XlsxDocument, cursor: (sheet: number, row?: number, col?: number, part?: GridSelectionPart) => void, layer: MacroLayer) => ReactElement
 }
 
 // Textual discovery is just a menu hint. Each click starts a fresh worker
@@ -102,13 +118,13 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     live.current = undefined
   }, [])
   useLayoutEffect(() => stop, [stop])
-  const move = useCallback((sheet: number, row?: number, col?: number) => {
+  const move = useCallback((sheet: number, row?: number, col?: number, part?: GridSelectionPart) => {
     if (state.current.current) setStatus('Cancelled after navigation.')
     stop()
     setBusy(false)
     select(undefined)
     setBatch('')
-    setCursor({ sheet, cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
+    setCursor({ sheet, pick: gridPick(row, col, part), cell: row === undefined || col === undefined ? undefined : { sheet, row, col } })
   }, [stop])
   const filter = source?.snapshot.filter(overlay)
   const direct = source && cursor.cell && source.snapshot.formula(cursor.cell, overlay)
@@ -117,14 +133,16 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
   const chosen = typeof selection === 'number' ? source?.choices[selection] : undefined
   const chain = typeof selection === 'object' ? selection : undefined
   const hasEdits = useMemo(() => source && [...overlay.values()].some(cell => !source.snapshot.hasFormula(cell)), [source, overlay])
+  const canReviewAll = useMemo(() => source?.snapshot.canReviewAllRows(overlay), [source, overlay])
   const canCalculate = !!filter || hasEdits
   const canReview = source && cursor.cell && !formula && source.snapshot.hasFormula(cursor.cell)
-  function reviewChain(mode: 'chain' | 'dependent' | 'batch') {
+  function reviewChain(mode: 'chain' | 'dependent' | 'batch' | 'allRows') {
     if (!source || busy || state.current.current) return
     select(undefined)
     setStatus('')
     try {
-      if (mode === 'batch') select(source.snapshot.reviewBatch(cursor.sheet, batch, overlay))
+      if (mode === 'allRows') select(source.snapshot.reviewAllRows(cursor.sheet, batch, overlay))
+      else if (mode === 'batch') select(source.snapshot.reviewBatch(cursor.sheet, batch, overlay))
       else if (cursor.cell) select(mode === 'dependent'
         ? source.snapshot.reviewDependent(cursor.cell, overlay)
         : source.snapshot.reviewChain(cursor.cell, overlay, source.choices))
@@ -214,7 +232,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         if (action.chain) return action.chain.encode(w)
         w.write(action.invocation.args.length)
         for (const value of action.invocation.args) w.scalar(value)
-        if (!action.chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet)
+        if (!action.chosen.fn) source.snapshot.encode(w, overlay, cursor.sheet, cursor.pick)
       })
       if (version !== live.generation || controller.signal.aborted) return
       const accepted = action.chain ? action.chain.accept(result) : source.snapshot.accept(result, overlay, action.invocation.cell)
@@ -265,6 +283,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <label>Dependent formulas on this sheet <input value={batch} maxLength={2048} placeholder="D2:F2, H2"
             onChange={e => setBatch(e.target.value)} /></label>
           <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('batch')}>Review batch</button>
+          {canReviewAll && <button type="button" disabled={!batch.trim()} onClick={() => reviewChain('allRows')}>Review all rows</button>}
         </div>}
         {chain && <div>
           <p><bdi>{title ?? 'Current workbook'}</bdi> · <bdi>{doc.sheets[cursor.sheet].name}</bdi> · {chain.outputs
@@ -292,13 +311,17 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           {!!chain.calculations.length && <p>Visible rows use {addressList(chain.calculations)}.</p>}
           {!!chain.tableInputs.length && <p>Table columns used by this calculation include {addressList(chain.tableInputs)}.</p>}
           {!!chain.inputs.length && <p>{chain.subtotalInputs.length ? 'Input ranges' : 'Read-only inputs'}: {addressList(chain.inputs)}.
-            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range{chain.largeSubtotals.length ? ' after excluding hidden rows from calculated table fields' : ''}.</p>}
+            {' '}Up to {chainLimits.rangeCells.toLocaleString('en-US')} cells per range.
+            {chain.largeSubtotals.length > 0 && ' A SUBTOTAL of two verified calculated columns can include up to 2,000 visible cells.'}</p>}
           {chain.largeSubtotals.map(({ range, included, total }) => <p key={range}>SUBTOTAL uses {included.toLocaleString('en-US')} visible cells
             {' '}out of {total.toLocaleString('en-US')} in {addressList([range])}.</p>)}
           {!!chain.subtotalGroups.length && <div>Each range counts separately, including overlaps.
             {chain.subtotalGroups.map((group, i) => <p key={i}>SUBTOTAL ranges in order: {addressList(group)}.</p>)}
           </div>}
-          {chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
+          {chain.allRows ? <p>SUBTOTAL uses {chain.allRows.operations.join(', ')} over all {chain.allRows.total} data rows
+            {' '}of {chain.allRows.name} on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.allRows.sheet].name}</bdi>.
+            No filter is applied. Edited inputs: {addressList(chain.edited)}. No VBA source is sent.</p> :
+          chain.filtered ? <p>SUBTOTAL uses {chain.filtered.operations.join(', ')} over {chain.filtered.visible} of {chain.filtered.total} data rows
             {' '}on <bdi dir="ltr" style={{ whiteSpace: 'pre-wrap' }}>{doc.sheets[chain.filtered.sheet].name}</bdi>.
             {!!chain.edited.length && <> Edited inputs: {addressList(chain.edited)}.</>}
             {!!chain.subtotalInputs.length && <> Recalculate visible input formulas in {addressList(chain.subtotalInputs)} before taking the subtotal.</>}
@@ -310,7 +333,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Runs VBA source for {chain.functions.map(f => source.modules[f.module].name + '.' + f.name).join(', ')} and any local helpers.
             Source may differ from compiled Office code.</p>}
           {!!chain.tableCells && <p>This batch includes {chain.tableCells} visible calculated cells.
-            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.</p>}
+            Table formulas have a separate limit of {rowLimits.cells} cells, {rowLimits.rounds} ROUND calls and {rowLimits.ops} operations.
+            SUBTOTAL can use up to {rowLimits.subtotalRefs} additional references to calculated table cells.</p>}
           <p>{chain.tableCells ? 'Other formulas allow' : 'One run, up to'} {chainLimits.cells} cells, {chainLimits.calls} worksheet calls, {chainLimits.ops} operations. One run shares 100,000 steps, 16 MiB and 2 seconds.</p>
           {chain.outputs && <button type="button" disabled={busy} onClick={() => select(undefined)}>Edit batch</button>}
           <button type="button" disabled={busy} onClick={run}>{chain.dependent ? 'Recalculate once' : 'Calculate chain once'}</button>
@@ -320,6 +344,8 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
           <p>Runs source only. It may differ from compiled Office code. {invocation.cell
             ? 'Updates only ' + columnToLetters(invocation.cell.col) + (invocation.cell.row + 1) + ' in this view.'
             : 'May change cell values, sort or filter rows including table rows across this workbook and display messages.'}</p>
+          {!chosen.fn && <p>{cursor.pick ? selectionSummary(cursor.pick) :
+            'ActiveCell and Selection unavailable. Select a single rectangle of up to 4,096 cells on an unsorted, unfiltered sheet.'}</p>}
           {invocation.cell && <p>Saved value: {String(saved && saved.value != null ? saved.value : 'Unavailable')}</p>}
           {invocation.cell && <p>Call: {invocation.name}({invocation.args.map(v => JSON.stringify(v)).join(', ')})</p>}
           <button type="button" disabled={busy} onClick={run}>{chosen.fn ? 'Calculate this cell once' : 'Run once'}</button>

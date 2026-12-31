@@ -1221,6 +1221,8 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 **Inspecting VBA source.** Choose **Macros** beside the local viewer to read a module as plain text. The reader loads on demand and labels likely automatic procedures. It withholds locked projects and projects whose protection state cannot be verified. Copying follows `allowCopy`. Hiding the notice also hides the panel. A streamed document, a detached model without its local package handle, or an ambiguous multi-project file has no source panel. Compiled code, form layouts and signature verification are outside this viewer.
 
+In Excel, Word and PowerPoint files with readable source, use **Find in modules** to search the project. Enter moves forward and Shift+Enter moves backward, wrapping across modules. The panel shows the module name and line and highlights one match. Search treats punctuation literally, ignores ASCII letter case and preserves other characters. It never runs the code.
+
 ### Experimental Excel macro execution
 
 Macros never run automatically. They run only when the host opts in and the person confirms one action inside a sandbox. The source viewer works independently. Execution is off by default, including for signed files. A signature is reported but never verified or trusted.
@@ -1483,9 +1485,11 @@ For invoices, calculated columns can depend on each other within the same row. R
 
 Reviewing `=SUBTOTAL(109,Orders[Tax])` recalculates Gross and Net before Tax, even if their saved amounts are stale. Each visible formula runs once per batch. Every body formula must match its column declaration, including hidden rows. Cycles and references outside the table are refused. A procedure cannot read the cached amounts or write to the formula cells. Filter by a plain column such as Status. See [invoice formulas and limits](validation/vba-native/2026-12-30/V31.md) and the [single-product example](validation/vba-native/2026-12-29/V27.md).
 
-For larger invoices, enter the dashboard outputs, for example `A1:F1`, then select **Review batch**. A filtered batch with at least two outputs can recalculate up to 750 visible table cells, including shared prerequisites. That fits 250 orders with Gross, Net and Tax. Table arithmetic has its own budget of 4,096 operations and 500 ROUND calls.
+**All rows without a filter.** After a confirmed procedure edits a price or other numeric input in one verified table, enter at least two dashboard outputs such as `A1:F1`. Choose **Review all rows**, check the table, row count, edits and output addresses, then choose **Recalculate once**. Each output must depend on a SUBTOTAL of calculated fields and on a changed table input. Paid and unpaid orders both contribute. An active filter must be cleared first. Reset restores the saved inputs and formulas. See the [unfiltered Excel comparison](validation/vba-native/2026-12-31/V40.md).
 
-Dashboard formulas and range expansion use the usual chain limits. When every range in a SUBTOTAL uses verified calculated fields, the batch can omit hidden rows from the calculation request. The review still shows the full ranges. For example, when 250 of 1,000 orders are visible, a two-column Net and Tax subtotal sends 500 cells out of 2,000. The batch review shows both counts. This exception requires a verified table with at most 1,000 data rows and up to 1,024 visible cells per range. Single-formula reviews, mixed fields and selections with no visible rows still count the full rectangle toward 1,024. See the [invoice comparisons](validation/vba-native/2026-12-30/V37.md).
+For larger filtered invoices, enter the dashboard outputs, for example `A1:F1`, then select **Review batch**. Both review actions can recalculate up to 3,000 calculated cells, including shared prerequisites. That fits Gross, Net and Tax for 1,000 orders. Table arithmetic has its own budget of 16,384 operations and 2,000 ROUND calls.
+
+Dashboard formulas have 2,048 operations plus up to 6,144 extra references to calculated table results inside SUBTOTAL. Repeated references count each time. When every range in a SUBTOTAL uses verified calculated fields, the batch can omit hidden rows from the calculation request. The review still shows the full ranges. For example, when 250 of 1,000 orders are visible, a two-column Net and Tax subtotal sends 500 cells out of 2,000. The batch review shows both counts. A two-column SUBTOTAL over verified calculated fields can include up to 2,000 visible cells across 1,000 rows. For example, `SUBTOTAL(109,Data!G2:H1001)` includes every Net and Tax amount when no rows are hidden. Other ranges keep the 1,024-cell limit. Single-formula reviews, mixed fields and selections with no visible rows count the full rectangle toward that limit. See the [invoice comparisons](validation/vba-native/2026-12-30/V37.md).
 
 **Fixed named ranges.** A confirmed procedure can use `Range("Deposits")` to read or update a named rectangle. A reviewed chain can total it with `SUM(Deposits)` and use a named single cell in `Fee(B2,FeeRate)`. The VBA function receives the numeric value. The name must refer to an absolute address such as `Data!$A$2:$A$4` on the selected worksheet or the worksheet specified by the procedure.
 
@@ -1538,6 +1542,16 @@ The [recovery rules](validation/vba-native/2026-12-28/V12.md) cover overflow (6)
 
 Use [`CInt` or `CLng`](https://learn.microsoft.com/en-us/office/vba/language/concepts/getting-started/type-conversion-functions) for numeric inputs. Both round to the nearest whole number, with ties to even, then check the signed 16-bit or 32-bit range. For example, `CInt(2.5)` gives 2, `CLng(3.5@)` gives 4 and `CInt(32767.5)` overflows. Assignments, function results and `ByVal` parameters follow the same rule, including arguments from worksheet cells. Text, Boolean, Date and Empty do not convert to integers. `ByRef` requires the exact declared type.
 
+For explicit conversions in both procedures and formula functions, these [VBA functions](https://learn.microsoft.com/en-us/office/vba/language/concepts/getting-started/type-conversion-functions) accept a limited set of inputs. Their names are reserved.
+
+| Function | Accepted inputs | Example |
+| --- | --- | --- |
+| `CDbl` | Numeric values and Booleans. True becomes −1. Currency must round-trip through Double. | `CDbl(2000000000) * 3` gives 6000000000. |
+| `CBool` | Booleans and numeric values. Only zero is false. | `CBool(-0.0001@)` gives True. |
+| `CStr` | Strings, Empty, Booleans and whole numbers within Long bounds. Empty becomes an empty string. | `"INV-" & CStr(12)` gives `INV-12`. |
+
+Dates, parsing strings as numbers or Booleans, and formatting fractional values as text are unsupported. An omitted Optional argument must still be checked with `IsMissing`.
+
 Use whole-number operands for loop bounds, steps, array subscripts and cell indices. These positions reject Double and Currency inputs. An Integer loop counter can overflow on the final `Next` after 32767. Use Long for large loops.
 
 Block `Select Case` evaluates its selector once. It accepts Integer, Long, Double, Currency, Date, Boolean or binary text comparisons. Each `Case` can list literals separated by commas. Numeric tests also accept signed values, inclusive ranges such as `10 To 19`, and comparisons such as `Is >= 20`. The first match wins. A final `Case Else` is optional. Without a match or fallback, execution continues after `End Select`. Each block requires at least one ordinary clause. Date tests accept single dates, comparisons and inclusive date ranges. Mixed text, Boolean, date and numeric tests, computed test expressions and implicit conversions are unsupported. Long values can widen to Double or Currency. Every branch is checked for prohibited operations, including branches the selector skips.
@@ -1584,7 +1598,9 @@ Sub ScaleRows()
 End Sub
 ```
 
-Use `.Value` for supported date cells or `.Value2` for their numeric serials. Use `Dim data() As Variant` for reads. A scalar `Variant` cannot hold a rectangle. A single-cell read is a scalar and cannot replace an array. Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` read the original source cells before overwriting them, even where the rectangles overlap. Use `.Value2` on the source to copy raw numbers. A single value still fills the destination.
+Use `.Value` for supported date cells or `.Value2` for their numeric serials. You can also declare `Dim data As Variant` in the example above. When a local Variant receives a range's `.Value` or `.Value2` and the procedure indexes it, checks its bounds or uses it as a `For Each` source, the worker treats it as a two-dimensional array throughout that procedure. This includes branches that never run. You can reload it from another rectangle. Use `Dim data() As Variant` if you only copy a rectangle through the variable or need `ReDim` or `Erase`. A single-cell read is a scalar and cannot replace an array.
+
+Writes accept two-dimensional fixed or dynamic Variant arrays. Direct copies such as `Range("B2:C4").Value = Range("A2:B4").Value` read the original source cells before overwriting them, even where the rectangles overlap. Use `.Value2` on the source to copy raw numbers. A single value still fills the destination.
 
 Array and rectangle writes require an exact shape match. OfficeView refuses truncation or padding. A transfer can read up to 4,096 cells within the array budget. All writes share the limit of 1,000 distinct cells per run. A protected cell, unsupported value or limit failure cancels the entire action. Dependent formulas can remain stale.
 
@@ -1653,6 +1669,27 @@ Sub DepositTotal()
     End With
 End Sub
 ```
+
+To qualify a sheet in the workbook you opened, use `ThisWorkbook.Worksheets("Orders")` or a one-based literal index such as `ThisWorkbook.Worksheets(1)`. The qualifier uses the same local snapshot, permissions and write limits as `Worksheets`. It cannot select another workbook or expose file paths. Dynamic sheet selectors and `ActiveWorkbook` are unsupported. Procedure projects reserve the name `ThisWorkbook`.
+
+```vb
+Sub ReportTotal()
+    ThisWorkbook.Worksheets("Report").Range("B1").Value2 = WorksheetFunction.Sum(ThisWorkbook.Worksheets("Orders").Range("A2:A11"))
+End Sub
+```
+
+**Review the active cell and selection.** Select a rectangle on an unsorted, unfiltered sheet, then choose a procedure. Check the active cell and range shown above **Run once**. The active cell is the viewer's current focus, which can be at either end of the range. Changing the selection cancels the review or a running request.
+
+```vb
+Sub InspectCells()
+    Range("C2").Value2 = ActiveCell.Value2
+    Range("D2").Value2 = WorksheetFunction.Sum(Selection)
+End Sub
+```
+
+For example, move from A2 to B2 with Shift+Right. If A2 contains 4 and B2 contains 6, check that the review shows B2 and A2:B2. The example writes 6 to C2 and 10 to D2. Both addresses are fixed for that run. Other explicit ranges in a procedure may still read or edit cells outside the selection.
+
+`ActiveCell` and `Selection` require one rectangular selection of up to 4,096 cells in source order. Multiple areas and whole-row or whole-column gestures are unsupported. The worker refuses to use either name when the review shows no selection. Procedures reserve both names. A macro cannot move the cursor. Deploy the viewer and worker together because older workers reject requests carrying selection coordinates.
 
 Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
 
@@ -2048,6 +2085,7 @@ Goldens depend on the host's font rasterizer, so they are deterministic per mach
 | `bun run build` | Type-check + lib build to `dist/` (ESM) |
 | `bun run dev` | Vite dev server with the browser demo |
 | `bun run test` | Vitest suite (jsdom + `canvas` for real 2D rendering, pixel-sampled assertions) |
+| `bun run test:macros:verify` | [Run the isolated worker and viewer checks together](validation/vba-native/2026-12-31/V41.md) and replay recorded Excel worksheet controls. Add [`--expanded`](validation/vba-native/2026-12-31/V47.md) for 300 synthetic workbooks across 50 button and 50 function workflows and [616 worksheet checks](validation/vba-native/2026-12-31/V48.md). Supply `--native owner-results.json` to check independent VBA results offline. |
 | `bun run test:macros:native` | [Compare synthetic worker calculations with recorded Excel results](validation/vba-native/2026-12-27/REPORT.md). Fresh Excel capture requires `--excel`. |
 | `bun run test:macros:business` | [Replay 514 Excel worksheet results for 198 viewer inputs](validation/vba-native/2026-12-28/V9.md). Use `--excel new.json` for a fresh macro-free capture. Native VBA validation remains separate. |
 | `bun run test:macros:dashboard` | [Compare selected rows and dashboard results](validation/vba-native/2026-12-29/V23.md) with macro-free Excel AutoFilter controls. |

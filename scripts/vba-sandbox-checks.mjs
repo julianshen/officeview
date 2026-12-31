@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs'
+
+const forbidden = JSON.parse(readFileSync(new URL('../tests/helpers/vba-forbidden.json', import.meta.url), 'utf8'))
+
 // Transport fixtures receive empty input only. They never interpret source.
 // Build a well-formed error response, varying a single field per negative case.
 function respond(e, overrides) {
@@ -23,6 +27,18 @@ function respond(e, overrides) {
   view.setUint32(0, pos, true)
   const ports = fields.port ? [new MessageChannel().port1] : []
   postMessage(buffer, [buffer, ...ports])
+}
+
+// Serialized only into the test worker, alongside the production bundle.
+function assertLocked(keys) {
+  for (const key of keys) {
+    for (let obj = globalThis; obj; obj = Object.getPrototypeOf(obj)) {
+      const d = Object.getOwnPropertyDescriptor(obj, key)
+      if (d && (d.value !== undefined || d.get || d.set || d.writable || d.configurable))
+        throw new Error('unexpected capability ' + key)
+    }
+    if (Reflect.get(globalThis, key) !== undefined) throw new Error('unexpected global ' + key)
+  }
 }
 
 export async function sandboxChecks(page, check, good, worker, serve) {
@@ -59,16 +75,29 @@ export async function sandboxChecks(page, check, good, worker, serve) {
   serve('self.onmessage = () => { throw new Error("fixture") }')
   await check('', 'MacroIsolationError')
 
-  // Verify the actual worker response policy, independently of lockdown.
-  // A data URL needs no server, credentials or external connection.
-  serve(`self.onmessage = e => {
-    self.addEventListener('securitypolicyviolation', event => {
-      if (event.effectiveDirective === 'connect-src' && event.disposition === 'enforce')
-        (${respond.toString()})(e, { feature: 'CSP enforced' })
-    })
-    fetch('data:text/plain,fixture').then(() => postMessage(null), () => {})
-  }`)
-  await check('', 'MacroRuntimeError (CSP enforced,')
+  // Each empty-input transport fixture tries one fixed, inert action.
+  // Require an enforced violation from the corresponding browser directive.
+  // A generic exception, missing API, report-only event or timeout cannot pass.
+  for (const [directive, attempt] of [
+    ['connect-src', 'fetch("data:text/plain,fixture").then(unexpected, () => {})'],
+    ['script-src', 'try { Function("return 42")(); unexpected() } catch (error) { if (error.name !== "EvalError") throw error }'],
+    ['script-src-elem', 'import("data:text/javascript,export default 42").then(unexpected, () => {})'],
+    ['worker-src', `try {
+      const nested = new Worker("data:text/javascript,postMessage(42)")
+      nested.onmessage = unexpected
+    } catch (error) { if (error.name !== "SecurityError") throw error }`],
+  ]) {
+    serve(`self.onmessage = e => {
+      const reply = ${respond.toString()}
+      const unexpected = () => postMessage(null)
+      self.addEventListener('securitypolicyviolation', event => {
+        if (event.disposition !== 'enforce') return unexpected()
+        reply(e, { feature: 'CSP ' + event.effectiveDirective })
+      })
+      ${attempt}
+    }`)
+    await check('', 'MacroRuntimeError (CSP ' + directive + ',')
+  }
 
   // A test-only postlude in the actual built module inspects the worker
   // global after lockdown and before the first message can be delivered.
@@ -81,9 +110,20 @@ export async function sandboxChecks(page, check, good, worker, serve) {
     'webkitRequestFileSystem', 'webkitResolveLocalFileSystemURL',
     'webkitRequestFileSystemSync', 'webkitResolveLocalFileSystemSyncURL',
   ]
-  serve(worker.toString() + '\n;for (const key of ' + JSON.stringify(absent) +
-    ') if (Reflect.get(globalThis, key) !== undefined) throw new Error("unexpected capability " + key)')
+  serve(worker.toString() + '\n;(' + assertLocked.toString() + ')(' + JSON.stringify(absent) + ')')
   await check(good, accepted)
   serve(undefined)
+  // Production bundle. The forbidden name sits in an unreachable branch
+  // of a called helper. Resume Next cannot turn policy errors into success.
+  const prefix = [
+    'Sub Main()', 'On Error Resume Next', 'Range("A1").Value2 = 1',
+    'MsgBox "discard"', 'Call Helper()', 'End Sub', 'Private Sub Helper()', 'If False Then',
+    'Application.',
+  ].join('\n')
+  for (const name of forbidden) {
+    const mixed = [...name].map((c, i) => i % 2 ? c.toUpperCase() : c).join('')
+    const source = prefix + mixed + ' "inert"\nEnd If\nEnd Sub'
+    await check(source, `MacroForbiddenError (${name}, module 1, bytes ${prefix.length}–${prefix.length + name.length})`)
+  }
   await check(good, accepted)
 }

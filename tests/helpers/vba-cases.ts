@@ -13,11 +13,12 @@ export interface VbaCase {
   /** Unique, e.g. `B1-code-a`. */
   id: string
   /** Inputs of one workflow count once for coverage. */
-  workflow: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'B10' | 'B11' | 'B12' | 'B13' | 'B14' | 'B15' | 'B16' | 'B17' | 'B18' | 'B19' | 'B20' | 'B21' | 'B22' | 'B23' | 'B24' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24' | 'F25'
+  workflow: `${'B' | 'F'}${number}`
   /** The procedure to select in module `Book`. */
   entry: string
   /** Sub: the button's accessible label. Function: the cell to select. */
   target: { button: string } | { cell: string }
+  formulaAction?: 'direct' | 'chain'
   source: string
   /** Every populated cell of sheet `Data`. A formula cell holds its saved value. */
   input: Cells
@@ -35,10 +36,10 @@ export interface VbaCase {
 /** Conditions shared by every case. Numbers compare exactly. */
 export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'date1904' | 'dateCells' | 'definedNames'> &
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulaAction' | 'date1904' | 'dateCells' | 'definedNames'> &
   { formulas?: VbaCase['formulas'] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
-function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
+export function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
   return Object.freeze({
     ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
     dateCells: base.dateCells ? Object.freeze([...base.dateCells]) : undefined,
@@ -1334,7 +1335,7 @@ function rowsOf(item: Pick<VbaCase, 'input' | 'formulas' | 'dateCells'>, strings
 }
 
 export function caseAction(c: VbaCase) {
-  return 'button' in c.target ? 'button' : Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct'
+  return 'button' in c.target ? 'button' : c.formulaAction ?? (Number(c.workflow.slice(1)) >= 13 ? 'chain' : 'direct')
 }
 
 export function caseTable(c: VbaCase) {

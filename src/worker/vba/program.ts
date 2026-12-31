@@ -14,7 +14,7 @@ export enum Transfer { None, Load, Store, Copy, Split }
 const builtins = new Map([
   ['dateserial', 3], ['dateadd', 3], ['datediff', 3], ['cdate', 1],
   ['year', 1], ['month', 1], ['day', 1], ['weekday', 1],
-  ['lbound', 1], ['ubound', 1],
+  ['lbound', 1], ['ubound', 1], ['cdbl', 1], ['cbool', 1], ['cstr', 1],
   ['isempty', 1], ['ismissing', 1], ['abs', 1], ['ccur', 1], ['cint', 1], ['clng', 1], ['round', 1], ['int', 1], ['fix', 1],
   ['len', 1], ['left', 2], ['right', 2], ['mid', 2], ['trim', 1],
   ['ucase', 1], ['lcase', 1], ['instr', 2], ['replace', 3], ['split', 1], ['join', 1],
@@ -65,6 +65,7 @@ export class Program {
   // iterator even when the loop body contains a conditional exit.
   private readonly iterators: Int32Array
   private readonly traversals: Int32Array
+  private readonly matrixUses: Int32Array
   private readonly todo: Int32Array
   private readonly args: Int32Array
   private readonly reachable: Int32Array
@@ -97,6 +98,7 @@ export class Program {
     this.declarations = s.words(LOCALS)
     this.iterators = s.words(LOCALS)
     this.traversals = s.words(LOCALS)
+    this.matrixUses = s.words(LOCALS)
     this.todo = s.words(STACK)
     this.args = s.words(64)
   }
@@ -264,12 +266,16 @@ export class Program {
         if (s.word(s.b[a]) === 'range') this.input[a] = position
         if (s.c[a]) this.checkDefault(a)
       }
-      let firstEach = 0
+      let firstEach = 0, variant = false
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) {
         s.spend(s.token[i])
-        if (s.tag[i] === Tag.Local) this.declare(i)
+        if (s.tag[i] === Tag.Local) {
+          this.declare(i)
+          if (!s.c[i] && this.locals[i] === Kind.Variant) variant = true
+        }
         if (s.tag[i] === Tag.Each && !firstEach) firstEach = i
       }
+      if (variant && !this.pure) this.identifyMatrices(p)
       // Reserve cursors for the entire procedure, even before the loop or
       // in a handler. A cursor must never fall back to a saved local target.
       for (let i = firstEach; i && i !== s.jump[p]; i = s.next[i]) {
@@ -281,6 +287,35 @@ export class Program {
       for (let i = s.next[p]; i !== s.jump[p]; i = s.next[i]) this.statement(i)
     }
     return entry
+  }
+  // A plain local Variant may hold a rectangle. Require both a Value
+  // assignment and array use in this procedure. Ordinary single-cell
+  // reads remain scalar. Bind all branches under the same classification,
+  // so a scalar assignment, ByRef alias or other escape still fails.
+  private identifyMatrices(p: number) {
+    const s = this.s, uses = this.matrixUses
+    const load = 1, indexed = 2
+    uses.fill(0, 0, this.variables + 1)
+    // Expressions and statements are allocated between Procedure and End.
+    for (let i = p + 1; i < s.jump[p]; i++) {
+      s.spend(s.token[i])
+      if (s.tag[i] === Tag.Assign && s.tag[s.b[i]] === Tag.Member) {
+        const member = s.word(s.token[s.b[i]])
+        if (member === 'value' || member === 'value2') uses[this.bare(s.a[i])] |= load
+      } else if (s.tag[i] === Tag.Each) uses[this.bare(s.b[i])] |= indexed
+      else if (s.tag[i] === Tag.Call && s.tag[s.a[i]] === Tag.Name) {
+        const name = s.word(s.token[s.a[i]])
+        const operand = name === 'lbound' || name === 'ubound' ? s.b[i] : s.a[i]
+        uses[this.bare(operand)] |= indexed
+      }
+    }
+    for (let slot = 1; slot <= this.variables; slot++) {
+      const decl = this.declarations[slot]
+      if (uses[slot] !== (load | indexed) || s.tag[decl] !== Tag.Local || s.c[decl] ||
+          this.locals[decl] !== Kind.Variant) continue
+      this.array[decl] = decl
+      this.hasIndexedLocals = true
+    }
   }
   private caseLiteral(start: number, test: number, id: number) {
     const s = this.s, literal = s.tag[id] === Tag.Unary ? s.a[id] : id
@@ -313,7 +348,7 @@ export class Program {
       }
     } else if (tag === Tag.ReDim || tag === Tag.Erase) {
       const slot = this.local(s.a[i]), decl = this.array[this.declarations[slot]]
-      if (!decl || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
+      if (!decl || !s.c[decl] || (tag === Tag.ReDim && s.tag[s.c[decl]] !== Tag.Dynamic))
         s.fail('Unsupported', tag === Tag.ReDim ? 'ReDim target' : 'Erase target', s.a[i])
       if (this.traversals[slot]) s.fail('Unsupported', 'array in use', s.a[i])
       this.array[i] = decl
@@ -381,7 +416,7 @@ export class Program {
       this.expression(i, rhs)
       if (s.tag[lhs] === Tag.Name) {
         const target = this.matrix(lhs), op = this.transfer(rhs)
-        if (target && op && s.tag[s.c[target]] === Tag.Dynamic) {
+        if (target && op && (!s.c[target] || s.tag[s.c[target]] === Tag.Dynamic)) {
           if (this.traversals[this.slot[target]]) s.fail('Unsupported', 'array in use', t)
           this.member[rhs] = op
           this.array[i] = target
@@ -435,7 +470,7 @@ export class Program {
     const s = this.s
     if (!this.hasIndexedLocals || s.tag[node] !== Tag.Name || s.flags[node]) return 0
     const decl = this.array[this.declarations[this.local(s.token[node])]], shape = s.c[decl]
-    return decl && this.locals[decl] === Kind.Variant && (s.tag[shape] === Tag.Dynamic || s.next[shape]) ? decl : 0
+    return decl && this.locals[decl] === Kind.Variant && (!shape || s.tag[shape] === Tag.Dynamic || s.next[shape]) ? decl : 0
   }
   private rangeLocal(slot: number) {
     const s = this.s, decl = this.declarations[slot]
@@ -594,8 +629,9 @@ export class Program {
           if (store && this.traversals[local]) s.fail('Unsupported', 'array in use', nt)
           if (invoke || tag !== Tag.Call) s.fail('Unsupported', 'array value', nt)
           for (let a = s.b[id]; a; a = s.next[a]) argument(a)
-          const dynamic = s.tag[s.c[array]] === Tag.Dynamic
-          if (dynamic ? count < 1 || count > 2 : count !== (s.next[s.c[array]] ? 2 : 1))
+          const shape = s.c[array], dynamic = s.tag[shape] === Tag.Dynamic
+          const rank = !shape || s.next[shape] ? 2 : 1
+          if (dynamic ? count < 1 || count > 2 : count !== rank)
             s.fail('Unsupported', 'array rank', nt)
           this.array[id] = array
           s.flags[id] = store ? ArrayOp.Write : ArrayOp.Read

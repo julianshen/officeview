@@ -8,6 +8,7 @@ import {
   aggregateValueRange,
   chainLimits,
   filterLimits,
+  fitsSummaryRange,
   rowLimits,
   isLookupText,
   isRangeName,
@@ -166,7 +167,7 @@ export function planChain(
   table?: (name: string, column: string) => NamedRange | undefined,
   dependent = false,
   additional: readonly Address[] = [],
-  filter?: { sheet: number; top: number; bottom: number; left: number; right: number; hidden: readonly number[] },
+  filter?: { sheet: number; top: number; bottom: number; left: number; right: number; hidden: readonly number[]; allRows?: boolean },
 ): Chain {
   if (!Number.isSafeInteger(target.sheet) || Object.is(target.sheet, -0) || target.sheet < 0 ||
       !isValidCoordinate(target.row, target.col)) {
@@ -174,6 +175,7 @@ export function planChain(
   }
 
   if (filter && !dependent) unsupported('filtered sheet')
+  if (filter?.allRows && (!additional.length || filter.hidden.length)) unsupported('table batch')
   const hidden = new Set(filter?.hidden)
   const cells: PlannedCell[] = []
   const externalInputs: Address[] = []
@@ -193,6 +195,9 @@ export function planChain(
   // cached read by another output must still count for both formulas.
   const directlyEdited = new Set<Op[]>()
   const affected: boolean[] = []
+  // Without a filter every output must depend on a changed numeric field
+  // through a calculated column, in addition to depending on a subtotal.
+  const usesTableEdit: boolean[] = []
   const subtotalInputs = new Set<number>()
   // One filter per plan. A calculated field always spans its whole body.
   // Reuse only numeric result references, never a subtotal or cached value.
@@ -207,7 +212,7 @@ export function planChain(
   const compiling = new Map<Op[], { base: number; fields: Map<number, Slot> }>()
   let rowCells = 0, rowOps = 0, rowRounds = 0
   let discoveredFormulas = 0
-  let totalOps = 0
+  let totalOps = 0, subtotalRefs = 0
   let totalCalls = 0
   let udfCalls = 0
   let scannedChars = 0
@@ -230,7 +235,7 @@ export function planChain(
     if (compiling.has(ops)) {
       if (++rowOps > rowLimits.ops) limit('table operations')
       if (op.kind === 'rounding' && ++rowRounds > rowLimits.rounds) limit('table rounds')
-    } else if (++totalOps > chainLimits.ops) limit('total ops')
+    } else if (++totalOps > chainLimits.ops + subtotalRefs) limit('total ops')
     ops.push(op)
   }
 
@@ -415,6 +420,8 @@ export function planChain(
     cells.push(planned)
     plannedIndex.set(k, index)
     if (filter || additional.length) {
+      if (filter?.allRows) usesTableEdit.push((!!column && directlyEdited.has(ops)) ||
+        ops.some(op => op.kind === 'ref' && usesTableEdit[op.index]))
       const direct = filter ? ops.some(op => op.kind === 'subtotal') : directlyEdited.has(ops)
       affected.push(direct || ops.some(op => op.kind === 'ref' && affected[op.index]))
     }
@@ -733,7 +740,7 @@ export function planChain(
       }
       const area = height * width
       if (area > chainLimits.rangeCells) limit('range cells')
-      if (totalOps + area + 1 > chainLimits.ops) limit('total ops')
+      if (totalOps + area + 1 > chainLimits.ops + subtotalRefs) limit('total ops')
 
       let resolvedMode = mode
       if (mode === 'auto') {
@@ -799,17 +806,22 @@ export function planChain(
       const height = filter.bottom - filter.top
       visibleRows ??= Array.from({ length: height }, (_, i) => filter.top + 1 + i).filter(r => !hidden.has(r))
       const visible = visibleRows
-      if (visible.length * widest > chainLimits.rangeCells) limit('range cells')
+      if (!fitsSummaryRange(visible.length, widest, !!additional.length)) limit('range cells')
       const compact = additional.length && visible.length && rects.every(({ targetSheet, c0, c1 }) => {
         for (let col = c0; col <= c1; col++) {
           if (!visibleColumns.has(col) && !readCell({sheet: targetSheet, row: visible[0], col})?.column) return false
         }
         return true
       })
+      if (filter.allRows && !compact) unsupported('calculated subtotal')
       const packed = compact ? visible.length : height
-      if (packed * widest > chainLimits.rangeCells) limit('range cells')
+      if (!fitsSummaryRange(packed, widest, !!compact)) limit('range cells')
       for (const { targetSheet, r0, r1, c0, c1 } of rects) {
-        if (totalOps + packed * (c1 - c0 + 1) + 2 > chainLimits.ops) limit('total ops')
+        const size = packed * (c1 - c0 + 1)
+        // Only compact SUBTOTAL inputs are guaranteed to be references
+        // to verified table formulas. Check each one below before reuse.
+        if (compact) subtotalRefs = Math.min(rowLimits.subtotalRefs, subtotalRefs + size)
+        if (totalOps + size + 2 > chainLimits.ops + subtotalRefs) limit('total ops')
         // Preserve row-major order and repetitions, even across overlaps.
         for (let i = 0; i < packed; i++) {
           const row = compact ? visible[i] : r0 + i
@@ -838,7 +850,7 @@ export function planChain(
           }
         }
         pushOp(ops, { kind: 'range', first: { sheet: targetSheet, row: r0, col: c0 },
-          last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height ? { visibleRows: packed } : {}) })
+          last: { sheet: targetSheet, row: r1, col: c1 }, ...(packed < height || size > chainLimits.rangeCells ? { visibleRows: packed } : {}) })
       }
       pushOp(ops, widest > 1 || argc > 1 ? { kind: 'subtotal', code, argc } : { kind: 'subtotal', code })
     }
@@ -1077,7 +1089,7 @@ export function planChain(
 
         const area = (r1 - r0 + 1) * (c1 - c0 + 1)
         const neededOps = termCount === 0 ? 2 * area - 1 : 2 * area
-        if (totalOps + neededOps > chainLimits.ops) limit('total ops')
+        if (totalOps + neededOps > chainLimits.ops + subtotalRefs) limit('total ops')
 
         for (let r = r0; r <= r1; r++) {
           for (let c = c0; c <= c1; c++) {
@@ -1284,6 +1296,7 @@ export function planChain(
     if (info?.formula === undefined) unsupported('target formula')
     const index = planFormulaCell(output, info.formula, 1)
     if (outputs.has(index)) unsupported('duplicate output')
+    if (filter?.allRows && !usesTableEdit[index]) unsupported('no edited input')
     if (filter && !affected[index]) unsupported('no filtered subtotal')
     if (additional.length && !affected[index]) unsupported('no edited input')
     outputs.add(index)

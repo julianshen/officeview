@@ -5,6 +5,7 @@ import { businessBook, businessControls, captureBusiness, readBusinessBook } fro
 import { digest } from '../scripts/excel-precision-grid'
 import { archivedBusiness, compareBusiness } from '../scripts/vba-business-results'
 import { compareVba } from '../scripts/vba-reference'
+import { BUSINESS_CASES } from './helpers/vba-business-cases'
 
 const viewer = JSON.parse(readFileSync('validation/vba-native/2026-12-28/viewer.json', 'utf8'))
 const path = 'xl/worksheets/sheet1.xml'
@@ -92,4 +93,27 @@ it('replays the Excel worksheet capture and limits the exception to the measured
   expect(report.results.find(r => r.id === 'B10-century-1900' && r.address === 'F2'))
     .toMatchObject({ status: 'exact', observed: 28, excel: 28 })
   expect(report.nativeVba.buttons.inputs.missing + report.nativeVba.functions.inputs.missing).toBe(198)
+})
+
+it('builds expanded worksheet controls with no VBA, expected values or cached formulas', async () => {
+  const grid = businessControls(true)
+  expect(grid.slice(0, probes.length)).toEqual(probes)
+  expect(grid.slice(probes.length).map(row => row.id)).toEqual(BUSINESS_CASES.map(c => c.id))
+  expect(grid.slice(probes.length).every(row => row.address === 'D2' && row.sheet === 'Data')).toBe(true)
+  const bytes = await businessBook(true)
+  expect(digest(bytes)).toBe('45355080efd21aed1ef3bcaf093119012a712825645cbed83ed3233b1a58d4f8')
+  const zip = await JSZip.loadAsync(bytes)
+  const strings = await zip.file('xl/sharedStrings.xml')!.async('string')
+  expect(strings).toContain('<t xml:space="preserve">  box 007 </t>')
+  expect(strings).toContain('<t xml:space="preserve"> zz 09 b </t>')
+  await expect(readBusinessBook(bytes, false, true)).resolves.toEqual([])
+  await expect(readBusinessBook(bytes, true, true)).rejects.toThrow('missing cache')
+  expect(Object.keys(zip.files).sort()).toEqual(Object.keys((await JSZip.loadAsync(await input)).files).sort())
+  for (const file of Object.values(zip.files).filter(f => !f.dir))
+    expect(await file.async('string')).not.toMatch(/macroEnabled|vbaProject|TargetMode="External"|Function WeeklyWages|Sub NormalizePart/i)
+  const xml = await zip.file(path)!.async('string')
+  expect(xml.match(/<f>/g)).toHaveLength(617)
+  expect(xml).not.toContain('</f><v>')
+  expect(xml).not.toMatch(/<f>[^<]*[\[\]!]/)
+  for (const item of BUSINESS_CASES) expect(xml).not.toContain(item.entry + '(')
 })
