@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["scripts/test-vba-invoice-scale.ts", "scripts/test-vba-invoice.ts", "scripts/test-vba-multi.ts", "scripts/test-vba-calculated.ts", "scripts/test-vba-dashboard.ts", "scripts/test-vba-subtotals.ts", "scripts/test-vba-edges.ts", "scripts/test-vba-business.ts", "scripts/test-vba-reference.ts", "scripts/bench-interactive-viewer.ts", "scripts/bench-sort-kernel.ts", "scripts/harness", "scripts/write-viewer-fixture-manifest.ts", "scripts/generate-unicode-text-data.ts", "scripts/bench-canonical-text.ts", "scripts/search-across-lines/bench.ts", "vite.harness.config.ts", "vite.perf.config.ts", "src/types"],
+  "include": ["scripts/test-vba-verify.ts", "scripts/test-vba-invoice-scale.ts", "scripts/test-vba-invoice.ts", "scripts/test-vba-multi.ts", "scripts/test-vba-calculated.ts", "scripts/test-vba-dashboard.ts", "scripts/test-vba-subtotals.ts", "scripts/test-vba-edges.ts", "scripts/test-vba-business.ts", "scripts/test-vba-reference.ts", "scripts/bench-interactive-viewer.ts", "scripts/bench-sort-kernel.ts", "scripts/harness", "scripts/write-viewer-fixture-manifest.ts", "scripts/generate-unicode-text-data.ts", "scripts/bench-canonical-text.ts", "scripts/search-across-lines/bench.ts", "vite.harness.config.ts", "vite.perf.config.ts", "src/types"],
   "exclude": ["node_modules", "dist"]
 }
