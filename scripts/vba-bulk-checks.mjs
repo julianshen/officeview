@@ -7,6 +7,68 @@ export async function bulkChecks(check, sub) {
 
   const book = { workbook: [['Data', [[1, 1, 0, 1], [1, 2, 0, 2], [2, 1, 0, 3], [2, 2, 0, 4]]]] }
 
+  // Plain Variant locals used as two-dimensional arrays, as in Excel.
+  await check(sub(`Dim data As Variant
+Dim r As Long
+data = Range("A1:B2").Value2
+For r = LBound(data, 1) To UBound(data, 1)
+data(r, 2) = data(r, 1) * data(r, 2)
+Next r
+Range("C1:D2").Value2 = data`), edit([0, 0, 2, 1], [0, 0, 3, 2], [0, 1, 2, 3], [0, 1, 3, 12]), book)
+
+  const matrix = 'Dim data As Variant\ndata = Range("A1:B2").Value\n'
+  // Each form independently identifies an array, including read-only uses.
+  await check(sub(matrix + 'Range("C1").Value = DATA(2, 1)'), edit([0, 0, 2, 3]), book)
+  await check(sub(matrix + 'Range("C1").Value = UBound(data, 2)'), edit([0, 0, 2, 2]), book)
+  await check(sub(matrix + `Dim item As Variant
+Dim total As Long
+For Each item In data
+total = total * 10 + item
+Next
+Range("C1").Value = total`), edit([0, 0, 2, 1324]), book)
+  await check(sub(`Dim data As Variant
+With Range("A1:B2")
+data = .Value2
+End With
+data(1, 2) = 10
+data = Range("A1:B1").Value2
+Range("C1").Value = data(1, 2)`), edit([0, 0, 2, 2]), book)
+  await check(sub(matrix + `Dim other As Variant
+other = Range("B1:B2").Value
+data = Range("A1:B1").Value2
+Range("C1").Value = data(1, 1) + other(2, 1)`), edit([0, 0, 2, 5]), book)
+  await check(sub(matrix + 'Range("C1").Value = data(1, 1) + GetVal() + data(2, 2)') +
+    '\nFunction GetVal() As Long\n' + matrix + 'GetVal = data(1, 2)\nEnd Function', edit([0, 0, 2, 7]), book)
+  await check(sub(matrix + 'Range("C1").Value = data(1,1)'), edit([0, 0, 2, true]),
+    { workbook: [['Data', [[1, 1, 0, true], [1, 2, 0, 'text']]]] })
+  // A scalar read with no array use is unchanged, even in a procedure
+  // with a matrix. Bare variables do not imply array assignment.
+  await check(sub(matrix + `Dim v As Variant
+v = Range("A1").Value
+Range("C1").Value = data(1, 2) + v`), edit([0, 0, 2, 3]), book)
+  await check(sub('Dim v As Variant\nv = Range("A1:B2").Value2\nRange("C1").Value2 = v'),
+    'MacroUnsupportedError (array read', book)
+  await check(sub('Dim v As Variant\nv = Range("A1").Value2\nRange("C1").Value2 = v(1,1)'),
+    'MacroRuntimeError (array shape', book)
+  await check(sub(matrix + 'Range("C1").Value = data(0, 1)'), 'MacroRuntimeError (array subscript', book)
+  await check(sub(matrix + 'Range("C1").Value = data(1)'), 'MacroUnsupportedError (array rank', book)
+  await check(sub(matrix + 'Dim item As Variant\nFor Each item In data\nIf False Then\ndata = Range("A1:B2").Value\nEnd If\nNext'),
+    'MacroUnsupportedError (array in use', book)
+  await check(sub(matrix + 'Range("C1").Value = data(1,1)\nCall Update(data)') +
+    '\nSub Update(ByRef v As Variant)\nv = 10\nEnd Sub', 'MacroUnsupportedError (ByRef argument', book)
+  await check(sub('On Error Resume Next\nDim data As Variant\nRange("C1").Value = data(1,1)\ndata = Range("A1:B2").Value2'),
+    'MacroUnsupportedError (empty Variant array', book)
+  for (const [body, reason] of [
+    ['data = 7', 'assignment'], ['Erase data', 'Erase target'], ['ReDim data(1 To 5)', 'ReDim target'],
+    ['Range("D1").Value = IsEmpty(data)', 'array value'],
+  ]) await check(sub(matrix + 'Range("C1").Value = data(1,1)\nIf False Then\n' + body + '\nEnd If'),
+    'MacroUnsupportedError (' + reason, book)
+  await check(sub(matrix + 'Range("C1").Value = data(1,1)\nMsgBox "discard"\nRange("C1:D2").Value = data'),
+    'MacroProtectionError (read-only cell', { workbook: [['Data', [...book.workbook[0][1], [2, 4, 1, 7]]]] })
+  await check(sub('Dim data As Variant\ndata = Range("A1:A4097").Value2\nRange("C1").Value = data(1,1)'),
+    'MacroLimitError (array elements')
+  await check(fn(matrix + 'Main = data(1,1)'), 'MacroUnsupportedError (unbound member', pure)
+
   // Bulk read then bulk write back, first-write order row-major.
   await check(sub(`Dim data() As Variant
 data = Range("A1:B2").Value2

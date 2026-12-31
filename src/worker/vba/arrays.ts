@@ -111,6 +111,9 @@ export class LocalArrays {
   }
   private allocated(frame: number, decl: number, t: number) {
     const id = frame * LOCALS + this.program.slot[decl]
+    // A Variant before its first range load is Empty. Do not let an
+    // error handler mistake this unsupported access for VBA error 9.
+    if (!this.size[id] && !this.program.s.c[decl]) this.program.s.fail('Unsupported', 'empty Variant array', t)
     if (!this.size[id]) this.program.s.fail('Runtime', 'unallocated array', t)
     return id
   }
