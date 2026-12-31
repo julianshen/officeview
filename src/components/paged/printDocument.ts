@@ -127,6 +127,19 @@ export function canPrintPdf(host: Window): boolean {
   return !(/Android|iPhone|iPad|iPod/.test(nav.userAgent) || (nav.maxTouchPoints > 1 && /Macintosh/.test(nav.userAgent)))
 }
 
+/** A phone or a tablet (iPadOS reports a desktop Mac with touch). */
+function handheld(nav: Navigator & { userAgentData?: { mobile?: boolean } }): boolean {
+  return nav.userAgentData?.mobile === true || /Mobi|Android|iPhone|iPad|iPod/i.test(nav.userAgent ?? '') || (/Macintosh/.test(nav.userAgent ?? '') && (nav.maxTouchPoints ?? 0) > 1)
+}
+
+/**
+ * Whether a print here goes out from the viewer's own frame: the PDF where the browser prints PDFs, and on a phone or
+ * a tablet the page images (their browsers print a frame of images, and nothing else of theirs prints a viewer alone).
+ */
+export function printsFromFrame(host: Window): boolean {
+  return canPrintPdf(host) || handheld(host.navigator)
+}
+
 /** The pages a job prints: a unit that knows its paper pages (an Excel sheet) gives those, any other unit is one page. */
 export function printPagesOf(units: readonly Paintable[]): Paintable[] {
   return units.flatMap(unit => {
@@ -314,6 +327,8 @@ export async function printDocument(units: readonly Paintable[], themeRoot: HTML
       if (plan.kind === 'refused') { opts.onNotice('too-large'); return null }
       const job = await pdfSurface(pages.length, themeRoot, opts, async index => {
         const page = pages[index]!
+        await page.prepare?.(opts.signal)
+        if (opts.signal.aborted) return null
         const ctx = paint(page, plan.scale, true)
         const { width, height } = canvas
         const rgba = ctx.getImageData(0, 0, width, height).data
@@ -333,6 +348,8 @@ export async function printDocument(units: readonly Paintable[], themeRoot: HTML
         canvas.height = Math.ceil(page.spec.heightPx * plan.scale)
         blob = await opts.rasterize(page, plan.scale, canvas)
       } else {
+        await page.prepare?.(opts.signal)
+        if (opts.signal.aborted) return null
         paint(page, plan.scale, false)
         blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
       }

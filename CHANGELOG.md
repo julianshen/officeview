@@ -42,11 +42,13 @@ in git history.
 
 ### Changed
 
+- **A workbook in the large-file view prints.** A worker-backed workbook (on a phone that is most spreadsheets) used to refuse Print. Its active sheet now prints as paper pages from the viewer's own print frame: each page's rows are read from the worker, drawn the way the screen is drawn, and released before the next. The used range prints, on Letter portrait with Excel's default margins (the large-file view does not carry a sheet's page setup), up to the print page budget.
 - **Print goes through a PDF.** Print (the button and Ctrl/Cmd+P) now writes the pages into one PDF, each at its own size, and prints that PDF from a hidden frame, in the page viewer, the interactive spreadsheet viewer and a streamed document. Page sizes travel with the job, so a page no longer depends on `@page` support or on how a browser fits an image to the paper. A browser that cannot print a PDF from a frame (phones and tablets, or a desktop browser with its PDF viewer off) prints as before. A long document that used to be refused as too large now prints at screen resolution instead.
 - **An Excel sheet prints as paper pages.** A sheet used to print as one image of the whole sheet. It now prints on the sheet's own paper size, orientation, margins, scale and fit-to-page setting (Letter, portrait and Excel's default margins where the sheet sets none), broken between rows and columns, down then across. `Paintable` gains an optional `printPages()` that returns these pages for a sheet unit.
 
 ### Fixed
 
+- On a phone or a tablet, Print in the interactive spreadsheet viewer printed the host page around the viewer. It now prints the sheets alone, as paper pages, from the viewer's own print frame, like the paged viewers do there.
 - Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
 - A second VBA sort can use saved text moved by an earlier sort. The macro panel explains ambiguous filter criteria, missing sort headers and the separate limits on writes and computation.
 

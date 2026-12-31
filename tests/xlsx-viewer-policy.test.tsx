@@ -222,3 +222,16 @@ it.each(['Escape', 'replace'])('cancels pending copy synchronously on selection 
   expect(write).not.toHaveBeenCalled()
   expect(ui.getByRole('status').textContent).not.toContain('Selection copied.')
 })
+
+it('on a phone, prints the sheets from the viewer\'s own frame and never the host page', async () => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1')
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+  const ui = render(<InteractiveSheetDoc doc={docOf()} />)
+  await waitFor(() => expect(ui.getByRole('status').textContent).not.toMatch(/Loading sheet/))
+  fireEvent.click(ui.getByRole('button', { name: 'Print' }))
+  await waitFor(() => expect(document.querySelector('iframe[data-officeview-print-frame]')).not.toBeNull())
+  expect(print).not.toHaveBeenCalled()
+  expect(ui.queryByTestId('officeview-sheet-print-pages')?.querySelector('canvas') ?? null).toBeNull()
+  ui.unmount()
+})

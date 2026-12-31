@@ -79,6 +79,9 @@ export interface Paintable {
   spec: PageSpec
   /** Paints one white-background unit into a ctx scaled so 1 unit = 1 spec px. */
   paint: (ctx: CanvasRenderingContext2D) => void
+  /** @internal Print only: what the unit must load before `paint` (a worker-backed sheet reads its page's rows).
+   * Awaited once, just before that unit is painted; a rejection fails the print. */
+  prepare?: (signal: AbortSignal) => Promise<void>
   /** Set when the unit is a typed refusal (spec §11.5 `large-export-limit`): the
    * static bitmap cannot hold the sheet, so `paint` draws a notice instead of a
    * partial grid that would look complete. */
