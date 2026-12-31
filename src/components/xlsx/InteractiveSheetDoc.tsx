@@ -3382,15 +3382,16 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     }
     // Where the browser prints PDFs, the sheets go out as one PDF from a hidden frame of their own, as paper pages
     // (each sheet's own paper, margins and scale, broken between rows and columns). Nothing of the host page is
-    // printed, and a page is drawn and released one at a time, so no sheet is left out for memory. Elsewhere (a
-    // phone, or a browser set not to show PDFs) the print-only canvases below still print with the host page.
+    // printed, and a page is drawn and released one at a time, so no sheet is left out for memory. A phone or a
+    // tablet prints the same pages as images from that frame. Elsewhere (a desktop browser set not to show PDFs)
+    // the print-only canvases below still print with the host page.
     const host = globalThis.document
     const surface = host.defaultView ? await import('../paged/printDocument').catch(() => null) : undefined
     // The wait can outlast this print: a newer one, or a withdrawn permission, ends it here with its lease returned.
     if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); unhold(); return }
     // The print chunk did not load: say so. The host page is never printed in place of the sheets' own frame.
     if (surface === null) { pages.dispose(); unhold(); announce(plain('sheet.printFailed')); return }
-    if (surface && host.defaultView && surface.canPrintPdf(host.defaultView)) {
+    if (surface && host.defaultView && surface.printsFromFrame(host.defaultView)) {
       printJob.current?.abort()
       const job = printJob.current = new AbortController()
       const note = dependentsSaved ? 'sheet.pivotPrintAll' : changed ? 'sheet.pivotPrint' : null

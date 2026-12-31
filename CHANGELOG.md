@@ -47,6 +47,7 @@ in git history.
 
 ### Fixed
 
+- On a phone or a tablet, Print in the interactive spreadsheet viewer printed the host page around the viewer. It now prints the sheets alone, as paper pages, from the viewer's own print frame, like the paged viewers do there.
 - Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
 - A second VBA sort can use saved text moved by an earlier sort. The macro panel explains ambiguous filter criteria, missing sort headers and the separate limits on writes and computation.
 

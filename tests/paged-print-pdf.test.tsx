@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canPrintPdf, PDF_FRAME_LOAD_MS, planPrintJob, printDocument, printPagesOf, printRasters } from '../src/components/paged/printDocument'
+import { canPrintPdf, printsFromFrame, PDF_FRAME_LOAD_MS, planPrintJob, printDocument, printPagesOf, printRasters } from '../src/components/paged/printDocument'
 import type { Paintable } from '../src/render/paint'
 
 const letter = { widthPx: 816, heightPx: 1056 }
@@ -131,6 +131,15 @@ describe('print through a PDF', () => {
     job!.dispose()
   })
   const imagesLoad = () => setInterval(() => root.querySelectorAll('iframe').forEach(f => f.contentDocument?.querySelectorAll('img').forEach(i => i.dispatchEvent(new Event('load')))), 1)
+  it('a phone or a tablet prints from the frame as images; a desktop without a PDF viewer does not', () => {
+    const win = (nav: object) => ({ navigator: nav }) as unknown as Window
+    const iphone = { pdfViewerEnabled: true, maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' }
+    expect(canPrintPdf(win(iphone))).toBe(false); expect(printsFromFrame(win(iphone))).toBe(true)
+    expect(printsFromFrame(win({ pdfViewerEnabled: false, maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36', userAgentData: { mobile: true } }))).toBe(true)
+    expect(printsFromFrame(win({ pdfViewerEnabled: true, maxTouchPoints: 5, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.1 Safari/605.1.15' }))).toBe(true)
+    expect(printsFromFrame(win({ pdfViewerEnabled: false, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0' }))).toBe(false)
+    expect(printsFromFrame(win({ pdfViewerEnabled: true, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0' }))).toBe(true)
+  })
   it('falls back to image pages when the page policy refuses the PDF frame, although the frame reports load', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
     autoLoad = false
