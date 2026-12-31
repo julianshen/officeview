@@ -978,6 +978,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': '因移動到其他位置而取消。',
   'macroRun.filterCleared': '已清除篩選。',
   'macroRun.restored': '已還原儲存的值。',
+  'macroRun.sortHeader': '若第一列是標題，請指定 Header:=xlYes。若是資料，請指定 Header:=xlNo。無法自動判斷標題。',
+  'macroRun.filterCriterion': '請使用純文字標籤（例如 "East"）或不加引號的數字（例如 5）。比較數值時，請使用運算子，例如 ">=5"。',
+  'macroRun.writeLimit': '每次執行最多可寫入 1,000 個不同的儲存格。請減少要變更的儲存格數量。',
+  'macroRun.workLimit': '已達運算量上限。請減少列數或迴圈次數。',
   'macroRun.unavailable': '無法使用。請檢查活頁簿限制、專案保護和支援的程序。',
   'macroRun.fault': ({ detail }) => `無法完成巨集操作。（${detail}）`,
 }

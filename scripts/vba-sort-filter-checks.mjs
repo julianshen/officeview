@@ -39,6 +39,22 @@ export async function sortFilterChecks(check, sub) {
   const book = (rows, extra = []) => ({ workbook: [['Data', [...cells(rows), ...extra]]] })
 
   const grid = [['c', 3], ['a', 1], ['b', 2], ['d', 1]]
+  // Sort by the secondary key first. Text moved by that sort is still saved
+  // text, including the first row restored from the temporary slot.
+  const numeric = 'Range("A1:B3").Sort Range("B1"), xlAscending, Header:=xlNo\n'
+  const labels = 'Range("A1:B3").Sort Range("A1"), xlAscending, Header:=xlNo'
+  const records = [['b', 3], ['b', 1], ['a', 2]]
+  await check(sub(numeric + labels), done({ changes: [
+    [0, 0, 0, 'a'], [0, 1, 0, 'b'], [0, 2, 0, 'b'],
+    [0, 0, 1, 2], [0, 1, 1, 1], [0, 2, 1, 3],
+  ] }), book(records))
+  await check(sub(numeric + 'Range("C1").Value = WorksheetFunction.Count(Range("A1:B3"))'),
+    done({ changes: [...moved(records, [1, 2, 0]), [0, 0, 2, 3]] }), book(records))
+  for (const body of ['Range("A1").Value = "b"\n' + numeric, numeric + 'Range("A1").Value = "b"\n'])
+    await check(sub(body + labels), unsupported('sort key text'), book(records))
+  await check(sub(numeric + labels), unsupported('sort key text'),
+    book([['b', 3], ['b', 1]], [[3, 1, WRITTEN, 'a'], [3, 2, 0, 2]]))
+
   // Ascending numbers. The two rows with 1 keep their order.
   await check(sub('Call Range("A1:B4").Sort(Range("B1"), xlAscending, Header:=xlNo)'), sorted(grid, [1, 3, 2, 0]), book(grid))
   await check(sub('Range("A1:B4").Sort Range("B3"), xlAscending, Header:=xlNo'), sorted(grid, [1, 3, 2, 0]), book(grid))
@@ -67,7 +83,9 @@ export async function sortFilterChecks(check, sub) {
   for (const key of ['A2', 'D7', 'B1:B2', 'E1'])
     await check(sub('Range("A1:D6").Sort ' + keys.replace('B1', key) + ', Header:=xlNo'), unsupported('sort key'), book(items))
   await check(sub('Range("A1:D6").Sort ' + keys + third.replace('C1', 'A1') + ', Header:=xlNo'), unsupported('sort key'), book(items))
-  for (const args of [keys, keys + ', Order3:=xlAscending, Header:=xlNo', keys.replace('xlDescending', 'xlGuess') + ', Header:=xlNo',
+  for (const args of [keys, keys + third])
+    await check(sub('Range("A1:D6").Sort ' + args), unsupported('sort header'), book(items))
+  for (const args of [keys + ', Order3:=xlAscending, Header:=xlNo', keys.replace('xlDescending', 'xlGuess') + ', Header:=xlNo',
     keys + third + ', Key4:=Range("D1"), Order4:=xlAscending, Header:=xlNo'])
     await check(sub('Range("A1:D6").Sort ' + args), unsupported(''), book(items))
   // A named header choice keeps the first row. Omitting the choice is refused.
@@ -75,7 +93,7 @@ export async function sortFilterChecks(check, sub) {
     sorted(grid.slice(1), [0, 2, 1], 1), book(grid))
   await check(sub('Range("A1:B4").Sort Key1:=Range("B2"), Order1:=xlDescending, Header:=xlNo'), sorted(grid, [0, 2, 1, 3]), book(grid))
   await check(sub('Range("A1:B2").Sort Key1:=Range("B1"), Order1:=xlAscending, Header:=xlYes'), done(), book(grid))
-  await check(sub('Call Range("A1:B4").Sort(Range("A1"), xlAscending)'), unsupported('member'), book(grid))
+  await check(sub('Call Range("A1:B4").Sort(Range("A1"), xlAscending)'), unsupported('sort header'), book(grid))
   // Rows already in order are not written.
   await check(sub('Call Range("A1:B3").Sort(Range("B1"), xlAscending, Header:=xlNo)'), done(), book([['a', 1], ['b', 1], ['c', 2]]))
   // The rectangle bounds the rows and columns that move.
@@ -128,7 +146,7 @@ export async function sortFilterChecks(check, sub) {
       { workbook: [['Data', [...cells([[2], [1]]), [1, 4, 1, 'H'], [2, 4, 0, 5]]]], tables: [[0, 'T', 1, 4, 2, 4, ['H']]] }],
     ['Call Range("A1:B4").Sort(Range("B1"), xlGuess)', 'member', book(grid)],
     ['Call Range("A1:B4").Sort(Range("B1"), 1)', 'member', book(grid)],
-    ['Range("A1:B4").Sort Key1:=Range("B1"), Order1:=xlAscending, Header:=xlGuess', '', book(grid)],
+    ['Range("A1:B4").Sort Key1:=Range("B1"), Order1:=xlAscending, Header:=xlGuess', 'sort header', book(grid)],
   ]) await check(sub(body), unsupported(feature), options)
   // A formula is read-only even when the sort would leave it in place.
   await check(sub('Call Range("A1:B4").Sort(Range("B1"), xlAscending, Header:=xlNo)'), 'MacroProtectionError (read-only cell',
@@ -140,6 +158,9 @@ export async function sortFilterChecks(check, sub) {
   // One run can change a thousand cells. A sort that needs more changes none.
   const reversed = Array.from({ length: 1002 }, (_, i) => [1002 - i])
   await check(sub('Call Range("A1:A1002").Sort(Range("A1"), xlAscending, Header:=xlNo)'), 'MacroLimitError (writes', book(reversed))
+  // Repeatedly sorting an already ordered range spends work without writing.
+  await check(sub('Dim i As Long\nFor i = 1 To 1000\nRange("A1:A100").Sort Range("A1"), xlAscending, Header:=xlNo\nNext i'),
+    'MacroLimitError (work budget', book(Array.from({ length: 100 }, (_, i) => [i])))
   await check(sub('Dim x As Long\nx = Range("A1:B4").Sort(Range("B1"), xlAscending)'), 'MacroUnsupportedError', book(grid))
 
   // AutoFilter keeps the first row and each row whose field cell holds the criterion.
@@ -274,10 +295,32 @@ export async function sortFilterChecks(check, sub) {
   await check(sub('With ActiveSheet\n.AutoFilter 1, "East"\nEnd With'), unsupported('member'), book(sales))
   // Resolve a range, then run a helper that filters its sheet before the
   // function reads it. Capturing the range cannot preserve access.
-  for (const expression of ['CountIf(Range("A2:A3"), Hide())', 'Index(Range("A2:A3"), Hide())'])
-    await check(sub('Dim n As Double\nn = WorksheetFunction.' + expression) +
-      '\nFunction Hide() As Long\nRange("A1:A3").AutoFilter 1, 7\nHide = 1\nEnd Function',
-      unsupported('filtered sheet'), book([['Amount'], [1], [7]]))
+  const filteredLookup = (expression, setup = '') => check(sub('Dim n As Double\n' + setup + 'n = ' + expression) +
+    '\nFunction Hide() As Long\nRange("A1:A3").AutoFilter 1, 7\nHide = 1\nEnd Function',
+    unsupported('filtered sheet'), { workbook: [
+      ['Data', cells([['Amount'], [1], [7]])], ['Other', cells([[5], [6]])],
+    ] })
+  for (const expression of [
+    'CountIf(Range("A2:A3"), Hide())',
+    'Index(Range("A2:A3"), Hide())',
+    'Index(Range("A2:A3"), 1, Hide())',
+    'Match(Hide(), Range("A2:A3"), 0)',
+    'VLookup(Hide(), Range("A2:A3"), 1, False)',
+    'VLookup(Hide(), Range("A2:A3"), 1, 0)',
+    'XLookup(Hide(), Range("A2:A3"), Range("A2:A3"))',
+    'XLookup(Hide(), Range("A2:A3"), Range("A2:A3"), -1)',
+    'XLookup(Hide(), Range("A2:A3"), Range("A2:A3"), -1, 0)',
+    'XLookup(Hide(), Range("A2:A3"), Range("A2:A3"), -1, 0, 1)',
+    // Filter after the key range resolves. Only the key sheet is filtered.
+    'XLookup(1, Range("A2:A3"), Worksheets("Other").Cells(Hide(), 1).Resize(2, 1))',
+  ]) await filteredLookup('WorksheetFunction.' + expression)
+  // Recheck previously captured ranges, including a filtered return vector
+  // when the search vector is still readable on another sheet.
+  for (const expression of [
+    'Match(Hide(), data, 0)', 'VLookup(Hide(), data, 1, False)', 'Index(data, Hide())',
+    'XLookup(Hide(), data, Worksheets("Other").Range("A1:A2"))',
+    'XLookup(Hide(), Worksheets("Other").Range("A1:A2"), data, -1)',
+  ]) await filteredLookup('Application.WorksheetFunction.' + expression, 'Dim data As Range\nSet data = Range("A2:A3")\n')
   await check(sub('Dim cell As Range\nFor Each cell In Range("A2:A3")\nRange("A1:B6").AutoFilter 1, "East"\nNext cell'),
     unsupported('filtered sheet'), book(sales))
   // Another sheet stays usable after the filter.

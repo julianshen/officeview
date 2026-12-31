@@ -977,6 +977,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': '別の場所に移動したため、取り消しました。',
   'macroRun.filterCleared': 'フィルターをクリアしました。',
   'macroRun.restored': '保存された値に戻しました。',
+  'macroRun.sortHeader': '先頭行が見出しなら Header:=xlYes、データなら Header:=xlNo を指定してください。見出しは自動判定できません。',
+  'macroRun.filterCriterion': '"East" などの文字列、または 5 などの引用符なしの数値を指定してください。数値の比較には ">=5" のように演算子を使います。',
+  'macroRun.writeLimit': '1 回の実行で書き込めるセルは最大 1,000 個です。変更するセルを減らしてください。',
+  'macroRun.workLimit': '計算量の上限に達しました。行数またはループの繰り返し回数を減らしてください。',
   'macroRun.unavailable': '使用できません。ブックの制限、プロジェクトの保護、対応しているプロシージャを確認してください。',
   'macroRun.fault': ({ detail }) => `マクロの操作を完了できませんでした。(${detail})`,
 }

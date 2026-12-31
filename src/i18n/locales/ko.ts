@@ -977,6 +977,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': '다른 위치로 이동하여 취소했습니다.',
   'macroRun.filterCleared': '필터를 지웠습니다.',
   'macroRun.restored': '저장된 값으로 되돌렸습니다.',
+  'macroRun.sortHeader': '첫 행이 머리글이면 Header:=xlYes, 데이터이면 Header:=xlNo를 지정하세요. 머리글은 자동으로 감지되지 않습니다.',
+  'macroRun.filterCriterion': '"East" 같은 일반 텍스트나 5 같은 따옴표 없는 숫자를 사용하세요. 숫자를 비교할 때는 ">=5"처럼 연산자를 사용하세요.',
+  'macroRun.writeLimit': '한 번에 서로 다른 셀을 최대 1,000개까지 변경할 수 있습니다. 변경할 셀 수를 줄이세요.',
+  'macroRun.workLimit': '계산 한도에 도달했습니다. 행 수나 반복 횟수를 줄이세요.',
   'macroRun.unavailable': '사용할 수 없습니다. 통합 문서 제한, 프로젝트 보호, 지원되는 프로시저를 확인하세요.',
   'macroRun.fault': ({ detail }) => `매크로 작업을 완료할 수 없습니다. (${detail})`,
 }

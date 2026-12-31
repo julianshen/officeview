@@ -96,3 +96,23 @@ it('says a fault in words, with its technical name', async () => {
   say({ tag: 'de', table: de, f: fmt('de') })
   expect(status.textContent).toBe('Der Makrovorgang konnte nicht abgeschlossen werden. (MacroLimitError (cells))')
 })
+
+it.each([
+  ['MacroUnsupportedError', 'sort header', 'Header:=xlYes', '見出し'],
+  ['MacroUnsupportedError', 'filter criterion', 'plain text', '文字列'],
+  ['MacroLimitError', 'writes', '1,000 distinct cells', '1,000 個'],
+  ['MacroLimitError', 'work budget', 'computation limit', '計算量'],
+])('explains %s (%s) while keeping the source location', async (code, reason, hint, translated) => {
+  const { ui, panel, say } = await review(CHAINS.plain)
+  const detail = `${code} (${reason}, module 1, bytes 14–20)`
+  vi.mocked(WorkbookSnapshot.prototype.reviewChain).mockImplementation(() => { throw new Error(detail) })
+  fireEvent.click(ui.getByText('units'))
+  fireEvent.click(ui.getByText('total'))
+  fireEvent.click(ui.getByText('Review formula chain'))
+  const status = panel.querySelector('[role="status"]')!
+  expect(status.textContent).toContain(hint)
+  expect(status.textContent).toContain(detail)
+  say({ tag: 'ja', table: ja, f: fmt('ja') })
+  expect(status.textContent).toContain(detail)
+  expect(status.textContent).toContain(translated)
+})

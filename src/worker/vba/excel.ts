@@ -8,7 +8,7 @@ import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { GRID_PICK, type GridPick, validPick, aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, MOVED_TEXT, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -60,6 +60,9 @@ export class Excel implements Adapter {
   private readonly formats: Int32Array
   private readonly defaultFormat: number
   private readonly flags: Int32Array
+  // One-based snapshot row of saved text. Only Sort carries it to another
+  // cell. Ordinary writes clear it even when the new string is identical.
+  private readonly textRow: Int32Array
   private readonly dirty: Int32Array
   private readonly target: Int32Array
   private readonly receiver: Int32Array
@@ -107,6 +110,7 @@ export class Excel implements Adapter {
     this.ranges = s.words(NAMED_MAX * 5)
     this.formats = s.words(HASH)
     this.flags = s.words(HASH)
+    this.textRow = s.words(HASH)
     this.dirty = s.words(1000)
     this.cells = s.words(HASH)
     this.extents = s.words(SHEETS_MAX * 4)
@@ -159,8 +163,10 @@ export class Excel implements Adapter {
         const value = input.value()
         if ((raw & WRITTEN_TEXT) && (state !== 0 || typeof value !== 'string')) s.fail('Protection', 'cell state')
         if ((this.formats[id] & DATE_CELL) && typeof value === 'number') v.worksheetDate(value, 0)
-        if (typeof value === 'string') v.string(FIRST + id, value, 0)
-        else if (typeof value === 'boolean') v.put(FIRST + id, Kind.Boolean, Number(value), 0)
+        if (typeof value === 'string') {
+          if (!(raw & WRITTEN_TEXT)) this.textRow[id] = row
+          v.string(FIRST + id, value, 0)
+        } else if (typeof value === 'boolean') v.put(FIRST + id, Kind.Boolean, Number(value), 0)
         else if (typeof value === 'number') v.put(FIRST + id, Kind.Double, value, 0)
       }
     }
@@ -589,7 +595,8 @@ export class Excel implements Adapter {
           count++
           key = s.next[order]
         }
-        if (!count || !constant(key, 'xlyes', 'xlno')) return 0
+        if (!count) return 0
+        if (!key || !constant(key, 'xlyes', 'xlno')) s.fail('Unsupported', 'sort header', s.token[key || method])
         this.dest[id] = (count << KEY_COUNT_SHIFT) | options | (name(key) === 'xlyes' ? HAS_HEADER : 0)
         return SORT
       }
@@ -939,7 +946,7 @@ export class Excel implements Adapter {
         const at = cell(i, j), type = v.type[at]
         // Excel may coerce a newly entered string to a number or formula.
         // Only saved text is eligible, even when counting nonblank cells.
-        if (type === Kind.String && (this.flags[at - FIRST] === 4 || (this.formats[at - FIRST] & WRITTEN_TEXT)))
+        if (type === Kind.String && !this.textRow[at - FIRST])
           s.fail('Unsupported', 'summary text', t)
         if (type === Kind.Empty) return undefined
         if (type === Kind.String || type === Kind.Boolean) return subtotal === 'counta' ? 1 : undefined
@@ -1101,7 +1108,7 @@ export class Excel implements Adapter {
         const id = this.locate(cellKey(sheet, first + i, keyCol(k)), t), cell = FIRST + id
         if (v.type[cell] === Kind.String) {
           // Excel may have read text entered by a macro as a number.
-          if (this.flags[id] === 4 || (this.formats[id] & WRITTEN_TEXT)) s.fail('Unsupported', 'sort key text', t)
+          if (!this.textRow[id]) s.fail('Unsupported', 'sort key text', t)
           if (!sortText(v.text(cell, t))) s.fail('Unsupported', 'sort key text', t)
         } else if (v.type[cell] !== Kind.Empty && v.type[cell] !== Kind.Long && v.type[cell] !== Kind.Double)
           s.fail('Unsupported', 'sort key type', t)
@@ -1137,18 +1144,24 @@ export class Excel implements Adapter {
     // hold nothing else now. Cells store worksheet values, so a copy is exact.
     const scratch = slot, saved = slot + 1
     const cell = (row: number, col: number) => FIRST + this.locate(cellKey(sheet, first + row, col), t)
+    let savedTextRow = 0
     const put = (to: number, col: number, from: number) => {
       s.spend(t)
       if (v.type[from] === Kind.Empty && v.type[cell(to, col)] === Kind.Empty) return
       if (v.type[from] === Kind.Empty) return this.write(sheet, first + to, col, -1, t)
       v.copy(scratch, from, t)
-      this.write(sheet, first + to, col, scratch, t)
+      const origin = from === saved ? savedTextRow : this.textRow[from - FIRST]
+      this.write(sheet, first + to, col, scratch, t, false, origin)
     }
     for (let col = c; col <= lastCol; col++) {
       // applyOrder leaves the identity, so each column starts from the merge buffer.
       this.merged.set(order.subarray(0, count))
       applyOrder(this.merged, count,
-        row => v.copy(saved, cell(row, col), t),
+        row => {
+          const source = cell(row, col)
+          savedTextRow = this.textRow[source - FIRST]
+          v.copy(saved, source, t)
+        },
         (to, from) => put(to, col, cell(from, col)),
         to => put(to, col, saved))
     }
@@ -1278,7 +1291,7 @@ export class Excel implements Adapter {
       this.write(sheet, row, col, slot, t)
   }
   // Converts the source slot in place. Transfers must pass a scratch copy.
-  private write(sheet: number, row: number, col: number, slot: number, t: number, visible = false) {
+  private write(sheet: number, row: number, col: number, slot: number, t: number, visible = false, textRow = 0) {
     this.checkCell(sheet, row, visible, t)
     const id = this.locate(cellKey(sheet, row, col), t)
     if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
@@ -1297,6 +1310,7 @@ export class Excel implements Adapter {
       this.flags[id] = 4
     }
     this.revision++
+    this.textRow[id] = textRow
     if (slot < 0) this.v.put(FIRST + id, Kind.Empty, 0, t)
     else this.v.copy(FIRST + id, slot, t)
     // Count every materialized cell, just as the next run does when the
@@ -1349,6 +1363,10 @@ export class Excel implements Adapter {
     out.write(this.changes)
     for (let i = 0; i < this.changes; i++) {
       const id = this.dirty[i], key = this.keys[id], slot = FIRST + id
+      if (this.textRow[id]) {
+        out.write(MOVED_TEXT)
+        out.write(this.textRow[id] - 1)
+      }
       out.write(Math.floor(key / COLS_MAX / ROWS_MAX))
       out.write(Math.floor(key / COLS_MAX) % ROWS_MAX)
       out.write(key % COLS_MAX)
