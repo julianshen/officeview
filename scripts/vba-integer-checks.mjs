@@ -46,7 +46,7 @@ export async function integerChecks(check, sub) {
   { messages: [], value: null, changes: [
     [0, 0, 0, 60000], [0, 0, 1, 60000], [0, 0, 2, 60000], [0, 0, 3, 60000], [0, 0, 4, 60000],
     [0, 0, 5, 60000], [0, 0, 6, 60000], [0, 0, 7, 60000], [0, 0, 8, -60000], [0, 0, 9, 120000],
-  ] })
+  ], currency: ['D1', 'H1'] })
   await check(sub('Cells(1, 1).Value = 7\nCells(1, 2).Value = (Range("A1").Value) * 200 * 300'),
     { messages: [], value: null, changes: [[0, 0, 0, 7], [0, 0, 1, 420000]] })
   await check(sub('Dim n As Long\nn = 1\nn = n + 300 * 200'), overflow)

@@ -108,7 +108,9 @@ Range("C1").Value = Range("A1").Value2
 Range("D1").Value = Day(Range("B1").Value)
 Range("E1").Value = Range("B1").Value2`),
       edit([0,0,1,next],[0,0,2,serial],[0,0,3,serial === 0 ? 2 : 1],[0,0,4,next]), options)
-    await check(fn('Main = startDay + 1', 'Date', 'ByVal startDay As Date'), result(next), { pure: true, epoch, args: [serial] })
+    // A Sub's write is shifted into the 1904 system. A function's returned
+    // Date is not: Excel puts the automation serial in the cell (V58).
+    await check(fn('Main = startDay + 1', 'Date', 'ByVal startDay As Date'), result(epoch ? next + 1462 : next), { pure: true, epoch, args: [serial] })
   }
   // A date format affects numbers only. It survives overwrites and clearing.
   await check(sub(`Range("B1").Value = Range("A1").Value
@@ -125,13 +127,16 @@ Range("E1").Value = Day(Range("A1").Value)`),
   await check(sub('Range("B1").Value = 1'), 'MacroProtectionError (cell state', { workbook: [['Data', [[1,1,7,null]]]] })
   await check(sub('Range("B1").Value = 1'), 'MacroUnsupportedError (worksheet date', { workbook: [['Data', [[1,1,4,60]]]] })
   await check(fn('Main = #12/31/9999#', 'Date'), result(2958465), pure)
-  await check(fn('Main = #12/31/9999#', 'Date'), result(2957003), { pure: true, epoch: 1 })
+  await check(fn('Main = #12/31/9999#', 'Date'), 'MacroUnsupportedError (worksheet date', { pure: true, epoch: 1 })
+  await check(fn('Main = #12/31/5999#', 'Date'), result(1497495), { pure: true, epoch: 1 })
   await check(fn('Main = #1/1/1900#', 'Date'), result(1), pure)
-  await check(fn('Main = #1/1/1904#','Date'), result(0), { pure: true, epoch: 1 })
+  await check(fn('Main = #1/1/1904#','Date'), result(1462), { pure: true, epoch: 1 })
+  await check(fn('Main = #12/30/1899#','Date'), result(0), { pure: true, epoch: 1 })
+  await check(fn('Main = #12/29/1899#','Date'), 'MacroUnsupportedError (worksheet date', { pure: true, epoch: 1 })
   for (const [epoch, serial] of [[0, 60], [0, 0], [0, 2958466], [1, -1], [1, 2957004], [0, 61.5]]) {
     await check(fn('Main = Year(d)', 'Long', 'ByVal d As Date'), 'MacroUnsupportedError (worksheet date', { pure: true, epoch, args: [serial] })
   }
-  await check(fn('Main = #12/31/1903#', 'Date'), 'MacroUnsupportedError (worksheet date', { pure: true, epoch: 1 })
+  await check(fn('Main = #12/31/1903#', 'Date'), result(1461), { pure: true, epoch: 1 })
   await check(sub('Range("A1").Value = 60'), 'MacroUnsupportedError (worksheet date', { workbook: [['Data', [[1,1,4,61]]]] })
   await check(sub('Range("A1").Value = #1/1/2024#'), 'MacroProtectionError (read-only cell', { workbook: [['Data', [[1,1,5,61]]]] })
   await check(sub('Range("A1").Value = 1'), 'MacroProtectionError (date system', { epoch: 2 })

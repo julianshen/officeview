@@ -93,7 +93,7 @@ function execute(memory: ArrayBuffer) {
       break
     case Kind.Boolean: output.scalar(!!values.value[0]); break
     case Kind.String: output.scalar(values.text(0, 0)); break
-    default: output.scalar(values.worksheetNumber(0, 0))
+    default: output.scalar(kind === 1 ? values.resultNumber(0, 0) : values.worksheetNumber(0, 0))
   }
   if (excel) excel.publish(output)
   else output.write(0)

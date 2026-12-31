@@ -230,12 +230,20 @@ void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCa
     digests.set(item.id, hex)
     if (hex !== hashes[item.id as keyof typeof hashes]) throw new Error('Workbook changed ' + item.id)
   }
-  // B11/F11 have the same displayed dates in both systems. Their raw
-  // serials are pinned separately, including the General cell in B11.
-  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected, lines, dateCells }, i) => ({
+  // B11/F11 start from the same displayed dates in both systems. Their raw
+  // serials are pinned separately, including the General cell in B11. Only
+  // the F11 function in the 1904 workbook ends on another day: Excel does not
+  // shift a returned Date, so the cell lands 1,462 days later.
+  // A cell that took Excel's currency format shows $#,##0.00_);($#,##0.00).
+  const money = (value: number) => {
+    const text = '$' + Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    return value < 0 ? '(' + text + ')' : text + ' '
+  }
+  document.body.dataset.workflows = JSON.stringify(VBA_CASES.map(({ id, entry, target, input, expected, lines, dateCells, currencyCells }, i) => ({
     id, entry, target, lines, inputSha256: digests.get(id), chain: caseAction(VBA_CASES[i]) === 'chain',
     input: dateCells ? { ...input, A2: '2/29/2024', B2: '2/28/2024' } : input,
-    expected: dateCells ? { ...expected, A2: '2/29/2024', B2: '3/1/2024' } : expected,
+    expected: dateCells ? { ...expected, A2: '2/29/2024', B2: id === 'F11-system-1904' ? '3/2/2028' : '3/1/2024' }
+      : { ...expected, ...Object.fromEntries((currencyCells ?? []).map(cell => [cell, money(expected[cell] as number)])) },
   })))
   const originals = files.map(bytes => bytes.slice())
   function Demo() {

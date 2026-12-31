@@ -58,6 +58,16 @@ export function rounded(s: Syntax, t: number, n: bigint, places: number): bigint
   return checked(s, t, divide(checked(s, t, n), step) * step)
 }
 
+/**
+ * The amount Excel stores when a Currency goes through Range.Value: two
+ * decimals, ties away from zero (7.125 becomes 7.13 and -7.125 becomes
+ * -7.13). Measured in Excel for Mac 16.118, validation V58.
+ */
+export function cellAmount(n: bigint): bigint {
+  const whole = n / 100n, rest = n % 100n
+  return (whole + (rest >= 50n ? 1n : rest <= -50n ? -1n : 0n)) * 100n
+}
+
 export function product(s: Syntax, t: number, a: bigint, b: bigint): bigint {
   return checked(s, t, divide(checked(s, t, a) * checked(s, t, b), SCALE))
 }

@@ -154,9 +154,10 @@ document.querySelector('button').onclick = async event => {
     }
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
-    const changes = []
+    const changes = [], currency = []
     for (let n = r.uint(); n; n--) {
-      const first = r.uint()
+      const prefix = r.uint(), formatted = prefix === 0x40000000
+      const first = formatted ? r.uint() : prefix
       const origin = first === 0x80000000 ? r.uint() : undefined
       const sheet = origin === undefined ? first : r.uint()
       const row = r.uint(), col = r.uint(), value = r.value()
@@ -165,6 +166,8 @@ document.querySelector('button').onclick = async event => {
         if (!source || source[2] & 16 || typeof value !== 'string' || value !== source[3]) throw Error('invalid text origin')
       }
       changes.push([sheet, row, col, value])
+      // A1-style, so a check reads like the cells Excel reformatted.
+      if (formatted) currency.push((workbook.length > 1 ? sheet + '!' : '') + String.fromCharCode(65 + col) + (row + 1))
     }
     let filter
     if (r.remaining) {
@@ -173,7 +176,7 @@ document.querySelector('button').onclick = async event => {
       for (let n = r.uint(); n; n--) filter.push(r.uint())
     }
     r.done()
-    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {}), ...(filter ? {filter} : {})})
+    output.textContent = JSON.stringify({messages, value, ...(changes.length ? {changes} : {}), ...(currency.length ? {currency} : {}), ...(filter ? {filter} : {})})
   } catch (e) { output.textContent = e.message }
 }
 </script>`

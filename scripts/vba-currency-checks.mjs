@@ -53,7 +53,7 @@ export async function currencyChecks(check, sub) {
     'subtotal = unit * 3\n' +
     'Cells(1, 2).Value = subtotal\n' +
     'Cells(1, 3).Value = Round(subtotal * 0.08@, 2)',
-  ), { messages: [], value: null, changes: [[0, 0, 1, 59.85], [0, 0, 2, 4.79]] }, { workbook: [['Data', [[1, 1, 0, 19.95]]]] })
+  ), { messages: [], value: null, changes: [[0, 0, 1, 59.85], [0, 0, 2, 4.79]], currency: ['B1', 'C1'] }, { workbook: [['Data', [[1, 1, 0, 19.95]]]] })
 
   // VBA Round(Currency[, Long 0..4]) ties-to-even (signed and unsigned across scales 0..4).
   for (const [expr, expected] of [
@@ -94,8 +94,15 @@ export async function currencyChecks(check, sub) {
     'Dim c As Currency\nc = 1.23456\nSelect Case c\nCase -1@, 0\nMsgBox "no"\nCase 1 To 1.2346@\nMsgBox "exact"\nEnd Select',
   ), { messages: ['exact'], value: null })
   await check(sub(
+    'Cells(1,1).Value = 2.35@\nCells(1,2).Value = Cells(1,1).Value2 + 0.5',
+  ), { messages: [], value: null, changes: [[0, 0, 0, 2.35], [0, 0, 1, 2.85]], currency: ['A1'] })
+  // The cell took the currency format, so Value now reads it as Currency.
+  await check(sub(
+    'Cells(1,1).Value = 2.35@\nCells(1,2).Value = Cells(1,1).Value + 0.5@',
+  ), { messages: [], value: null, changes: [[0, 0, 0, 2.35], [0, 0, 1, 2.85]], currency: ['A1', 'B1'] })
+  await check(sub(
     'Cells(1,1).Value = 2.35@\nCells(1,2).Value = Cells(1,1).Value + 0.5',
-  ), { messages: [], value: null, changes: [[0, 0, 0, 2.35], [0, 0, 1, 2.85]] })
+  ), 'MacroUnsupportedError (Currency operand')
 
   for (const [body, reason] of [
     ['Dim c As Currency\nc = 10@ / 2', 'Currency operator'],

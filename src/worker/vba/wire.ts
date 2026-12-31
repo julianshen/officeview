@@ -5,11 +5,18 @@ export const ARENA = 16 * 1024 * 1024
 export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
 // v7 adds sort eligibility, filtered row replies and formula-only requests.
-export const VERSION = 7
+// v8 adds the number-format cell flag and the currency-format patch prefix.
+export const VERSION = 8
 // Optional prefix on a Sub patch, followed by the zero-based source row.
 // Older hosts reject the prefix as an invalid sheet rather than trusting it.
 export const MOVED_TEXT = 0x80000000
 export const SORT_UNSAFE = 64
+// The cell has a number format other than General. A Currency written
+// through Value replaces only a General format.
+export const NUMBER_FORMAT = 128
+// Optional prefix on a Sub patch: the cell took Excel's default currency
+// format in this run. It comes before MOVED_TEXT and the sheet index.
+export const CURRENCY_FORMAT = 0x40000000
 // Mutually exclusive high bits of the sheet cell count. A v7 worker that
 // doesn't know TABLE_ROWS_ONLY rejects the count as an oversized snapshot.
 export const ROW_OPERATIONS_DISABLED = 0x80000000
@@ -29,6 +36,7 @@ export const DATE_CELL = 4
 export const FORMATTED_TEXT = 8
 export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion
 export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
+export const DEFAULT_NUMBER_FORMAT = 1 << 19
 
 // Optional procedure request field after the active-sheet word. Older
 // workers fail the sheet-index check when this bit is present.

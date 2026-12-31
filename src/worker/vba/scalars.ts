@@ -1,4 +1,4 @@
-import { checked, fromNumber, integerValue, product, rounded, toNumber } from './currency'
+import { cellAmount, checked, fromNumber, integerValue, product, rounded, toNumber } from './currency'
 import { checkedDate, dateAdd, dateDiff, datePart, dateSerial } from './dates'
 import { validDateSerial } from './wire'
 import { LIMIT, Syntax } from './syntax'
@@ -71,6 +71,25 @@ export class Scalars {
     }
     if (this.type[slot] === Kind.Currency) return toNumber(this.s, t, this.money(slot, t))
     return this.number(slot, t)
+  }
+  // The worksheet number for a Currency slot. Value2 stores all four
+  // decimals. Value stores the amount rounded to cents.
+  cellMoney(slot: number, t: number, value2: boolean) {
+    const units = this.money(slot, t)
+    return toNumber(this.s, t, value2 ? units : cellAmount(units))
+  }
+  // What a formula receives when a function returns. Excel hands a Date
+  // back as its automation serial and does not shift it into the 1904
+  // system, so the cell lands 1,462 days later than the same date written
+  // by a Sub (measured in Excel for Mac 16.118, validation V58). The 1900
+  // result still goes through the worksheet mapping above.
+  resultNumber(slot: number, t: number) {
+    if (this.date1904 && this.type[slot] === Kind.Date) {
+      const serial = this.value[slot]
+      if (!validDateSerial(serial, true)) this.s.fail('Unsupported', 'worksheet date', t)
+      return serial
+    }
+    return this.worksheetNumber(slot, t)
   }
   put(slot: number, kind: Kind, value: number, t: number) {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)

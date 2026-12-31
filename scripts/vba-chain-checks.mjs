@@ -88,7 +88,10 @@ export async function chainChecks(check) {
   const dates = 'Function Fee(ByVal d As Date) As Date\nFee = DateAdd("d", 1, d)\nEnd Function'
   for (const [epoch, serial] of [[0, 59], [0, 45351], [1, 43889]]) {
     const next = serial === 59 ? 61 : serial + 1
-    await check(dates, [next, next + 1], { epoch, chain: [[num(serial), call()], [ref(0), call()]] })
+    // A 1904 workbook receives the returned Date unshifted, 1,462 days on,
+    // and reading that number back as a date shifts it once more.
+    await check(dates, epoch ? [next + 1462, next + 1 + 2 * 1462] : [next, next + 1],
+      { epoch, chain: [[num(serial), call()], [ref(0), call()]] })
   }
   await test([[num(60), call()]], 'MacroUnsupportedError (worksheet date', dates)
   // Shared helper reached by two entry points. The second root also

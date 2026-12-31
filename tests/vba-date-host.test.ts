@@ -6,7 +6,7 @@ import { asVariant } from '../src/testdata/macro-fixtures'
 import { parseXlsx } from '../src/xlsx/parse'
 import { eligible } from '../src/xlsx/vba/admission'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
-import { sheetCellCount, SORT_UNSAFE, CURRENCY_CELL, DATE_CELL, Wire, type Value } from '../src/worker/vba/wire'
+import { sheetCellCount, SORT_UNSAFE, NUMBER_FORMAT, CURRENCY_CELL, DATE_CELL, Wire, type Value } from '../src/worker/vba/wire'
 import { buildVbaCase, VBA_CASES } from './helpers/vba-cases'
 
 const DAY = 46_000
@@ -51,7 +51,7 @@ function cells(snapshot: WorkbookSnapshot, overlay: Overlay = new Map()) {
   w.finish()
   const r = new Wire(w.bytes, true)
   expect([r.uint(), r.uint(), r.text()]).toEqual([1, 0, 'Data'])
-  const out = Array.from({ length: sheetCellCount(r.uint()) }, () => [r.uint(), r.uint(), r.uint() & ~SORT_UNSAFE, r.value()])
+  const out = Array.from({ length: sheetCellCount(r.uint()) }, () => [r.uint(), r.uint(), r.uint() & ~(SORT_UNSAFE | NUMBER_FORMAT), r.value()])
   r.done()
   return out
 }

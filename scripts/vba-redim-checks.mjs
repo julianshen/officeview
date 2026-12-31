@@ -26,7 +26,7 @@ Next
 Range("A1").Value = total
 Range("A2").Value = v
 Erase a
-Range("A3").Value = b(1)`), { messages: [], value: null, changes: [[0,0,0,1.25],[0,1,0,2.5],[0,2,0,-1.25]] })
+Range("A3").Value = b(1)`), { messages: [], value: null, changes: [[0,0,0,1.25],[0,1,0,2.5],[0,2,0,-1.25]], currency: ['A1', 'A2', 'A3'] })
 
   // Moving in the other direction also has to refresh the iterator.
   await check(fn(`Dim a() As Long
@@ -297,7 +297,7 @@ Cells(1, 4).Value = st(1) & ":" & st(3)
 Cells(1, 5).Value = bo(1)
 Cells(1, 6).Value = va(1)
 Cells(1, 7).Value = va(2)`),
-  edit([0, 0, 0, -7], [0, 0, 1, 1.25], [0, 0, 2, 1], [0, 0, 3, 'alpha:'], [0, 0, 4, true], [0, 0, 5, 42], [0, 0, 6, 12.34]))
+  { ...edit([0, 0, 0, -7], [0, 0, 1, 1.25], [0, 0, 2, 1], [0, 0, 3, 'alpha:'], [0, 0, 4, true], [0, 0, 5, 42], [0, 0, 6, 12.34]), currency: ['C1', 'G1'] })
 
   // Erase on fixed arrays resets all 6 scalar types (1D and 2D) to defaults
   // while keeping declared bounds intact and writable.

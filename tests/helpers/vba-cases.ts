@@ -30,19 +30,26 @@ export interface VbaCase {
   lines?: { name: string; outputs: readonly string[]; input: Cells; formulas: Readonly<Record<string, string>>; expected: Cells }
   date1904?: boolean
   dateCells?: readonly string[]
+  /**
+   * Saved General cells that the action writes a Currency to through Value.
+   * Excel stores the amount rounded to cents and gives the cell its default
+   * currency format, `$#,##0.00_);($#,##0.00)`.
+   */
+  currencyCells?: readonly string[]
   definedNames?: readonly (readonly [string, string])[]
 }
 
 /** Conditions shared by every case. Numbers compare exactly. */
 export const CASE_CONTEXT = Object.freeze({ sheet: 'Data', module: 'Book', locale: 'en-US', defaultDateSystem: '1900', tolerance: 0 })
 
-type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulaAction' | 'date1904' | 'dateCells' | 'definedNames'> &
+type Workflow = Pick<VbaCase, 'workflow' | 'entry' | 'target' | 'source' | 'formulaAction' | 'date1904' | 'dateCells' | 'currencyCells' | 'definedNames'> &
   { formulas?: VbaCase['formulas'] }
 const lines = (...text: string[]) => text.join('\r\n') + '\r\n'
 export function define(base: Workflow, name: string, input: Cells, changes: Cells): VbaCase {
   return Object.freeze({
     ...base, id: base.workflow + '-' + name, target: Object.freeze(base.target), formulas: Object.freeze({ ...base.formulas }),
     dateCells: base.dateCells ? Object.freeze([...base.dateCells]) : undefined,
+    currencyCells: base.currencyCells ? Object.freeze([...base.currencyCells]) : undefined,
     definedNames: base.definedNames ? Object.freeze(base.definedNames.map(pair => Object.freeze([...pair] as const))) : undefined,
     input: Object.freeze(input), changes: Object.freeze(changes), expected: Object.freeze({ ...input, ...changes }),
   })
@@ -187,7 +194,7 @@ const approval: Workflow = {
 const request = (ok: boolean, code: string): Cells => ({ A1: 'Approved', B1: 'Code', C1: 'Status', D1: 'Batch', A2: ok, B2: code, C2: 'Stale', D2: true })
 
 const invoice: Workflow = {
-  workflow: 'B4', entry: 'InvoiceTax', target: { button: 'Invoice tax' },
+  workflow: 'B4', entry: 'InvoiceTax', target: { button: 'Invoice tax' }, currencyCells: ['C2', 'D2', 'E2'],
   source: lines(
     'Sub InvoiceTax()',
     'Dim price As Currency',
@@ -232,7 +239,7 @@ const fee: Workflow = {
 const feeInput = (qty: number): Cells => ({ A2: qty, B2: -1, C2: -99, D2: 5 })
 
 const quote: Workflow = {
-  workflow: 'B5', entry: 'Quote', target: { button: 'Quote' }, formulas: { E2: 'A2*2' },
+  workflow: 'B5', entry: 'Quote', target: { button: 'Quote' }, formulas: { E2: 'A2*2' }, currencyCells: ['B2', 'C2', 'D2'],
   source: lines(
     'Sub Quote()',
     'Dim a As Currency',
@@ -283,7 +290,7 @@ const feeSupplied: Workflow = {
 const optionalFeeInput = (qty: number, pct: number): Cells => ({ A2: qty, B2: pct, C2: -1, D2: -99, E2: 5 })
 
 const payment: Workflow = {
-  workflow: 'B6', entry: 'Allocate', target: { button: 'Allocate payment' }, formulas: { E2: 'C2+D2' },
+  workflow: 'B6', entry: 'Allocate', target: { button: 'Allocate payment' }, formulas: { E2: 'C2+D2' }, currencyCells: ['C2', 'D2'],
   source: lines(
     'Sub Allocate()',
     'Dim balance As Currency',
@@ -329,7 +336,7 @@ const settlementInput = (amount: number): Cells => ({ A2: amount, B2: -1, C2: -9
 // Load the whole batch before computing net receipts so overlapping array
 // slots would corrupt an earlier row. D2 keeps its saved total.
 const receipts: Workflow = {
-  workflow: 'B7', entry: 'NetReceipts', target: { button: 'Net receipts' }, formulas: { D2: 'C2+C3+C4' },
+  workflow: 'B7', entry: 'NetReceipts', target: { button: 'Net receipts' }, formulas: { D2: 'C2+C3+C4' }, currencyCells: ['C2', 'C3', 'C4'],
   source: lines(
     'Sub NetReceipts()',
     'Dim cash(-1 To 1, 1 To 2) As Currency',
@@ -1088,7 +1095,8 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(payment, 'partial', paymentInput(120.25, 35.15), { C2: 85.1, D2: 35.15 }),
   define(payment, 'full', paymentInput(120, 120), { C2: 0, D2: 120 }),
   define(payment, 'unused', paymentInput(19.95, 30), { C2: 0, D2: 19.95 }),
-  define(payment, 'zero', paymentInput(7.125, 0), { C2: 7.125, D2: 0 }),
+  // Written through Value as a Currency, so Excel stores it rounded to cents (V58).
+  define(payment, 'zero', paymentInput(7.125, 0), { C2: 7.13, D2: 0 }),
 
   define(settlement, 'ordinary', settlementInput(99.99), { B2: 97.49 }),
   define(settlement, 'tie-even', settlementInput(5), { B2: 4.88 }),
@@ -1141,7 +1149,8 @@ export const VBA_CASES: readonly VbaCase[] = Object.freeze([
   define(tomorrow1904, 'system-1904', tomorrowInput(43889), { B2: 43890, C2: 43889 }),
 
   define(tomorrowValue1900, 'system-1900', tomorrowValueInput(45351), { B2: 45352 }),
-  define(tomorrowValue1904, 'system-1904', tomorrowValueInput(43889), { B2: 43890 }),
+  // Excel does not shift a function's returned Date into the 1904 system (V58).
+  define(tomorrowValue1904, 'system-1904', tomorrowValueInput(43889), { B2: 45352 }),
 
   define(collect, 'ordinary', collectInput([125, 80, 49]), { B2: 174, C2: 2 }),
   define(collect, 'cents', collectInput([19.95, 8.04, 3.5]), { B2: 23.45, C2: 2 }),
