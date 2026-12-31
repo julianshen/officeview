@@ -65,8 +65,9 @@ describe('reading a source file for interface text', () => {
 
 /** These refuse a pivot, slicer or timeline change with an English sentence, which `pivotNotice` words for a reader. */
 const REFUSES = ['src/components/xlsx/InteractiveSheetDoc.tsx', 'src/components/xlsx/pivot/PivotButtonLayer.tsx', 'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx', 'src/components/xlsx/pivot/pivotClient.ts']
-/** Not for a reader as they stand: parts of a refusal, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, a show's diagnostics and their parts, what the assistant's tools tell a model, and parts of message ids. */
+/** Not for a reader as they stand: parts of a refusal, the technical names of a macro's faults, which `macroRun.fault` puts in a sentence, names a document keeps, format codes beside the formats `FORMAT_NAMES` names, a show's diagnostics and their parts, what the assistant's tools tell a model, and parts of message ids. */
 const KEPT: Readonly<Record<string, readonly string[]>> = {
+  'src/components/xlsx/MacroSheet.tsx': ['MacroUnsupportedError (formula chain)', 'MacroUnsupportedError (missing or ambiguous button binding)'],
   'src/components/xlsx/pivot/PivotButtonLayer.tsx': ['it could not be opened'],
   'src/components/xlsx/pivot/pivotClient.ts': ["Pivot table ${String(def?.name ?? '').slice(0, 128)}"],
   'src/components/xlsx/pivot/PivotValueSettingsDialog.tsx': ['${PIVOT_FUNCTION_NAMES[fn] ?? fn} of ${fieldName}', 'General', 'yyyy-mm-dd', '#,##0;[Red](#,##0)', '#,##0.00;[Red](#,##0.00)', 'Accounting', 'Text (@)'],

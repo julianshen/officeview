@@ -5,6 +5,7 @@
 import { controls } from '../i18n/en/controls'
 import { core } from '../i18n/en/core'
 import { errors } from '../i18n/en/errors'
+import { macroRun } from '../i18n/en/macroRun'
 import { macros } from '../i18n/en/macros'
 import { paged } from '../i18n/en/paged'
 import { pivot } from '../i18n/en/pivot'
@@ -14,7 +15,7 @@ import { stream } from '../i18n/en/stream'
 import type { Fmt, ViewerMessages } from '../i18n/types'
 
 /** Every message in American English. */
-export const english: ViewerMessages = { ...core, ...controls, ...paged, ...stream, ...macros, ...errors, ...sheet, ...pivot, ...show }
+export const english: ViewerMessages = { ...core, ...controls, ...paged, ...stream, ...macros, ...macroRun, ...errors, ...sheet, ...pivot, ...show }
 
 const FILLER = 'lorem ipsum dolor sit amet consetetur sadipscing elitr sed diam '
 function mark(text: string): string {

@@ -199,9 +199,9 @@ message in English, its translation and where it is read. The words follow Micro
   While the package is below 1.0 an id may change in a minor version; the changelog says so.
 - `useOfficeFile` takes both in its options, for the `message` and `notices` it returns.
 - [`@officeview/assistant`](packages/assistant) has the same languages and follows the viewer beside it.
-- **Not translated:** the document itself, and the numbers and dates in its cells; the panel that runs macros, until a
-  fluent speaker has checked its sentences; the technical details of an unusual error, which follow a translated
-  sentence; and `Error.message`, the diagnostics a host receives and the console.
+- **Not translated:** the document itself, and the numbers and dates in its cells; the text a
+  macro shows; the technical details of an unusual error, which follow a translated sentence; and `Error.message`, the
+  diagnostics a host receives and the console.
 - On **streamed** pages and sheets, two texts are part of the picture the server paints once for all readers, so they
   do not follow `locale`: the card painted where a chart cannot be drawn is in English, and timeline labels are in the
   workbook's language.
