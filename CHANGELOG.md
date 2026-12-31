@@ -127,6 +127,8 @@ in git history.
 
 ### Fixed
 
+- The VBA source panel can now display unlocked projects that have one unused zero flag at the end of a compressed stream. Execution checks still reject those projects.
+
 - **The assistant's button no longer covers the viewer's controls (`@officeview/assistant/ui`).** The floating pencil rises to just above the page viewer's dock and zoom pill, or a sheet's zoom controls and worksheet tabs, and returns to the corner when nothing is there. It covered Zoom in and Fit to width, on a phone Find and More options, and in interactive sheets also Reset zoom, tabs and their scroll button. The viewer's menus open over the button, and the popover stays inside a short window.
 
 - Clicking Print in the paged viewer before the pages have loaded now prints once they arrive. The click used to be dropped without a message; Ctrl/Cmd+P already waited.

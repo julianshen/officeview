@@ -130,7 +130,8 @@ export function readProject(bytes: Uint8Array, requireIdentity = false): Project
     const file = compound(bytes)
     const project = file.project()
     if (!unlocked(project)) return { protected: true }
-    const dir = directory(decompress(file.module('dir'), new Uint8Array(1024 * 1024)))
+    const mode = requireIdentity ? 'strict' : 'view'
+    const dir = directory(decompress(file.module('dir'), new Uint8Array(1024 * 1024), mode))
     const kinds = new Map<string, VbaModule['kind']>()
     for (const line of dir.ansi.decode(project).split(/\r\n?|\n/)) {
       const match = /^(Document|BaseClass|Class|Module)=([^/]+)/.exec(line)
@@ -152,7 +153,7 @@ export function readProject(bytes: Uint8Array, requireIdentity = false): Project
       }
       const raw = file.module(streamName)
       check(offset < raw.length)
-      const source = decompress(raw.subarray(offset), arena.subarray(total, total + 1024 * 1024))
+      const source = decompress(raw.subarray(offset), arena.subarray(total, total + 1024 * 1024), mode)
       total += source.length
       const text = dir.ansi.decode(source)
       const automatic = new Set<string>()
