@@ -19,6 +19,7 @@ import { decodeImageAsset, releaseDecodedImage, type ImageCandidates, type Image
 import { inheritedCanvasLang } from '../core/text-metrics'
 import { normalizeWatermark, paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../core/watermark'
 import { computeMetrics, renderSheet, type RenderSheetAssets, type StaticExportLimit } from '../xlsx/render'
+import { planSheetPrint, renderSheetPrintPage } from '../xlsx/printPages'
 import { renderSlide, slideMetrics } from '../pptx/render'
 import type { DocxDocument } from '../docx/types'
 import type { ContentImageAsset, DrawingContent, DrawingContentShape } from '../drawing/content'
@@ -89,6 +90,12 @@ export interface Paintable {
   charts?: readonly PaintableChart[]
   /** The unit's true chart count (may exceed the described entries). */
   chartTotal?: number
+  /**
+   * The unit as paper pages, for print. An Excel sheet is one unit on screen and many pages on paper: its own paper
+   * size, orientation, margins and scale, broken between rows and columns. Absent: the unit prints as one page of its
+   * own size (a Word page, a slide).
+   */
+  printPages?: () => Paintable[]
 }
 /** A unit whose interface text (a chart's card, a timeline's labels) follows the viewer's language. */
 function worded(page: Paintable, text: PaintOptions['text']): Paintable {
@@ -181,6 +188,12 @@ export function sheetPaintable(sheet: XlsxSheet, assets: RenderSheetAssets, wate
   return worded({
     spec: staticSpecOf(m),
     paint: (ctx) => renderSheet(sheet, ctx, m, watermark, assets),
+    printPages: () => {
+      const plan = planSheetPrint(sheet, m)
+      if (!plan) return []
+      const spec = { widthPx: plan.print.paperPx.width, heightPx: plan.print.paperPx.height }
+      return Array.from({ length: plan.pages }, (_, index) => worded({ spec, paint: (ctx) => renderSheetPrintPage(sheet, ctx, m, plan, index, watermark, assets) }, text))
+    },
   }, text)
 }
 

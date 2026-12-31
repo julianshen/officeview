@@ -633,8 +633,9 @@ const source: StreamSource = { kind: 'stream', url: 'wss://viewer.example.com/st
           <li>{c('allowPrint={false}')} hides the Print button, blocks {c('Ctrl/⌘+P')} while the viewer has focus, and removes the viewer from the browser's print output. Other content on the page still prints.</li>
         </ul>
         <p>
-          When printing is allowed, Print renders each page to an image and prints only those images, so your page's
-          content never reaches the printout.
+          When printing is allowed, Print draws the pages into one PDF, each at its own size, and prints that PDF, so
+          your page's content never reaches the printout. An Excel sheet prints as paper pages, with the sheet's own
+          paper size, orientation, margins and scale.
         </p>
         <Note warn>
           <p>

@@ -557,8 +557,10 @@ separators/escaping; session scratch limits can refuse earlier. Oversized copy
 says **“Copy is too large. Select a smaller range.”** Missing values wait and can
 be cancelled. `allowCopy`/`allowPrint` and server protection continue to apply.
 
-Built-in Print uses the existing static sheet output, not the sorted/filtered
-viewport. Worker-backed workbooks currently refuse this action. Whole-sheet
+Built-in Print uses the static sheet output, not the sorted/filtered viewport,
+laid out on paper pages and printed as a PDF (see
+[Copy and print prevention](#copy-and-print-prevention)). Worker-backed workbooks
+currently refuse this action. Whole-sheet
 static output beyond the legacy **16,384-row × 4,096-column** grid, or a drawing
 sheet beyond its raster limits, reports `large-export-limit` and
 **“This sheet is too large to export as one image. Choose a range or print selected pages.”**
@@ -795,12 +797,19 @@ instance-scoped rule once its lazy toolbar chunk has loaded; until then, printin
 the browser's own menu can still include it. Import `style.css` if you rely on print
 suppression.
 
-When printing is allowed, the page viewer's Print button (and `Cmd/Ctrl+P`) prints
-**only the document**: each page is rendered to an image at page size and printed from a
-hidden same-origin frame that contains nothing but those images, so host content never
-reaches the printout. A job too large to rasterise within the memory bounds is refused
-with a notice in the status line rather than printed partially. The spreadsheet viewer's
-print path is unchanged (see [Copy, print and accessibility](#copy-print-and-accessibility)).
+When printing is allowed, the Print button (and `Cmd/Ctrl+P`) prints **only the document**. The viewer draws each
+page, writes the pages into one PDF, each at its own size, and prints that PDF from a hidden same-origin frame. The
+print dialog then works with real pages: a Word page, a slide and a spreadsheet page each keep their size and
+orientation, no page spills onto a second sheet of paper, and host content never reaches the printout. An Excel sheet
+prints as paper pages, in the page viewer and in the interactive viewer alike: the sheet's own paper size, orientation,
+margins, scale and fit-to-page setting (Letter, portrait and Excel's default margins where it sets none), broken
+between rows and columns, down then across. A job too large to hold in memory is refused with a notice rather than
+printed partially.
+
+A browser that cannot print a PDF from a frame (phones and tablets, or a desktop browser with its PDF viewer turned
+off) keeps the earlier behaviour: the page viewer prints a hidden frame of page images, and the interactive
+spreadsheet viewer prints its print-only canvases through the host page (see
+[Copy, print and accessibility](#copy-print-and-accessibility)).
 
 **Be clear about what this is.** These are deterrents, not DRM, and it is worth saying so
 before you rely on them:

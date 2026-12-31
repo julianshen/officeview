@@ -3323,6 +3323,8 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   const printLease = useRef<PaintableArray | null>(null)
   const [printPivotNote, setPrintPivotNote] = useState<'sheet.pivotPrintAll' | 'sheet.pivotPrint' | null>(null)
   const printToken = useRef(0)
+  /** The PDF print in flight or on show: aborted by the next print, a withdrawn permission and unmount. */
+  const printJob = useRef<AbortController | null>(null)
   const allowPrintRef = useRef(allowPrint)
   allowPrintRef.current = allowPrint
   const printLeaseUnhold = useRef<(() => void) | null>(null)
@@ -3378,6 +3380,31 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       announce(plain('sheet.printChanged'))
       return
     }
+    // Where the browser prints PDFs, the sheets go out as one PDF from a hidden frame of their own, as paper pages
+    // (each sheet's own paper, margins and scale, broken between rows and columns). Nothing of the host page is
+    // printed, and a page is drawn and released one at a time, so no sheet is left out for memory. Elsewhere (a
+    // phone, or a browser set not to show PDFs) the print-only canvases below still print with the host page.
+    const host = globalThis.document
+    const surface = host.defaultView ? await import('../paged/printDocument').catch(() => null) : undefined
+    // The wait can outlast this print: a newer one, or a withdrawn permission, ends it here with its lease returned.
+    if (token !== printToken.current || !allowPrintRef.current) { pages.dispose(); unhold(); return }
+    // The print chunk did not load: say so. The host page is never printed in place of the sheets' own frame.
+    if (surface === null) { pages.dispose(); unhold(); announce(plain('sheet.printFailed')); return }
+    if (surface && host.defaultView && surface.canPrintPdf(host.defaultView)) {
+      printJob.current?.abort()
+      const job = printJob.current = new AbortController()
+      const note = dependentsSaved ? 'sheet.pivotPrintAll' : changed ? 'sheet.pivotPrint' : null
+      // Pictures left out for the image memory budget are named, sheet by sheet: the printout is not complete.
+      const missing = (pages.refusedImages ?? []).flatMap((n, index) => n > 0 ? [{ n, index, name: doc.sheets[index]?.name ?? '' }] : [])
+      if (pages.some(page => page.refusal?.length)) announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) })
+      else if (missing.length) announce({ id: 'sheet.printPictures', failed: true, line: t => missing.map(m => t('sheet.printPictures', { name: m.name || t('sheet.unnamed', { n: m.index + 1 }), n: m.n })).join(' ') })
+      else if (note) announce(plain(note))
+      try {
+        await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
+      } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
+      finally { pages.dispose(); unhold() }
+      return
+    }
     // Admission against the CURRENT pane geometry (a resize may have landed during
     // the await): print stores + pane surfaces + the pool's minimum tiles <= budget.
     rendererRef.current?.cache.invalidate(() => true)
@@ -3428,6 +3455,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     return () => {
       // Permission withdrawn or unmounted: any in-flight preparation is now stale.
       printToken.current++
+      printJob.current?.abort(); printJob.current = null
       window.removeEventListener('afterprint', releasePrint)
       media.remove()
       yieldPrint(instance)

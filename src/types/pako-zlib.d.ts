@@ -39,3 +39,8 @@ declare module 'pako/lib/zlib/constants.js' {
   }
   export default constants
 }
+
+declare module 'pako' {
+  /** zlib-wrapped deflate (the default `windowBits`). */
+  export function deflate(data: Uint8Array): Uint8Array
+}
