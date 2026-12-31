@@ -8,11 +8,11 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, formulaMagnitude, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, MOVED_TEXT, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
-interface Change extends Address { value: Value }
+interface Change extends Address { value: Value; movedText?: true }
 export type Overlay = ReadonlyMap<string, Change>
 export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
 export interface Invocation { name: string; args: Value[]; cell?: Address }
@@ -298,7 +298,7 @@ export class WorkbookSnapshot {
       return {
         value: change ? change.value : source!.value, formula, column: calculation?.column,
         edited: input, error: source?.valueIsError, date: this.dates.has(id),
-        writtenText: source?.formula === undefined && typeof change?.value === 'string',
+        writtenText: source?.formula === undefined && typeof change?.value === 'string' && !change.movedText,
       }
     }, name => {
       const id = name.toUpperCase()
@@ -568,7 +568,7 @@ export class WorkbookSnapshot {
         const style = source?.style ?? fallback
         const format = this.dates.has(id) ? DATE_CELL :
           (textFormat(style) ? FORMATTED_TEXT : 0) | (currencyFormat(style) ? CURRENCY_CELL : 0)
-        const written = !state && overlay.has(id) && typeof change.value === 'string'
+        const written = !state && overlay.has(id) && typeof change.value === 'string' && !change.movedText
         const unsafe = source?.styleIndex || style?.numFmtId || style?.formatCode
         w.write(state | format | (written ? WRITTEN_TEXT : 0) | (unsafe ? SORT_UNSAFE : 0))
         w.scalar(state === 2 ? null : change.value)
@@ -616,13 +616,29 @@ export class WorkbookSnapshot {
       staged.set(key(target), { ...target, value: result })
     } else {
       requireValid(result === null && n <= 1000)
+      const origins = new Set<string>()
       for (let i = 0; i < n; i++) {
-        const patch = { sheet: w.uint(), row: w.uint(), col: w.uint(), value: w.value() }
+        const first = w.uint()
+        const from = first === MOVED_TEXT ? w.uint() : undefined
+        const sheet = from === undefined ? first : w.uint()
+        const patch: Change = { sheet, row: w.uint(), col: w.uint(), value: w.value() }
         const id = key(patch), cell = this.cells.get(id)
         requireValid(this.doc.sheets[patch.sheet] && isValidCoordinate(patch.row, patch.col) &&
           !staged.has(id) && cell?.formula === undefined && !cell?.valueIsError)
+        if (from !== undefined) {
+          // Check the pre-run snapshot, never another patch. Sorting can
+          // move each saved string once in the final same-column permutation.
+          const origin = key({ sheet, row: from, col: patch.col })
+          const prior = overlay.get(origin)
+          requireValid(!origins.has(origin) && typeof patch.value === 'string' &&
+            (prior ? prior.movedText && prior.value === patch.value : this.cells.get(origin)?.value === patch.value))
+          origins.add(origin)
+          patch.movedText = true
+        }
         staged.set(id, patch)
       }
+      // This also enforces the normal destination protections on every source.
+      for (const origin of origins) requireValid(staged.has(origin))
     }
     // Only a separately reviewed formula calculation can reuse this visibility.
     // The saved workbook stays unchanged and further VBA runs are disabled.

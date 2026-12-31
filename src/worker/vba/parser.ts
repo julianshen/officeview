@@ -125,6 +125,8 @@ export class Parser {
     } else if (named || index >= 2) s.fail('Unsupported', 'named argument', this.t)
   }
   private finishSheetArguments({ fields, index }: SheetArguments) {
+    if (fields === sortArgs && index > 2 && index % 2 === 0)
+      this.s.fail('Unsupported', 'sort header', this.t)
     if (index > 2 && index !== fields.length)
       this.s.fail('Unsupported', 'worksheet arguments', this.t)
   }

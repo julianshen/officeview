@@ -977,6 +977,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': 'Se canceló al cambiar de posición.',
   'macroRun.filterCleared': 'Filtro borrado.',
   'macroRun.restored': 'Valores guardados restaurados.',
+  'macroRun.sortHeader': 'Indique Header:=xlYes si la primera fila contiene encabezados o Header:=xlNo si contiene datos. No se detectan automáticamente los encabezados.',
+  'macroRun.filterCriterion': 'Use un texto sencillo como "East" o un número sin comillas como 5. Para comparar números, use un operador como en ">=5".',
+  'macroRun.writeLimit': 'Cada ejecución puede escribir en un máximo de 1000 celdas distintas. Reduzca la cantidad de celdas que se modifican.',
+  'macroRun.workLimit': 'Se alcanzó el límite de cálculo. Pruebe con menos filas o menos iteraciones del bucle.',
   'macroRun.unavailable': 'No disponible. Compruebe las restricciones del libro, la protección del proyecto y los procedimientos admitidos.',
   'macroRun.fault': ({ detail }) => `No se pudo completar la operación de la macro. (${detail})`,
 }

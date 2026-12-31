@@ -29,6 +29,17 @@ function addressList(addresses: readonly string[]) {
   </span>)
 }
 
+function refusalHint(detail: string) {
+  const reason = /^(Macro(?:Unsupported|Limit)Error) \(([^,)]+)[,)]/.exec(detail)
+  if (reason?.[1] === 'MacroUnsupportedError') {
+    if (reason[2] === 'sort header') return 'macroRun.sortHeader'
+    if (reason[2] === 'filter criterion') return 'macroRun.filterCriterion'
+  } else if (reason?.[1] === 'MacroLimitError') {
+    if (reason[2] === 'writes') return 'macroRun.writeLimit'
+    if (reason[2] === 'work budget') return 'macroRun.workLimit'
+  }
+}
+
 interface Source { modules: VbaModule[]; choices: ProcedureChoice[]; snapshot: WorkbookSnapshot }
 interface Cursor { sheet: number; cell?: Address; pick?: GridPick }
 
@@ -269,6 +280,7 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
     </bdi>
   }
   const sheetName = (index: number) => reviewText(doc.sheets[index].name)
+  const hint = typeof status === 'object' && refusalHint(status.detail)
   const where = <>{title === undefined ? <bdi>{t('macroRun.workbook')}</bdi> : reviewText(title)} · {sheetName(cursor.sheet)}</>
 
   return <>
@@ -359,7 +371,10 @@ export default function MacroSheet({ doc, title, read, children }: Props) {
         <p>{t('macroRun.unsaved')}</p>
         <button type="button" onClick={reset}>{t('macroRun.reset')}</button>
       </>}
-      <div role="status">{status && (typeof status === 'string' ? t(status) : t('macroRun.fault', status))}</div>
+      <div role="status">
+        {hint && <div>{t(hint)}</div>}
+        {status && (typeof status === 'string' ? t(status) : t('macroRun.fault', status))}
+      </div>
       {messages.map((m, i) => <p key={i}>{t('macroRun.message', { text: m })}</p>)}
     </section>
     {children(view, move, layer)}
