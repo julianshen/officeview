@@ -1290,7 +1290,9 @@ Sub AdjustOrders()
 End Sub
 ```
 
-Sort and ordinary AutoFilter rectangles can span up to 4,096 cells. AutoFilter also accepts the exact rectangle of a verified table with up to 1,000 data rows and 8,192 cells including its header. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
+Sort and ordinary AutoFilter rectangles can span up to 4,096 cells. AutoFilter also accepts the exact rectangle of a verified table with up to 1,000 data rows and 8,192 cells including its header. Sort plain, editable data with numeric or short ASCII keys. Equal keys preserve row order and blanks come last. You can sort again using saved text that moved in a previous sort, including in a later confirmed run. Text entered by a macro remains ineligible as a sort key.
+
+A filter hides entire rows and keeps the header. Repeat a field to replace its criterion. While filtered, use a single data column for the visible loop. If there are no visible cells, the run stops and discards pending changes.
 
 Use [numeric or blank criteria](validation/vba-native/2026-12-29/V21.md) to select unpaid orders from 100 up to, but excluding, 500. Here column B is blank when payment is pending. Use `"<>"` instead to select nonblank entries.
 

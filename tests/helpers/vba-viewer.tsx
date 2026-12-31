@@ -104,13 +104,15 @@ const rows = buildVbaCase({
   }, formulas: {},
   source: [
     'Sub Arrange()',
-    'Range("A1:C4").Sort Range("C2"), xlAscending, Key2:=Range("A2"), Order2:=xlDescending, Header:=xlYes',
+    'Range("A1:C4").Sort Range("C2"),xlAscending,Key2:=Range("A2"),Order2:=xlDescending,Header:=xlYes',
+    'End Sub', 'Sub ByCode()',
+    'Range("A1:C4").Sort Range("B2"),xlAscending,Header:=xlYes',
     'End Sub', 'Sub OnlySeven()', 'Range("A1:C4").AutoFilter 1, 7', 'End Sub',
-    'Sub AdjustVisible()', 'Dim cell As Range',
+    'Sub AdjustVisible()', 'Dim c As Range',
     'Range("A1:C4").AutoFilter 3, "East"',
-    'Range("A1:C4").AutoFilter 2, "B", Operator:=xlOr, Criteria2:="C"',
-    'For Each cell In Range("A2:A4").SpecialCells(xlCellTypeVisible)',
-    'cell.Value2 = cell.Value2 + 1', 'Next cell', 'End Sub',
+    'Range("A1:C4").AutoFilter 2, "B",Operator:=xlOr,Criteria2:="C"',
+    'For Each c In Range("A2:A4").SpecialCells(xlCellTypeVisible)',
+    'c.Value2=c.Value2+1', 'Next c', 'End Sub',
   ].join('\r\n'),
 })
 const criteria = buildVbaCase({

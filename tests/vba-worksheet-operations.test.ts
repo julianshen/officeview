@@ -4,7 +4,7 @@ import { OfficePackage } from '../src/core/zip'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { Parser } from '../src/worker/vba/parser'
-import { ChainOp, ROW_OPERATIONS_DISABLED, SORT_UNSAFE, Wire } from '../src/worker/vba/wire'
+import { ChainOp, MOVED_TEXT, WRITTEN_TEXT, ROW_OPERATIONS_DISABLED, SORT_UNSAFE, Wire } from '../src/worker/vba/wire'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
 
@@ -117,4 +117,47 @@ it('reviews only a selected dependent closure, then validates the exact numeric 
   const next = plan.accept(wire(w => { w.write(2); w.scalar(24); w.scalar(25) })).overlay
   expect(snap.view(next).sheets[0].rows[1].cells.map(c => c.value)).toEqual([12, 24, 25, 4])
   expect(snap.view(overlay).sheets[0].rows[1].cells.map(c => c.value)).toEqual([12, -1, -2, 4])
+})
+
+describe('saved text moved by a sort', () => {
+  const moves = (rows: [number, string, number?][]) => wire(w => {
+    w.write(0); w.scalar(null); w.write(rows.length)
+    for (const [row, text, from] of rows) {
+      if (from !== undefined) { w.write(MOVED_TEXT); w.write(from) }
+      w.write(0); w.write(row); w.write(0); w.scalar(text)
+    }
+  })
+  async function labels() {
+    const data = await asVariant(await buildXlsx([{ name: 'Data', rows: [
+      { r: 1, cells: [{ ref: 'A1', v: 'West' }] },
+      { r: 2, cells: [{ ref: 'A2', v: 'East' }] },
+    ] }]), 'xlsm')
+    return new WorkbookSnapshot(await parseXlsx(await OfficePackage.load(data)))
+  }
+  it('preserves origin over multiple runs but clears it on an ordinary overwrite', async () => {
+    const snap = await labels()
+    const first = snap.accept(moves([[0, 'East', 1], [1, 'West', 0]]), new Map()).overlay
+    const next = snap.accept(moves([[0, 'West', 1], [1, 'East', 0]]), first).overlay
+    const edited = snap.accept(moves([[1, 'East']]), next).overlay
+    const r = wire(w => snap.encode(w, edited, 0))
+    r.uint(); r.uint(); r.text(); r.uint()
+    for (const expected of [0, WRITTEN_TEXT]) {
+      r.uint(); r.uint()
+      expect(r.uint() & WRITTEN_TEXT).toBe(expected)
+      r.value()
+    }
+    r.done()
+    expect(() => snap.accept(moves([[0, 'East', 1], [1, 'West', 0]]), edited)).toThrow('MacroProtectionError')
+  })
+  it('rejects fabricated, reused and undisturbed source rows before publishing', async () => {
+    const snap = await labels()
+    const old = new Map()
+    for (const patches of [
+      moves([[0, 'West', 1], [1, 'West', 0]]),
+      moves([[0, 'West', 0], [1, 'West', 0]]),
+      moves([[0, 'East', 1]]),
+      moves([[0, 'West', 1048576]]),
+    ]) expect(() => snap.accept(patches, old)).toThrow('MacroProtectionError')
+    expect(old.size).toBe(0)
+  })
 })

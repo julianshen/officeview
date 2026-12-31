@@ -977,6 +977,10 @@ const messages: ViewerMessages = {
   'macroRun.moved': '因移动到其他位置而取消。',
   'macroRun.filterCleared': '已清除筛选。',
   'macroRun.restored': '已恢复保存的值。',
+  'macroRun.sortHeader': '如果首行是标题，请指定 Header:=xlYes。如果是数据，请指定 Header:=xlNo。无法自动检测标题。',
+  'macroRun.filterCriterion': '请使用纯文本标签（如 "East"）或不带引号的数字（如 5）。比较数值时，请使用运算符，例如 ">=5"。',
+  'macroRun.writeLimit': '每次运行最多可写入 1,000 个不同的单元格。请减少要更改的单元格数量。',
+  'macroRun.workLimit': '已达到计算量上限。请减少行数或循环次数。',
   'macroRun.unavailable': '不可用。请检查工作簿限制、工程保护和支持的过程。',
   'macroRun.fault': ({ detail }) => `无法完成宏操作。（${detail}）`,
 }

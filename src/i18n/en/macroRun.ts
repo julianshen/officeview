@@ -87,6 +87,10 @@ export const macroRun = {
   'macroRun.moved': 'Cancelled after navigation.',
   'macroRun.filterCleared': 'Filter cleared.',
   'macroRun.restored': 'Saved values restored.',
+  'macroRun.sortHeader': 'Specify Header:=xlYes if the first row contains headings or Header:=xlNo if it contains data. Automatic header detection is unavailable.',
+  'macroRun.filterCriterion': 'Use a plain text label such as "East" or an unquoted number such as 5. For a numeric comparison, use an operator such as ">=5".',
+  'macroRun.writeLimit': 'One run can write to at most 1,000 distinct cells. Reduce the number of cells changed.',
+  'macroRun.workLimit': 'The run reached its computation limit. Try fewer rows or fewer loop iterations.',
   'macroRun.unavailable': 'Unavailable. Check workbook restrictions, project protection and supported procedures.',
   /** The technical name of what went wrong; a translation says so in words before it. */
   'macroRun.fault': ({ detail }: { detail: string }) => detail,

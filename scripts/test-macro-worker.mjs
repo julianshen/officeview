@@ -155,7 +155,17 @@ document.querySelector('button').onclick = async event => {
     while (r.uint() === 1) messages.push(r.text(1024))
     const value = r.value()
     const changes = []
-    for (let n = r.uint(); n; n--) changes.push([r.uint(), r.uint(), r.uint(), r.value()])
+    for (let n = r.uint(); n; n--) {
+      const first = r.uint()
+      const origin = first === 0x80000000 ? r.uint() : undefined
+      const sheet = origin === undefined ? first : r.uint()
+      const row = r.uint(), col = r.uint(), value = r.value()
+      if (origin !== undefined) {
+        const source = workbook[sheet][1].find(c => c[0] === origin + 1 && c[1] === col + 1)
+        if (!source || source[2] & 16 || typeof value !== 'string' || value !== source[3]) throw Error('invalid text origin')
+      }
+      changes.push([sheet, row, col, value])
+    }
     let filter
     if (r.remaining) {
       if (r.uint() !== 1) throw Error('filter count')

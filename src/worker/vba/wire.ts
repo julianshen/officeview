@@ -6,6 +6,9 @@ export const REQUEST = 12 * 1024 * 1024
 export const REPLY = ARENA - 256 * 1024
 // v7 adds sort eligibility, filtered row replies and formula-only requests.
 export const VERSION = 7
+// Optional prefix on a Sub patch, followed by the zero-based source row.
+// Older hosts reject the prefix as an invalid sheet rather than trusting it.
+export const MOVED_TEXT = 0x80000000
 export const SORT_UNSAFE = 64
 // Mutually exclusive high bits of the sheet cell count. A v7 worker that
 // doesn't know TABLE_ROWS_ONLY rejects the count as an oversized snapshot.
