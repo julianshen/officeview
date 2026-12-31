@@ -42,7 +42,8 @@ const rows = captures.map(capture => {
       const ours = address in sheet.values ? [sheet.values[address], shown[address]] as [Value, string] : null
       const cell = excel[address]
       const theirs = cell && cell.kind !== 'blank' ? [cell.value, cell.text] as [Value, string] : null
-      if (written.has(address) && JSON.stringify(before[address]) !== JSON.stringify(cell)) ran = true
+      // An empty first reading proves nothing about what the action changed.
+      if (written.has(address) && Object.keys(before).length && JSON.stringify(before[address]) !== JSON.stringify(cell)) ran = true
       const value = !Object.is(ours?.[0] ?? null, theirs?.[0] ?? null), display = (ours?.[1] ?? '') !== (theirs?.[1] ?? '')
       if (!value && !display) continue
       // A dependent is still a formula in Excel. A formula that Excel's VBA replaced with a constant decides the input.
@@ -55,7 +56,7 @@ const rows = captures.map(capture => {
   const evidence = track === 'function'
     ? functionCells(item).every(([cell]) => {
       const after = capture.after.Data[cell], saved = capture.before.Data[cell]
-      return after?.formula && after.kind !== 'error' && (after.kind !== saved?.kind || !Object.is(after.value, saved?.value))
+      return after?.formula && after.kind !== 'error' && saved !== undefined && (after.kind !== saved.kind || !Object.is(after.value, saved.value))
     })
     : ran
   const outcome = !evidence ? 'excel-failed' : decisive.some(d => d.value) ? 'value-differs' : decisive.length ? 'display-differs' : 'match'

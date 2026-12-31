@@ -82,6 +82,15 @@ const ours = (path: string) => [
   'if (name of active workbook) is not (name of wb) then error "our workbook is not the active one"',
 ]
 const empty = () => runScript([...BLANKS, 'return (count of workbooks) - blanks']) === '0'
+/** True once `name` is gone. A saved workbook that is not `name` stops the run instead of counting as a wait. */
+const closed = (name: string) => runScript([
+  ...BLANKS,
+  'repeat with i from 1 to (count of workbooks)',
+  'set f to (full name of workbook i as string)',
+  `if (f contains "/" or f contains ":") and (name of workbook i) is not "${q(name)}" then error "another workbook is open"`,
+  'end repeat',
+  'return (count of workbooks) - blanks',
+]) === '0'
 /** Saved workbooks Excel lists; undefined while Excel cannot say, so a caller waits instead of guessing. */
 const savedNames = () => {
   const out = osa(['tell application "Microsoft Excel" to get name of every workbook'], 10_000)
@@ -133,7 +142,12 @@ export class CaseError extends Error {
   readonly kind: 'foreign' | 'stalled' | 'failed'
   constructor(message: string, cause: unknown, readonly held?: string) {
     super(message)
-    const text = [cause].flat().map(each => String(each) + ((each as { code?: string } | null)?.code ?? '')).join('\n')
+    // A failed command's message repeats the whole script, so only what the command printed is read.
+    const said = (each: unknown) => {
+      const failure = each as { stderr?: string; code?: string } | null
+      return typeof failure?.stderr === 'string' ? failure.stderr + (failure.code ?? '') : String(each)
+    }
+    const text = [cause].flat().map(said).join('\n')
     this.kind = FOREIGN.test(text) ? 'foreign' : STALLED.test(text) ? 'stalled' : 'failed'
   }
 }
@@ -156,7 +170,9 @@ export async function runCase(item: VbaCase): Promise<Capture> {
   let mayBeOpen = false
   try {
     writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
-    const earlier = macroPrompt().windows
+    const start = macroPrompt()
+    if (start.prompt !== 'none') throw Error('the macro question is not for this workbook')
+    const earlier = start.windows
     execFileSync('open', ['-g', '-a', 'Microsoft Excel', path])
     mayBeOpen = true
     // The macro question is answered once, and only while this workbook's window is the one new window.
@@ -183,7 +199,7 @@ export async function runCase(item: VbaCase): Promise<Capture> {
     const after = snapshot()
     const state = runScript([...ours(path), 'return ' + macro('OvProbe.OvProbeState')])
     runScript([...ours(path), 'close wb saving no'])
-    waitFor(() => empty(), 'close ' + name)
+    waitFor(() => closed(name), 'close ' + name)
     mayBeOpen = false
     execFileSync('sleep', [SETTLE])
     return { id: item.id, before, after, state, action }
@@ -191,7 +207,7 @@ export async function runCase(item: VbaCase): Promise<Capture> {
     if (mayBeOpen) {
       try {
         runScript([...ours(path), 'close wb saving no'], 20_000)
-        waitFor(() => empty(), 'close ' + name, 20_000)
+        waitFor(() => closed(name), 'close ' + name, 20_000)
         mayBeOpen = false
       } catch (cleanup) {
         throw new CaseError(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`, [error, cleanup], dir)
