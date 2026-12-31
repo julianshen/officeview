@@ -1664,6 +1664,19 @@ Sub ReportTotal()
 End Sub
 ```
 
+**Review the active cell and selection.** Select a rectangle on an unsorted, unfiltered sheet, then choose a procedure. Check the active cell and range shown above **Run once**. The active cell is the viewer's current focus, which can be at either end of the range. Changing the selection cancels the review or a running request.
+
+```vb
+Sub InspectCells()
+    Range("C2").Value2 = ActiveCell.Value2
+    Range("D2").Value2 = WorksheetFunction.Sum(Selection)
+End Sub
+```
+
+For example, move from A2 to B2 with Shift+Right. If A2 contains 4 and B2 contains 6, check that the review shows B2 and A2:B2. The example writes 6 to C2 and 10 to D2. Both addresses are fixed for that run. Other explicit ranges in a procedure may still read or edit cells outside the selection.
+
+`ActiveCell` and `Selection` require one rectangular selection of up to 4,096 cells in source order. Multiple areas and whole-row or whole-column gestures are unsupported. The worker refuses to use either name when the review shows no selection. Procedures reserve both names. A macro cannot move the cursor. Deploy the viewer and worker together because older workers reject requests carrying selection coordinates.
+
 Supported receivers include `ActiveSheet`, literal `Worksheets` selectors, `Range`, `Cells` and the current range iterator. Use explicit members such as `.Value2`, `.ClearContents` and `.Rows.Count`. Unqualified `Range` and `Cells` still use the active sheet. Worksheet functions and their helpers cannot access worksheet objects.
 
 OfficeView reads VBA source only. Desktop Office can behave differently. No OS or other application automation, external files or network, ActiveX, event handlers, Excel 4.0 macros or server execution. Word and PowerPoint support source inspection only. The Chrome checks in `bun run test:macros` use synthetic workbooks. Native Office parity has not been established.

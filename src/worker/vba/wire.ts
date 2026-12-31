@@ -27,6 +27,17 @@ export const FORMATTED_TEXT = 8
 export const WRITTEN_TEXT = 16 // text from an earlier Sub, without Excel entry coercion
 export const DEFAULT_FORMATTED_TEXT = 1 << 16 // active-sheet word, outside the sheet index
 
+// Optional procedure request field after the active-sheet word. Older
+// workers fail the sheet-index check when this bit is present.
+export const GRID_PICK = 1 << 18
+// One-based source coordinates, including both ends of the rectangle.
+export type GridPick = readonly [row: number, col: number, top: number, left: number, bottom: number, right: number]
+export function validPick(pick: GridPick) {
+  const [r, c, top, left, bottom, right] = pick
+  return pick.length === 6 && pick.every(Number.isInteger) && 1 <= top && top <= r && r <= bottom && bottom <= 1048576 &&
+    1 <= left && left <= c && c <= right && right <= 16384 && (bottom - top + 1) * (right - left + 1) <= 4096
+}
+
 // Shared spelling rules for static Excel names. Never reinterpret a cell
 // address (even an out-of-grid one) or an R1C1 selector as a writable name.
 export function isRangeName(name: string) {

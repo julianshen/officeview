@@ -43,6 +43,8 @@ async function mount(batch: boolean | 'filtered' = false) {
   return render(<MacroSheet doc={doc} read={projectReader(doc)!} title="Budget.xlsm">
     {(model, move) => <>
       <button onClick={() => move(0, 0, 0)}>Select A1</button>
+      <button onClick={() => move(0, 0, 0, { rows: { kind: 'intervals', intervals: [{ r0: 0, r1: 0 }] },
+        cols: [{ c0: 0, c1: 1 }] })}>Extend A1</button>
       <button onClick={() => move(0, 0, 1)}>Select B1</button>
       <button onClick={() => move(1, 0, 0)}>Select Orders</button>
       {batch === 'filtered' && <>
@@ -78,9 +80,10 @@ async function startRun(ui: RenderResult, kind: 'sub' | 'udf', proc = kind === '
 const settle = () => act(async () => { await Promise.resolve() })
 
 describe('single-cell UDF and Sub late-reply cancellation', () => {
-  it.each<[kind: 'sub' | 'udf', interrupt: 'cancel' | 'navigate' | 'switch-sheet' | 'unmount']>([
+  it.each<[kind: 'sub' | 'udf', interrupt: 'cancel' | 'navigate' | 'extend' | 'switch-sheet' | 'unmount']>([
     ['sub', 'cancel'],
     ['sub', 'navigate'],
+    ['sub', 'extend'],
     ['sub', 'switch-sheet'],
     ['sub', 'unmount'],
     ['udf', 'cancel'],
@@ -91,6 +94,7 @@ describe('single-cell UDF and Sub late-reply cancellation', () => {
     const late = deferred<Wire>()
     vi.mocked(dispatchOnce).mockReturnValueOnce(late.promise)
     const ui = await mount()
+    if (interrupt === 'extend') fireEvent.click(ui.getByRole('button', { name: 'Select A1' }))
     await startRun(ui, kind)
     expect(dispatchOnce).toHaveBeenCalledTimes(1)
     const signal = vi.mocked(dispatchOnce).mock.calls[0][3]
@@ -98,6 +102,7 @@ describe('single-cell UDF and Sub late-reply cancellation', () => {
 
     if (interrupt === 'unmount') ui.unmount()
     else if (interrupt === 'cancel') fireEvent.click(ui.getByRole('button', { name: 'Cancel' }))
+    else if (interrupt === 'extend') fireEvent.click(ui.getByRole('button', { name: 'Extend A1' }))
     else if (interrupt === 'navigate') fireEvent.click(ui.getByRole('button', { name: kind === 'udf' ? 'Select A1' : 'Select B1' }))
     else fireEvent.click(ui.getByRole('button', { name: 'Select Orders' }))
 

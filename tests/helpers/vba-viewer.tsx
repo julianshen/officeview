@@ -198,11 +198,18 @@ const orderCounts = buildVbaCase({
     'End Sub',
   ].join('\r\n'),
 })
+const selectedCells = buildVbaCase({
+  ...VBA_CASES.find(item => item.id === 'B8-ordinary')!,
+  entry: 'InspectCells', target: { button: 'Inspect cells' },
+  input: { A2: 4, B2: 6, C2: -1, D2: -1 }, formulas: {},
+  source: ['Sub InspectCells()', 'Range("C2").Value2 = ActiveCell.Value2',
+    'Range("D2").Value2 = WorksheetFunction.Sum(Selection)', 'End Sub'].join('\r\n'),
+})
 const allRowInvoices = [...largeInvoices, [1001,250]] as const
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders',
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders', 'selected-cells',
   ...browserInvoices.map(scale => 'invoice-' + scale.join('-')),
   ...allRowInvoices.map(([size]) => 'invoice-all-' + size)]
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders(),
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders(), selectedCells,
   ...browserInvoices.map(scale => invoiceOrders(scale)), ...allRowInvoices.map(scale => invoiceOrders(scale, false))]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {
