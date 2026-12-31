@@ -707,8 +707,9 @@ export class WorkbookSnapshot {
       }
       const index = dest.cells.findIndex(c => c.col === col)
       const old = dest.cells[index] ?? { row, col, ref: columnToLetters(col) + String(row + 1), styleIndex: 0, style: this.doc.cellStyles?.[0] }
-      const cell = { ...old, value, hasCachedValue: true, valueIsError: false }
-      if (patch.currency) cell.style = { ...old.style, numFmtId: 7, formatCode: WRITTEN_CURRENCY_FORMAT }
+      // A new cell and a new style object. The saved cell and its style,
+      // which other cells share, are left as parsed.
+      const cell = { ...old, value, hasCachedValue: true, valueIsError: false, ...(patch.currency ? { style: this.styleOf(key(patch), patch) } : {}) }
       if (index < 0) dest.cells.push(cell)
       else dest.cells[index] = cell
     }
