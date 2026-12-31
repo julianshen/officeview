@@ -82,18 +82,41 @@ const ours = (path: string) => [
   'if (name of active workbook) is not (name of wb) then error "our workbook is not the active one"',
 ]
 const empty = () => runScript([...BLANKS, 'return (count of workbooks) - blanks']) === '0'
-const savedNames = () => (workbookNames() ?? ['?']).filter(n => /\.xls/i.test(n) || n === '?')
+/** Saved workbooks Excel lists; undefined while Excel cannot say, so a caller waits instead of guessing. */
+const savedNames = () => workbookNames()?.filter(n => /\.xls/i.test(n))
 
-/** Presses the macro question's enable button if Excel is showing it. Returns what it pressed. */
-function allowMacros(): string {
-  return osa([
+/**
+ * Excel's document windows and the macro question's enable button, if it is showing. While the question is up
+ * Excel answers no workbook query, but the workbook it asks about already has a window named after the file.
+ */
+function macroPrompt(press: boolean): { windows: string[]; button: string } {
+  const out = osa([
     'tell application "System Events" to tell process "Microsoft Excel"',
+    'set titles to ""', 'set found to ""',
     'repeat with w in windows',
+    'if (subrole of w) is "AXStandardWindow" then set titles to titles & (name of w as string) & linefeed',
     'repeat with b in (buttons of w)',
-    `if (name of b) is in {${ENABLE.map(n => '"' + n + '"').join(', ')}} then`,
-    'set n to name of b', 'click b', 'return n',
-    'end if', 'end repeat', 'end repeat', 'return ""', 'end tell',
-  ], 20_000)
+    `if found is "" and (name of b) is in {${ENABLE.map(n => '"' + n + '"').join(', ')}} then`,
+    'set found to (name of b as string)', ...(press ? ['click b', 'return found'] : []),
+    'end if', 'end repeat', 'end repeat', 'return found & linefeed & titles', 'end tell',
+  ], 20_000).split('\n')
+  return { button: out[0], windows: out.slice(1).filter(Boolean) }
+}
+
+const FOREIGN = /another workbook|blank workbook was modified|path is not ours|not the active one|not for this workbook/
+const STALLED = /timed out|ETIMEDOUT/
+
+/**
+ * Why an input failed. `foreign` means Excel held something that is not this run's, so nothing may be forced.
+ * `stalled` means Excel stopped answering. `held` is the temporary folder Excel may still have open.
+ */
+export class CaseError extends Error {
+  readonly kind: 'foreign' | 'stalled' | 'failed'
+  constructor(message: string, cause: unknown, readonly held?: string) {
+    super(message)
+    const text = String(cause) + ((cause as { code?: string } | null)?.code ?? '')
+    this.kind = FOREIGN.test(text) ? 'foreign' : STALLED.test(text) ? 'stalled' : 'failed'
+  }
 }
 
 export function excelReady(): void {
@@ -114,14 +137,23 @@ export async function runCase(item: VbaCase): Promise<Capture> {
   let mayBeOpen = false
   try {
     writeFileSync(path, bytes, { flag: 'wx', mode: 0o600 })
+    const earlier = macroPrompt(false).windows
     execFileSync('open', ['-g', '-a', 'Microsoft Excel', path])
     mayBeOpen = true
+    // The macro question is answered once, and only while this workbook's window is the one new window.
+    const stem = name.replace(/\.xlsm$/, '')
+    let answered = false
     waitFor(() => {
-      allowMacros()
-      let names: string[]
-      try { names = savedNames() } catch { return false }
-      if (names.some(each => each !== name)) throw Error('another workbook was opened during the run')
-      return names.length === 1
+      let names: string[] | undefined
+      try { names = savedNames() } catch { /* Excel answers nothing while the question is up */ }
+      if (names?.some(each => each !== name)) throw Error('another workbook was opened during the run')
+      if (names?.length === 1) return true
+      const { windows, button } = macroPrompt(false)
+      if (!button) return false
+      if (answered || !windows.includes(stem) || windows.some(w => w !== stem && !earlier.includes(w)))
+        throw Error('the macro question is not for this workbook')
+      answered = macroPrompt(true).button !== ''
+      return false
     }, 'open ' + name, 60_000)
     const before = snapshot()
     const action = caseAction(item)
@@ -145,10 +177,10 @@ export async function runCase(item: VbaCase): Promise<Capture> {
         waitFor(() => empty(), 'close ' + name, 20_000)
         mayBeOpen = false
       } catch (cleanup) {
-        throw Error(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`)
+        throw new CaseError(`${item.id}: ${error}; cleanup failed: ${cleanup}; Excel may still hold ${path}`, error, dir)
       }
     }
-    throw Error(item.id + ': ' + error)
+    throw new CaseError(item.id + ': ' + error, error)
   } finally {
     if (!mayBeOpen) rmSync(dir, { recursive: true, force: true })
   }

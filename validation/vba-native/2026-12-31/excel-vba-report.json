@@ -15,10 +15,12 @@
   "button": {
    "match": 45,
    "display-differs": 3,
+   "missing": 1,
    "value-differs": 1
   },
   "function": {
    "match": 22,
+   "missing": 27,
    "value-differs": 1
   }
  },

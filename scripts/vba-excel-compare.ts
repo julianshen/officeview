@@ -19,6 +19,12 @@ const viewer = JSON.parse(readFileSync(viewerPath, 'utf8')) as Viewer
 const captures = readFileSync(excelPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as Capture | { id: string; failed: string })
 const cases = new Map([...VBA_CASES, ...BUSINESS_CASES].map(c => [c.id, c]))
 const seen = new Map(viewer.cases.map(c => [c.id, c]))
+const ids = new Set<string>()
+for (const { id } of captures) {
+  if (!cases.has(id)) throw Error('The capture has an input the benchmark does not: ' + id)
+  if (ids.has(id)) throw Error('The capture has an input twice: ' + id)
+  ids.add(id)
+}
 
 type Diff = { sheet: string; address: string; role: 'written' | 'dependent' | 'other'; value: boolean; display: boolean; officeview: [Value, string] | null; excel: [Value, string] | null }
 const rows = captures.map(capture => {
@@ -50,13 +56,16 @@ const rows = captures.map(capture => {
   return { id: item.id, workflow: item.workflow, track, outcome: outcome as 'match' | 'value-differs' | 'display-differs', strict: !diffs.length, executed: evidence, diffs }
 })
 
+// A workflow counts only when every one of its inputs was captured. A value difference already decides it.
 const rank = { 'value-differs': 3, 'excel-failed': 2, 'display-differs': 1, match: 0 }
-const workflows = new Map<string, { track: string; outcome: keyof typeof rank; inputs: number }>()
-for (const row of rows) {
-  const w = workflows.get(row.workflow) ?? { track: row.track, outcome: 'match' as const, inputs: 0 }
-  w.inputs++
-  if (rank[row.outcome] > rank[w.outcome]) w.outcome = row.outcome
-  workflows.set(row.workflow, w)
+const outcomes = new Map(rows.map(r => [r.id, r.outcome]))
+const workflows = new Map<string, { track: string; outcome: keyof typeof rank | 'missing' }>()
+for (const item of cases.values()) {
+  const w = workflows.get(item.workflow) ?? { track: 'button' in item.target ? 'button' : 'function', outcome: 'match' as const }
+  const outcome = outcomes.get(item.id) ?? 'missing'
+  if (w.outcome !== 'value-differs' && (outcome === 'missing' || outcome === 'value-differs' || (w.outcome !== 'missing' && rank[outcome] > rank[w.outcome])))
+    w.outcome = outcome
+  workflows.set(item.workflow, w)
 }
 const tally = (items: { track: string; outcome: string }[]) => {
   const t: Record<string, Record<string, number>> = {}
@@ -65,7 +74,7 @@ const tally = (items: { track: string; outcome: string }[]) => {
 }
 const report = {
   inputs: tally(rows), workflows: tally([...workflows.values()]),
-  missing: [...cases.keys()].filter(id => !captures.some(c => c.id === id)).length,
+  missing: [...cases.keys()].filter(id => !ids.has(id)).length,
   strict: rows.filter(r => 'strict' in r && r.strict).length,
   notExecuted: rows.filter(r => 'executed' in r && !r.executed).map(r => r.id),
   dependents: rows.reduce((n, r) => n + r.diffs.filter(d => d.role === 'dependent').length, 0),

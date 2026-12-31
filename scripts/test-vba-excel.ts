@@ -5,13 +5,13 @@
  *
  * Appends one JSON line per input, so an interrupted run resumes where it stopped. With --restart, an Excel that
  * stops answering during an input is force-quit and started again; use it only when Excel holds no work of yours.
+ * Any other failure, and any sign of a workbook that is not this run's, stops the run without touching Excel.
  */
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { BUSINESS_CASES } from '../tests/helpers/vba-business-cases'
 import { VBA_CASES } from '../tests/helpers/vba-cases'
-import { excelReady, runCase } from './vba-excel-run'
+import { CaseError, excelReady, runCase } from './vba-excel-run'
 
 const args = process.argv.slice(2)
 const option = (name: string) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1] }
@@ -24,11 +24,21 @@ const all = [...VBA_CASES, ...BUSINESS_CASES].filter(c => !done.has(c.id) && (!o
 const risky = (source: string) => /Function[^\r]*\)\s+As\s+Currency/i.test(source)
 all.sort((a, b) => Number(risky(a.source)) - Number(risky(b.source)))
 
-function restartExcel() {
-  const pid = execFileSync('pgrep', ['-f', 'Microsoft Excel.app/Contents/MacOS/Microsoft Excel'], { encoding: 'utf8' }).trim().split('\n')[0]
-  if (pid) process.kill(Number(pid), 'SIGKILL')
+/** Excel's process id, or undefined when it has already quit. pgrep exits 1 when nothing matches. */
+function excelPid(): number | undefined {
+  try {
+    return Number(execFileSync('pgrep', ['-f', 'Microsoft Excel.app/Contents/MacOS/Microsoft Excel'], { encoding: 'utf8' }).trim().split('\n')[0])
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return undefined
+    throw error
+  }
+}
+
+function restartExcel(held?: string) {
+  const pid = excelPid()
+  if (pid) process.kill(pid, 'SIGKILL')
   execFileSync('sleep', ['2'])
-  for (const name of readdirSync('.')) if (name.startsWith('.vba-native-')) rmSync(join('.', name), { recursive: true, force: true })
+  if (held) rmSync(held, { recursive: true, force: true })
   execFileSync('open', ['-g', '-a', 'Microsoft Excel'])
   for (let i = 0; i < 30; i++) {
     execFileSync('sleep', ['1'])
@@ -45,8 +55,9 @@ for (const item of all) {
   } catch (error) {
     const message = String(error).split('\n').filter(l => /execution error|timed out|ETIMEDOUT|Error:/.test(l)).slice(0, 3).join(' | ').slice(0, 600)
     line = { id: item.id, failed: message || String(error).slice(0, 300) }
-    if (!restart) { appendFileSync(out, JSON.stringify(line) + '\n'); throw error }
-    restartExcel()
+    const stalled = error instanceof CaseError && error.kind === 'stalled'
+    if (!restart || !stalled) { appendFileSync(out, JSON.stringify(line) + '\n'); throw error }
+    restartExcel(error.held)
   }
   appendFileSync(out, JSON.stringify(line) + '\n')
   console.log(item.id, 'failed' in line ? 'FAILED' : 'ok')
