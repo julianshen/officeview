@@ -101,6 +101,7 @@ function formulas(c: VbaCase): Formulas {
     case 'B24': return summary
     case 'F25': return { ...summary, F2: 'B2+D2-C2+E2' }
   }
+  throw Error('No V9 worksheet control for ' + c.workflow)
 }
 
 type Control = { ref: string; formula: string; id: string; sheet: string; address: string; literal?: never }

@@ -3,23 +3,30 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { caseAction, caseTable, CASE_CONTEXT, VBA_CASES } from '../tests/helpers/vba-cases'
 import hashes from '../tests/helpers/vba-case-hashes.json'
+import { BUSINESS_CASES } from '../tests/helpers/vba-business-cases'
+import businessHashes from '../tests/helpers/vba-business-hashes.json'
 
 type Value = number | string | boolean | null
 type Sheet = { name: string; values: Record<string, Value> }
 type Observation = { id: string; sheets: Sheet[]; data: Record<string, string>; lines?: Record<string, string> }
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-export const manifest = VBA_CASES.map(c => ({
-  id: c.id, workflow: c.workflow, inputSha256: hashes[c.id as keyof typeof hashes], sourceSha256: sha(c.source),
-  entry: c.entry, target: c.target,
-  action: caseAction(c),
-  definedNames: c.definedNames ?? [], table: caseTable(c),
-  module: CASE_CONTEXT.module, sheet: CASE_CONTEXT.sheet,
-  locale: CASE_CONTEXT.locale, dateSystem: c.date1904 ? '1904' : '1900', tolerance: CASE_CONTEXT.tolerance,
-  input: c.input, formulas: c.formulas, dateCells: c.dateCells ?? [], outputs: Object.keys(c.changes),
-  ...(c.lines ? { lines: { name: c.lines.name, outputs: c.lines.outputs, input: c.lines.input, formulas: c.lines.formulas } } : {}),
-}))
+function describeCases(cases: typeof VBA_CASES, pins: Record<string, string>) {
+  return cases.map(c => ({
+    id: c.id, workflow: c.workflow, inputSha256: pins[c.id], sourceSha256: sha(c.source),
+    entry: c.entry, target: c.target,
+    action: caseAction(c),
+    definedNames: c.definedNames ?? [], table: caseTable(c),
+    module: CASE_CONTEXT.module, sheet: CASE_CONTEXT.sheet,
+    locale: CASE_CONTEXT.locale, dateSystem: c.date1904 ? '1904' : '1900', tolerance: CASE_CONTEXT.tolerance,
+    input: c.input, formulas: c.formulas, dateCells: c.dateCells ?? [], outputs: Object.keys(c.changes),
+    ...(c.lines ? { lines: { name: c.lines.name, outputs: c.lines.outputs, input: c.lines.input, formulas: c.lines.formulas } } : {}),
+  }))
+}
+export const manifest = describeCases(VBA_CASES, hashes)
+const expanded = [...manifest, ...describeCases(BUSINESS_CASES, businessHashes)]
+export const expandedSuite = { schema: 1, manifestSha256: sha(JSON.stringify(expanded)), cases: expanded }
 export const suite = { schema: 1, manifestSha256: sha(JSON.stringify(manifest)), cases: manifest }
-const ids = new Map(manifest.map(c => [c.id, c]))
+type CaseIndex = Map<string, typeof manifest[number]>
 
 function check(ok: unknown, label: string): asserts ok {
   if (!ok) throw Error('Invalid VBA evidence: ' + label)
@@ -46,7 +53,7 @@ function cells(record: unknown, display = false): asserts record is Record<strin
 
 // Compare the complete recorded surface, including unchanged and neighboring
 // cells. Sheet identity, address, scalar type and display text are significant.
-function observation(row: unknown): asserts row is Observation {
+function observation(row: unknown, ids: CaseIndex): asserts row is Observation {
   object(row)
   const c = typeof row.id === 'string' && ids.get(row.id)
   check(c && row.id === c.id, 'case')
@@ -69,7 +76,10 @@ type Outcome = 'exact' | 'missing' | 'different'
 const counts = () => ({ exact: 0, different: 0, missing: 0 })
 const track = () => ({ inputs: counts(), workflows: counts() })
 
-export function compareVba(viewer: unknown, native?: unknown) {
+export function compareVba(viewer: unknown, native?: unknown, extended = false) {
+  const { cases: manifest, manifestSha256 } = extended ? expandedSuite : suite
+  const ids = new Map(manifest.map(c => [c.id, c]))
+  check(ids.size === manifest.length, 'duplicate manifest input')
   fields(viewer, ['schema', 'workerSha256', 'browser', 'cases'])
   label(viewer.browser)
   check(viewer.schema === 1 && typeof viewer.workerSha256 === 'string' && /^[a-f0-9]{64}$/.test(viewer.workerSha256), 'viewer')
@@ -78,7 +88,7 @@ export function compareVba(viewer: unknown, native?: unknown) {
   for (const item of viewer.cases) {
     object(item)
     const { inputSha256, changed, ...row } = item
-    observation(row)
+    observation(row, ids)
     const c = ids.get(row.id)!
     check(c.inputSha256 && inputSha256 === c.inputSha256, 'viewer identity')
     check(Array.isArray(changed) && changed.length, 'overlay')
@@ -99,7 +109,7 @@ export function compareVba(viewer: unknown, native?: unknown) {
   let office
   if (native !== undefined) {
     fields(native, ['schema', 'manifestSha256', 'platform', 'build', 'locale', 'source', 'cases'])
-    check(native.schema === 1 && native.manifestSha256 === suite.manifestSha256, 'manifest')
+    check(native.schema === 1 && native.manifestSha256 === manifestSha256, 'manifest')
     label(native.platform)
     label(native.build)
     check(native.locale === CASE_CONTEXT.locale && native.source === 'owner-native-excel-vba', 'source')
@@ -108,7 +118,7 @@ export function compareVba(viewer: unknown, native?: unknown) {
     for (const entry of native.cases) {
       fields(entry, ['inputSha256', 'sourceSha256', 'result'])
       const row = entry.result
-      observation(row)
+      observation(row, ids)
       const c = ids.get(row.id)!
       check(entry.inputSha256 === c.inputSha256 && entry.sourceSha256 === c.sourceSha256, 'case identity')
       check(!references.has(row.id), 'duplicate native input')
@@ -140,5 +150,5 @@ export function compareVba(viewer: unknown, native?: unknown) {
   })
   for (const [name, outcome] of families)
     tracks[name.startsWith('B') ? 'buttons' : 'functions'].workflows[outcome]++
-  return { manifestSha256: suite.manifestSha256, browser: viewer.browser, workerSha256: viewer.workerSha256, office: office ?? null, tracks, workflows: Object.fromEntries(families), results }
+  return { manifestSha256, browser: viewer.browser, workerSha256: viewer.workerSha256, office: office ?? null, tracks, workflows: Object.fromEntries(families), results }
 }
