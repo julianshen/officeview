@@ -2872,6 +2872,7 @@ export function createPagedWorkbookSource(session: PagedImportSession, options: 
       if (!geometry) {
         // Row metadata arrives with the rows; cache only once the sheet is complete.
         geometry = withFrozen(buildGeometry(sheet.metadata.rowHeights.map(h => ({ index: h.row, heightPt: h.heightPt })), sheet.metadata.cols, sheet.metadata.hiddenRows, { hiddenCols: true, columns: pagedColumns(workbook, sheet.metadata), ...pagedDefaultRow(sheet.metadata, sheet as never) }), sheet.metadata.frozen)
+        if (sheet.metadata.page) geometry = { ...geometry, page: sheet.metadata.page }
         if (sheet.state === 'complete') geometries.set(sheetId, geometry)
       }
       return geometry

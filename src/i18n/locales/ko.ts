@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': '이 스프레드시트를 인쇄하려면 뷰어에서 Ctrl/Cmd+P를 누르세요.',
   'sheet.printLargeFile': '파일이 너무 커서 여기에서는 셀과 도형을 인쇄할 수 없습니다. 대신 범위를 선택하여 복사하세요.',
   'sheet.printChanged': '인쇄를 준비하는 동안 통합 문서가 변경되었습니다. 다시 인쇄하세요.',
+  'sheet.printPreparing': '인쇄할 페이지를 준비하는 중…',
   'sheet.printFailed': '인쇄할 수 없습니다. 다시 시도하세요.',
   'sheet.printOmitted': ({ name }) => `메모리가 부족하여 시트 "${name}"은(는) 인쇄되지 않습니다.`,
   'sheet.printPictures': ({ name, n }, f) => `메모리가 부족하여 시트 "${name}"의 이미지 ${f.num(n)}개가 인쇄되지 않습니다.`,

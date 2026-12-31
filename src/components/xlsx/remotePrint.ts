@@ -76,8 +76,10 @@ export function remotePrintPages(input: RemotePrintInput): Paintable[] | undefin
   const across = axisBands(metrics.cols, width, printable.width / scale, max)
   const down = across && axisBands(metrics.rows, height, printable.height / scale, max)
   if (!across || !down || across.length * down.length > max) return undefined
-  // Twice the printed size, like every print page, within what one tile pass is meant for.
-  const device = Math.min(3, Math.max(0.5, 2 * scale))
+  // Twice the printed size, like every print page. A band is at most the printable area over the scale, so its canvas
+  // is at most twice the printable area however small fit-to-page makes the scale (never a floor on this: a floor would
+  // size the canvas by the sheet, not by the paper).
+  const device = Math.min(3, 2 * scale)
   const spec = { widthPx: paperPx.width, heightPx: paperPx.height }
   return Array.from({ length: across.length * down.length }, (_, index): Paintable => {
     const [x0, x1] = across[Math.floor(index / down.length)]!, [y0, y1] = down[index % down.length]!

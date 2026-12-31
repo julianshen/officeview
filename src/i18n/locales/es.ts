@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': 'Para imprimir esta hoja de cálculo, presione Ctrl/Cmd+P en el visor.',
   'sheet.printLargeFile': 'Este archivo es demasiado grande para imprimir aquí sus celdas y dibujos. Copie en su lugar un rango seleccionado.',
   'sheet.printChanged': 'El libro cambió mientras se preparaba la impresión. Imprima de nuevo.',
+  'sheet.printPreparing': 'Preparando las páginas para imprimir…',
   'sheet.printFailed': 'No se puede imprimir. Inténtelo de nuevo.',
   'sheet.printOmitted': ({ name }) => `La hoja “${name}” no se imprime por falta de memoria.`,
   'sheet.printPictures': ({ name, n }, f) => `Hoja “${name}”: ${f.num(n)} ${f.plural(n, { one: 'imagen no se imprime', other: 'imágenes no se imprimen' })} por falta de memoria.`,

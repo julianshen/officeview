@@ -3337,11 +3337,12 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (token !== printToken.current || !allowPrintRef.current || remote.isClosed) return
     if (!surface || !pager) { announce(plain('sheet.printFailed')); return }
     const sheetId = activeSheetId, store = remote.store(sheetId), metrics = sheetEntry.metrics
+    const layout = remote.layout(sheetId)
     const { frozen: _frozen, watermark, plan: _plan, pending: _pending, ...frame } = base
     const plans = new WorkerViewportPlans(remote)
     const resized = !sizesOf(sheetId).empty
     const pages = pager.remotePrintPages({
-      sheet: sheetEntry.sheet, metrics, used: remote.layout(sheetId).used, profile, watermark,
+      sheet: { ...sheetEntry.sheet, ...(layout.page?.setup ? { pageSetup: layout.page.setup } : {}), ...(layout.page?.margins ? { pageMargins: layout.page.margins } : {}) }, metrics, used: layout.used, profile, watermark,
       frameAt: (box, scale) => ({
         ...frame, origin: { x: box.x, y: box.y }, viewport: { width: box.width, height: box.height }, zoom: 1, dpr: scale,
         plan: tilePlanSource({ store, metrics, scale, identity: frame.identity, extent: frame.extent, plans, resized }),
@@ -3354,10 +3355,15 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     if (!pages) { plans.dispose(); announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) }); return }
     printJob.current?.abort()
     const job = printJob.current = new AbortController()
+    // Reading the pages from the worker takes a while: say so until the print dialog is up, then take the line back.
+    const preparing = plain('sheet.printPreparing')
+    let failed = false
+    const fail = () => { failed = true; if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
+    announce(preparing)
     try {
-      await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
-    } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
-    finally { plans.dispose() }
+      await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: fail })
+    } catch { fail() }
+    finally { plans.dispose(); if (!failed && !job.signal.aborted) announce(null) }
   }
   const preparePrint = async () => {
     if (!allowPrintRef.current) return

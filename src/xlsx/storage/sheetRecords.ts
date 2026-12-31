@@ -7,6 +7,7 @@
  * part is retained. The paged record builders (S1.2) will live next to it.
  */
 import { sheetFormat } from '../columnWidth'
+import { pageMarginsFrom, pageSetupFrom } from '../pageSetup'
 import { frozenPaneFrom, sheetViewRightToLeft, type XlsxFrozenPane } from '../frozenPane'
 import { PackageError } from '../../core/package-error'
 import { localName, XstringDecoder, type XmlEvents } from '../../core/xml-stream'
@@ -317,6 +318,8 @@ export interface SheetMetadata {
   cols: { min: number; max: number; widthChars?: number; hidden: boolean }[]
   /** `<sheetFormatPr>`: column defaults (Excel column-width model) and the default row height (S4-DEFAULT-ROW). */
   format?: import('../columnWidth').SheetFormat
+  /** The sheet's print setup (`<pageSetup>`, `<pageSetUpPr fitToPage>`, `<pageMargins>`), read as the resident parser reads it. */
+  page?: { setup?: import('../types').XlsxPageSetup; margins?: import('../types').XlsxPageMargins }
   merges: string[]
   tablePartIds: (string | undefined)[]
   slicerRelationshipIds: string[]
@@ -472,6 +475,7 @@ export function sheetRecordEvents(meta: SheetMetadata, options: SheetRecordOptio
   let groupIndex = 0
   let mcDepth = 0
   let paneSeen = false, sheetViews = 0
+  let fitToPage: string | undefined | null = null, pageSetupSeen = false
   let inSheetData = false
   let rowIndex = -1
   let lastRow = -1
@@ -764,6 +768,13 @@ export function sheetRecordEvents(meta: SheetMetadata, options: SheetRecordOptio
       } else if (depth === 1 && local === 'sheetFormatPr') {
         const format = sheetFormat(attrMap(names, values, count))
         if (Object.keys(format).length > 0) meta.format = format
+      } else if (depth === 2 && local === 'pageSetUpPr' && stack[1] === 'sheetPr') {
+        // Only the first of each counts, as the resident parser reads them.
+        if (fitToPage === null) { fitToPage = attrMap(names, values, count).fitToPage; (meta.page ??= {}).setup ??= pageSetupFrom({}, fitToPage) }
+      } else if (depth === 1 && local === 'pageSetup') {
+        if (!pageSetupSeen) { pageSetupSeen = true; (meta.page ??= {}).setup = pageSetupFrom(attrMap(names, values, count), fitToPage ?? undefined) }
+      } else if (depth === 1 && local === 'pageMargins') {
+        if (!meta.page?.margins) (meta.page ??= {}).margins = pageMarginsFrom(attrMap(names, values, count))
       } else if (depth === 1 && local === 'cols') {
         // columns are collected below
       } else if (depth === 2 && local === 'col' && stack[1] === 'cols') {

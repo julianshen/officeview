@@ -299,6 +299,7 @@ const messages: ViewerMessages = {
   'sheet.printHint': 'このスプレッドシートを印刷するには、ビューアー内で Ctrl/Cmd+P を押してください。',
   'sheet.printLargeFile': 'このファイルは大きすぎるため、セルも図形もここからは印刷できません。代わりに範囲を選択してコピーしてください。',
   'sheet.printChanged': '印刷の準備中にブックが変更されました。もう一度印刷してください。',
+  'sheet.printPreparing': '印刷するページを準備しています…',
   'sheet.printFailed': '印刷できません。もう一度お試しください。',
   'sheet.printOmitted': ({ name }) => `メモリが不足しているため、シート「${name}」は印刷されません。`,
   'sheet.printPictures': ({ name, n }, f) => `メモリが不足しているため、シート「${name}」の ${f.num(n)} 個の画像は印刷されません。`,

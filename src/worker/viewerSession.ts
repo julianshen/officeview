@@ -241,6 +241,8 @@ export interface SheetGeometry {
   defaultRowPt?: number
   /** Ruling S4-ROW-UNIFORM: rows not uniformly Calibri 11 regular; absent: unknown. */
   nonUniformFontRows?: readonly { start: number; end: number }[]
+  /** The sheet's authored print setup, when the source reports it (a paged sheet's arrives with its last rows). */
+  page?: SheetLayout['page']
 }
 /** Resident workbook source boundary. S1 swaps the implementation (paged
  * adapters, blob/page handles) without changing the session. */
@@ -3505,6 +3507,7 @@ export class DocumentSession {
       ...(geometry.frozen ? { frozen: { ...geometry.frozen } } : {}),
       ...(geometry.defaultRowPt !== undefined ? { defaultRowPt: geometry.defaultRowPt } : {}),
       ...(geometry.nonUniformFontRows ? { nonUniformFontRows: geometry.nonUniformFontRows.map(interval => ({ ...interval })) } : {}),
+      ...(geometry.page ? { page: { ...(geometry.page.setup ? { setup: { ...geometry.page.setup } } : {}), ...(geometry.page.margins ? { margins: { ...geometry.page.margins } } : {}) } } : {}),
     }
   }
   /** One bounded source read for the paged viewer (S5.4), owned by the sheet's

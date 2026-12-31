@@ -892,6 +892,8 @@ export interface SheetLayout {
   frozen?: { rows: number; cols: number; topRow?: number; leftCol?: number }
   /** Ruling S4-DEFAULT-ROW: the authored height (pt) of rows without `ht`, for the icon frame. */
   defaultRowPt?: number
+  /** The sheet's authored print setup (paper, orientation, scale, fit-to-page, margins): print pages follow it. */
+  page?: { setup?: import('../types').XlsxPageSetup; margins?: import('../types').XlsxPageMargins }
   /** Ruling S4-ROW-UNIFORM: rows whose cells are not all Calibri 11 regular (bottom-anchored icons withhold there);
    * absent: unknown, every bottom-anchored icon withholds. */
   nonUniformFontRows?: readonly { start: number; end: number }[]
