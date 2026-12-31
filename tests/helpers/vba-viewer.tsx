@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import { OfficeFile } from '../../src/components/OfficeFile'
 import { businessWorkbook } from './vba-workbook'
+import { literalBook } from './vba-literal'
 
 import { buildVbaCase, caseAction, VBA_CASES as baseline } from './vba-cases'
 import { browserInvoices, largeInvoices } from './vba-invoice-layout'
@@ -215,10 +216,10 @@ const selectedCells = buildVbaCase({
     'Range("D2").Value2 = WorksheetFunction.Sum(Selection)', 'End Sub'].join('\r\n'),
 })
 const allRowInvoices = [...largeInvoices, [1001,250]] as const
-const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders', 'selected-cells',
+const cases = [...ordinary, ...VBA_CASES.map(item => item.id), 'orders', 'arrange', 'labels', 'batch', 'table-ops', 'subtotal', 'criteria', 'dashboard', 'line-totals', 'order-counts', 'calculated-orders', 'multi-orders', 'invoice-orders', 'selected-cells', 'literal-precision',
   ...browserInvoices.map(scale => 'invoice-' + scale.join('-')),
   ...allRowInvoices.map(([size]) => 'invoice-all-' + size)]
-void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders(), selectedCells,
+void Promise.all([...ordinary.map(businessWorkbook), ...VBA_CASES.map(buildVbaCase), orders, rows, labels, batch, tableRows, subtotalTable, criteria, dashboard, lineTotals, orderCounts, calculatedOrders(), calculatedOrders(true), invoiceOrders(), selectedCells, literalBook(),
   ...browserInvoices.map(scale => invoiceOrders(scale)), ...allRowInvoices.map(scale => invoiceOrders(scale, false))]).then(async files => {
   const digests = new Map<string, string>()
   for (const [i, item] of VBA_CASES.entries()) {

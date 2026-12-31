@@ -37,6 +37,10 @@ in git history.
 
 - Added a replayable Excel control for filtered subtotals over calculated table columns.
 
+### Fixed
+
+- A confirmed direct Excel function call now uses the same 15 significant digits for numeric formula literals as a reviewed formula chain. Both actions refuse nonzero literals that would become zero. Cell references retain their stored precision.
+
 ## [0.15.0] - 2026-12-29
 
 ### Added
