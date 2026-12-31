@@ -12,7 +12,7 @@ it('keeps every benchmark source byte for byte in module Book', () => {
     const project = readProject(vbaProject(item.source, item.lines ? 2 : 1))
     if (project.protected) throw Error('protected')
     expect(project.modules.map(m => m.name)).toEqual(['ThisWorkbook', 'Sheet1', ...(item.lines ? ['Sheet2'] : []), 'Book', 'OvProbe'])
-    expect(project.modules.find(m => m.name === 'Book')!.text).toContain(item.source)
+    expect(project.modules.find(m => m.name === 'Book')!.text).toBe('Attribute VB_Name = "Book"\r\n' + item.source)
   }
 })
 
