@@ -3,6 +3,7 @@ import { resolveGeometry } from './geometry'
 import { paintGeometry } from './paint'
 import type { DrawingContent, DrawingContentShape, ContentPaintAssets } from './content'
 import type { XlsxChartModel } from '../xlsx/chartModel'
+import { drawn } from './drawnText'
 type XlsxChartPainter = (chart: XlsxChartModel, ctx: CanvasRenderingContext2D, width: number, height: number, familyCss?: (family: string) => string, chartContext?: import('../charts/context').ChartDocumentContext) => void
 /** Set by the lazy chart engine when it loads (src/charts). */
 let xlsxChartPainter: XlsxChartPainter | undefined
@@ -19,9 +20,10 @@ export function paintChartPlaceholder(chart: XlsxChartModel, ctx: CanvasRenderin
     for (const [i, f] of [0.45, 0.8, 0.6].entries()) ctx.fillRect(x + i * s / 3 + 1, y + s * (1 - f), s / 3 - 2, s * f)
     ctx.fillStyle = '#595959'; ctx.textAlign = 'center'; ctx.textBaseline = 'top'
     ctx.font = `bold 12px ${familyCss(chart.fontFamily)}`
-    ctx.fillText(chart.title ?? 'Chart', w / 2, h / 2, w - 8)
+    ctx.fillText(chart.title ?? drawn(l => l?.text('controls.chartOther') ?? 'Chart'), w / 2, h / 2, w - 8)
     ctx.font = `11px ${familyCss(chart.fontFamily)}`
-    ctx.fillText(chart.unsupported ?? 'Chart not loaded', w / 2, h / 2 + 16, w - 8)
+    const why = chart.unsupported
+    ctx.fillText(drawn(l => why ? l?.reason(why) ?? why : l?.text('controls.chartNotLoaded') ?? 'Chart not loaded'), w / 2, h / 2 + 16, w - 8)
   } finally { ctx.restore() }
 }
 export interface ContentPaintOptions<Paragraph, Text> {

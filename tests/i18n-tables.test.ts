@@ -49,6 +49,7 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
     for (const key of Object.keys(table).filter((k) => k in SAMPLES)) {
       const { raw, ...values } = SAMPLES[key as FnKeys] as Record<string, unknown>
       const s = text(table, tag, key)
+      if (tag === 'zh-TW' && key === 'pivot.monthInYear') continue // Excel names the month alone
       for (const v of Object.values(values).flat()) expect(s, key).toContain(String(v))
       if (raw && tag !== 'en-US') expect(s, key).not.toContain(raw)
     }
@@ -57,11 +58,11 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
 
 /** Words that a language writes as English does. */
 const SAME: Record<string, string[]> = {
-  'zh-CN': ['sheet.ruleOne'],
-  'zh-TW': ['sheet.ruleOne'],
-  ja: ['sheet.ok'],
-  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'show.trigger', 'show.link', 'show.timer'],
-  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne', 'pivot.formatGeneral'],
+  'zh-CN': ['sheet.ruleOne', 'pivot.quarterLabel'],
+  'zh-TW': ['sheet.ruleOne', 'pivot.quarterLabel', 'pivot.periodInYear', 'pivot.periodRange'],
+  ja: ['sheet.ok', 'pivot.quarterLabel'],
+  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'pivot.quarterLabel', 'pivot.monthInYear', 'show.trigger', 'show.link', 'show.timer'],
+  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne', 'pivot.formatGeneral', 'pivot.monthInYear'],
   ko: ['controls.chartValues'],
 }
 it('a complete table translates every message', () => {

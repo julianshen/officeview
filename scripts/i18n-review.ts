@@ -61,6 +61,10 @@ const VALUES = {
   'sheet.loadFailed': { detail: 'technical message' },
   'sheet.loadFailedStorage': { detail: 'technical message' },
   'pivot.failed': { detail: 'technical message' },
+  'pivot.dayInMonth': { month: 'MAR', d: 5 },
+  'pivot.monthInYear': { month: 'MAR', y: '2024' },
+  'pivot.periodInYear': { y: '2024', period: 'MAR' },
+  'pivot.periodRange': { from: 'MAR', to: 'MAY' },
 } satisfies { [K in FnKeys]?: (typeof SAMPLES)[K] }
 
 type Technical = { [K in FnKeys]: 'raw' extends keyof (typeof SAMPLES)[K] ? K : never }[FnKeys] | 'errors.open' | 'sheet.failed' | 'sheet.notice' | 'sheet.ruleAll' | 'pivot.failed' | 'controls.chartWhyOther'
@@ -71,6 +75,17 @@ const MEANING: Record<Technical, string> = {
   'show.mediaRefused': 'The browser did not play this audio or video. The show continues.',
   'show.mediaCodec': 'The browser cannot play audio or video in this format.',
   'show.mediaError': 'An error occurred while playing audio or video. The show continues.',
+  'show.noteTransition': 'A transition is shown differently than in PowerPoint.',
+  'show.noteEffect': 'An animation is shown differently than in PowerPoint.',
+  'show.noteStatic': 'Slides are shown without animations and transitions.',
+  'show.noteMemory': 'There is not enough graphics memory. Part of the show has lower quality or is simplified.',
+  'show.noteEquation': 'An equation is shown as the picture saved in the file.',
+  'show.noteLink': 'A link cannot be opened during the show.',
+  'show.noteMedia': 'An audio or a video is not played, or differently than in PowerPoint.',
+  'show.noteSettings': 'A slide show setting of this file is not applied.',
+  'show.noteNotes': 'The speaker notes are too long and are not shown completely.',
+  'show.notePaint': 'Part of the display could not be drawn.',
+  'show.noteOther': 'Part of the show is different than in PowerPoint.',
   'errors.notOffice': 'This file could not be opened. It may not be an Office file, may have a password, or may be damaged.',
   'errors.damaged': 'This file could not be opened because it is damaged or incomplete.',
   'errors.tooLarge': 'This file is too large or too complex to open.',

@@ -71,8 +71,7 @@ export interface OfficeDocProps {
    * The language of the viewer's own text, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-CN',
    * 'zh-TW', 'zh-HK', 'ja', 'ko', 'de' or 'es'. A nearby tag uses the closest of these; any other uses American
    * English, with one console warning. The document's content and the numbers and dates in cells do not change. In
-   * English in every language: the panel that runs macros, and the card painted where a chart cannot be drawn. A running
-   * slideshow keeps the language it started in. The language loads on demand: until it is ready the toolbar's place stays empty, for
+   * English in every language: the panel that runs macros. A running slideshow keeps the language it started in. The language loads on demand: until it is ready the toolbar's place stays empty, for
    * at most 3 seconds.
    */
   locale?: string
@@ -386,7 +385,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
   const hostRef = useRef<HTMLDivElement>(null)
   const epoch = useRef<AbortController>(null)
   const gen = useRef(0)
-  const [notice, setNotice] = useState(''), showFailed = notice == core['core.showFailed']
+  const [notice, setNotice] = useState(''), showFailed = (['core.showFailed', 'core.showNoMemory'] as const).find((id) => core[id] == notice)
   useLayoutEffect(() => {
     const c = epoch.current = new AbortController()
     gen.current++
@@ -1075,7 +1074,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       {/* The spine's slot lies over the pages' own rows: the pages container stays the wrapper's direct child (the
           slide show and hosts find it there); the wrapper's left padding is the docked spine's room. */}
       {showToolbar && <div ref={setSpineSlot} data-testid="officeview-spine-slot" style={{ display: 'flex', position: 'absolute', left: 0, top: paneBox.top, height: paneBox.height, width: spine.shown ? SPINE_WIDTH : 0 }} />}
-      {notice && <div role="alert" data-officeview-notice="" lang={showFailed ? text?.tag : undefined} style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{showFailed ? say(text, core)('core.showFailed') : notice}</div>}
+      {notice && <div role="alert" data-officeview-notice="" lang={showFailed ? text?.tag : undefined} style={{ marginLeft: over }} className={`ov:shrink-0 ov:bg-chrome ov:text-text ov:text-sm ov:error-bar ov:border-t ov:border-border ov:pl-4 ov:pr-3 ov:py-1.5`}>{showFailed ? say(text, core)(showFailed) : notice}</div>}
       {/* The desk band the dock floats over: it takes the pages' backdrop, so the dock never covers a page. */}
       {showToolbar && <div ref={setStatusSlot} data-testid="officeview-status-slot" className="ov:relative ov:shrink-0" style={{ marginLeft: over, height: PAGED_BAND_HEIGHT[wide ? 'pill' : 'line'], background: background ?? 'var(--ov-color-backdrop)' }} />}
       <div ref={hostRef} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />

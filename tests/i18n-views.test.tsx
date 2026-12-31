@@ -480,12 +480,13 @@ describe('streamed pages', () => {
     ui.rerender(at(doc, EN))
     expect(ui.container.querySelector('[lang]')).toBeNull()
   })
-  it('a show stopped by its own memory limit is told in English, and marked as English', async () => {
+  it('a show stopped by its own memory limit is told in the language', async () => {
     const why = 'The slideshow workspace cannot hold the output surface'
     vi.spyOn(remoteShowLoader, 'load').mockResolvedValue({ runRemoteShow: async () => { throw new SlideShowError('load-failed', why) } } as never)
     const ui = render(at(session().doc, GERMAN))
     press(ui, 'present')
-    expect((await ui.findByText(why)).getAttribute('lang')).toBe('en')
+    expect((await ui.findByText(de['core.showNoMemory'])).getAttribute('lang')).toBe('de')
+    expect(ui.queryByText(why)).toBeNull()
   })
   it('a streamed sheet\'s own notices are marked', async () => {
     const layout = {

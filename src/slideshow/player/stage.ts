@@ -57,6 +57,7 @@ import { renderStateAt, type BaseGeometry } from '../engine/behaviours'
 import type { SlideCursor, SlideTimeline } from '../engine/steps'
 import { createBackendManager, createLivePainter, type BackendManager } from '../render/backend'
 import { paintDirect } from '../render/direct'
+import type { DrawnWords } from '../../drawing/drawnText'
 import type { PlanLayer, RenderPlan } from '../render/plan'
 import { imageDrawSize, rasteriseSvg } from '../render/svg-raster'
 import { imageIndices, paintedBounds, slideSize, textFilter, textRangeBox, underlayOf } from '../render/scene'
@@ -97,6 +98,8 @@ export interface StageDeps {
   /** Reduced motion is in force (spec 4.5, after `slideShowMotion`). */
   reduced: boolean
   watermark?: WatermarkOptions
+  /** The show's language, for the card of a chart that cannot be drawn. */
+  words?: DrawnWords
   /** Start on the Canvas 2D compositor (tests, the forced path). */
   force?: 'canvas2d'
   /** Monotonic ms (`performance.now`) for the context-restore deadline. */
@@ -210,6 +213,7 @@ export interface StagePreview {
   images: ReadonlyArray<CanvasImageSource | undefined>
   resolveFont(family: string): string
   builds: ShowSlide['builds']
+  words?: DrawnWords
 }
 
 export interface StageInspection {
@@ -438,7 +442,7 @@ export function createStage(deps: StageDeps): Stage {
     schedule: deps.schedule,
     paintLive: createLivePainter(terminal, () => current && {
       slide: current.slide, state: liveState,
-      assets: { images: current.images, resolveFont, sink, builds: current.meta.builds, ...(deps.watermark ? { watermark: deps.watermark } : {}) },
+      assets: { images: current.images, resolveFont, sink, builds: current.meta.builds, ...(deps.words ? { words: deps.words } : {}), ...(deps.watermark ? { watermark: deps.watermark } : {}) },
     }),
     rebuildLayers: async (c) => {
       // A backend switch: every recorded handle belonged to the old backend, which released its leases.
@@ -515,7 +519,7 @@ export function createStage(deps: StageDeps): Stage {
   function rasterOne(p: Prepared, layer: PlanLayer, scale: number, owner: AllocationOwner, c: Compositor): LayerHandle | undefined {
     const r = rasterPreparedLayer(p, layer, {
       scale, images: p.images, resolveFont, canvas: factory, workspace: asWorkspace(owner),
-      maxTextureSize: c.maxTextureSize, sink, ...(deps.watermark ? { watermark: deps.watermark } : {}),
+      maxTextureSize: c.maxTextureSize, sink, ...(deps.words ? { words: deps.words } : {}), ...(deps.watermark ? { watermark: deps.watermark } : {}),
     })
     if ('refused' in r) {
       if (r.refused === 'empty') return undefined
@@ -889,7 +893,7 @@ export function createStage(deps: StageDeps): Stage {
       canvas = factory(cw, ch) as HTMLCanvasElement
       const ctx = canvas.getContext('2d')
       if (!ctx) { l.release(); return undefined }
-      paintDirect(ctx, p.slide, state, { images: p.images, resolveFont, scale, scratch: terminal.scratch, sink, builds: p.meta.builds })
+      paintDirect(ctx, p.slide, state, { images: p.images, resolveFont, scale, scratch: terminal.scratch, sink, builds: p.meta.builds, ...(deps.words ? { words: deps.words } : {}) })
     } catch (e) {
       l.release()
       throw e
@@ -998,7 +1002,7 @@ export function createStage(deps: StageDeps): Stage {
     ctx.translate(v.matrix[4], v.matrix[5])
     try {
       paintDirect(ctx, p.slide, state, {
-        images: p.images, resolveFont, scale: v.scale, scratch: terminal.scratch, sink, builds: p.meta.builds,
+        images: p.images, resolveFont, scale: v.scale, scratch: terminal.scratch, sink, builds: p.meta.builds, ...(deps.words ? { words: deps.words } : {}),
         ...(deps.watermark ? { watermark: deps.watermark } : {}),
       })
     } catch (e) {
@@ -1210,7 +1214,7 @@ export function createStage(deps: StageDeps): Stage {
       const p = current?.index === index ? current : prepared.get(index)
       if (!p || p.dead || disposed) return undefined
       // A settled checkpoint reads the same at any time; the grid's static state has no cursor.
-      return { slide: p.slide, state: stateOf(p, cursor, 0, timeline), images: p.images, resolveFont, builds: p.meta.builds }
+      return { slide: p.slide, state: stateOf(p, cursor, 0, timeline), images: p.images, resolveFont, builds: p.meta.builds, ...(deps.words ? { words: deps.words } : {}) }
     },
 
     frame(cursor, t) {

@@ -116,7 +116,8 @@ export function cfText(t: T<typeof sheet>, facts: CfFacts): string {
 /** A sentence of the engine about memory that ran out. */
 export const memoryNotice = (message: string): SheetNotice => messageNotice(message, 'resource-limit')
 /** What is painted on the sheet in place of cells. */
-export const paintWords = (t: T<typeof sheet>): ViewportWords => ({
+export const paintWords = (t: T<typeof sheet>, source?: TextSource): ViewportWords => ({
+  ...(source?.drawn ? { drawn: source.drawn(source.over) } : {}),
   loading: t('sheet.loadingCells'), coarse: t('sheet.paintZoomIn'), noLayout: t('sheet.paintNoLayout'), failed: t('sheet.paintFailed'),
   memory: (message) => memoryNotice(message).line(t),
 })

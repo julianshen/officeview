@@ -11,4 +11,5 @@ export const core = {
   'core.tooLarge': ({ name }: { name: string }) => `Sheet "${name}" is too large for a static image.`,
   'core.tooLargeWhy': 'This sheet is too large to export as one image.',
   'core.tooLargeFix': 'Choose a range or print selected pages.',
+  'core.showNoMemory': 'The slideshow workspace cannot hold the output surface',
 }

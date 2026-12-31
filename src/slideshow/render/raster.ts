@@ -3,6 +3,7 @@
  * 2-D bitmap, charged to the workspace before anything is allocated.
  */
 import type { ContentPaintAssets } from '../../drawing/content'
+import { drawnIn, type DrawnWords } from '../../drawing/drawnText'
 import { paintScene } from '../../drawing/scene-paint'
 import type { FontResolver } from '../../core/fonts/register'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../../core/watermark'
@@ -24,6 +25,8 @@ export interface RasterContext {
   /** Additive to the brief: where reduced-scale and refusal diagnostics go. */
   sink?: DiagnosticSink
   contentAssets?: ContentPaintAssets
+  /** The show's language, for the card of a chart that cannot be drawn. */
+  words?: DrawnWords
 }
 
 /** A painted layer and the lease that charges its bitmap; the caller hands the lease to `Compositor.upload` or releases it. */
@@ -110,7 +113,7 @@ export function rasterLayer(layer: PlanLayer, slide: PptxSlide, ctx: RasterConte
       c2d.fillRect(0, 0, slideW, slideH)
       // The plan put the underlay at the head of this run's nodes.
     }
-    paintScene(layer.nodes, c2d, options)
+    drawnIn(ctx.words, () => paintScene(layer.nodes, c2d, options))
   }
   return { canvas, bounds: { x: px.x0 / scale, y: px.y0 / scale, w: px.w / scale, h: px.h / scale }, scale, bytes, lease }
 }

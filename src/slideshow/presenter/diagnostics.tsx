@@ -67,15 +67,35 @@ const PLAIN = new Map((['show.popupBlocked', 'show.fullscreenRefused', 'show.per
 /** The same, for the codes whose sentences carry details. */
 const WITH_DETAIL = new Map([['presenter-window-failed', 'show.windowFailed'], ['media-autoplay', 'show.mediaRefused'], ['media-codec', 'show.mediaCodec'], ['media-error', 'show.mediaError']] as const)
 
-/** What the panel says of a diagnostic. One about how an effect is drawn keeps its English sentence, under a translated heading. */
-function described({ code, message, slideIndex }: SlideShowDiagnostic, { t }: ShowWords): { text: string; english: boolean } {
-  const plain = PLAIN.get(message), detailed = WITH_DETAIL.get(code as 'media-error')
-  const text = plain ? t(plain) : detailed ? t(detailed, { raw: message }) : message
-  return slideIndex === undefined ? { text, english: !plain && !detailed } : { text: t('show.slideNote', { n: slideIndex + 1, text }), english: false }
+/**
+ * What every other note comes down to for a presenter, by its code; the first that fits is taken. In English a note is
+ * the show's own sentence, with the effect and its reason; the host gets that one in every language (`onDiagnostic`).
+ */
+const ABOUT = [
+  [/^(math-|equation)/, 'show.noteEquation'],
+  [/^(media-|transition-sound$)/, 'show.noteMedia'],
+  [/^link-/, 'show.noteLink'],
+  [/^notes-/, 'show.noteNotes'],
+  [/^(slide-size|browse|custom-show|slide-range|show-properties|kiosk-restart)$/, 'show.noteSettings'],
+  [/^(no-package|package-reopen|slide-refused|slide-root|timing-limit|metadata-limit|ladder-terminal|plan-stage-pressure)$/, 'show.noteStatic'],
+  [/^(ladder-|layer-|reraster-|image-|scratch-|compositor-|workspace$|backend-|context-|resize-|show-budget$|preview-|presenter-(surface|thumbnail)|transition-(workspace|shader))|^text-build-whole$/, 'show.noteMemory'],
+  [/^(paint-failed|presenter-|underlay$)/, 'show.notePaint'],
+  [/^(transition-|morph-)/, 'show.noteTransition'],
+  [/^(timing-|motion-|master-|unresolved-|preset-|behaviour-|anim-|text-build-|mask-|step-|trigger-|show-track-)/, 'show.noteEffect'],
+  [/(?:)/, 'show.noteOther'],
+] as const satisfies ReadonlyArray<readonly [RegExp, keyof typeof show]>
+
+/** What the panel says of a diagnostic. */
+export function described({ code, message, slideIndex }: SlideShowDiagnostic, { t }: ShowWords): string {
+  const plain = PLAIN.get(message)
+  const text = plain ? t(plain) : t(WITH_DETAIL.get(code as 'media-error') ?? ABOUT.find(([of]) => of.test(code))![1], { raw: message })
+  return slideIndex === undefined ? text : t('show.slideNote', { n: slideIndex + 1, text })
 }
 
 export function DiagnosticsPanel({ list, words = showWords() }: { list: readonly SlideShowDiagnostic[]; words?: ShowWords }): ReactElement {
   const { t, tag } = words
+  // Several notes can read the same once they are worded; one is enough.
+  const said = (items: readonly SlideShowDiagnostic[]) => { const lines = items.map((d) => described(d, words)); return tag ? [...new Set(lines)] : lines }
   return (
     <details data-officeview-presenter-diagnostics="" lang={tag}>
       <summary>{t('show.effectNotes', { n: list.length })}</summary>
@@ -87,7 +107,7 @@ export function DiagnosticsPanel({ list, words = showWords() }: { list: readonly
           <section key={kind} data-kind={kind} aria-label={t(title)}>
             <h3>{t(title)}</h3>
             <ul>
-              {items.map((d, i) => { const { text, english } = described(d, words); return <li key={i} lang={english ? tag && 'en' : undefined}>{text}</li> })}
+              {said(items).map((text, i) => <li key={i}>{text}</li>)}
             </ul>
           </section>
         )

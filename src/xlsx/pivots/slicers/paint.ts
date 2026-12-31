@@ -12,8 +12,10 @@
  * surface (Review Focus 4). A non-axis-aligned transform draws unsnapped.
  *
  * View-only: no hover state, no header buttons (multi-select, clear filter).
- * Timeline labels use the workbook-language table resolved with the saved control.
+ * Timeline labels are in the viewer's language when the host set one, as Excel writes them in its own. Otherwise they
+ * use the workbook-language table resolved with the saved control.
  */
+import { drawn, type DrawnWords } from '../../../drawing/drawnText'
 import { parseThemeContext } from '../../../drawing/style'
 import type { Box, SlicerAppearance, SlicerItemState, SlicerModel, TimelineAppearance, TimelineLabelLocale, TimelineLevel, TimelineModel, XlsxControlContent } from './model'
 import { slicerAppearance, timelineAppearance } from './style'
@@ -99,7 +101,35 @@ export function slicerLayout(m: SlicerModel, box: Box, scale: number): SlicerLay
 // ---------------------------------------------------------------- timeline layout
 
 const DAY = 86_400_000
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+type Say = (id: string, args?: Record<string, unknown>) => string
+/** The labels without a language from the host, per workbook language: Excel's own, measured. The English equals `pivot.*`. */
+const LABELS: Record<TimelineLabelLocale, Record<string, string | ((a: never) => string)>> = {
+  'en-US': {
+    'pivot.allPeriods': 'All Periods', 'pivot.labelYears': 'YEARS', 'pivot.labelQuarters': 'QUARTERS', 'pivot.labelMonths': 'MONTHS', 'pivot.labelDays': 'DAYS',
+    'pivot.monthLabels': 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC',
+    'pivot.quarterLabel': ({ q }: { q: number }) => `Q${q}`,
+    'pivot.dayInMonth': ({ month, d }: { month: string; d: number }) => `${month} ${d}`,
+    'pivot.monthInYear': ({ month, y }: { month: string; y: string }) => `${month} ${y}`,
+    'pivot.periodInYear': ({ y, period }: { y: string; period: string }) => `${y} ${period}`,
+    'pivot.periodRange': ({ from, to }: { from: string; to: string }) => `${from} - ${to}`,
+  },
+  'zh-TW': {
+    'pivot.allPeriods': '所有週期', 'pivot.labelYears': '年', 'pivot.labelQuarters': '季', 'pivot.labelMonths': '月', 'pivot.labelDays': '天',
+    'pivot.monthLabels': '1月 2月 3月 4月 5月 6月 7月 8月 9月 10月 11月 12月',
+    'pivot.dayInMonth': ({ month, d }: { month: string; d: number }) => `${month}${d}日`,
+    'pivot.monthInYear': ({ month }: { month: string }) => month,
+  },
+}
+function sayIn(m: TimelineModel, words?: DrawnWords): Say {
+  const own = LABELS[words?.tag ? 'en-US' : m.labelLocale ?? 'en-US']
+  return (id, args) => {
+    const text = own[id] ?? LABELS['en-US'][id]!
+    return words?.text(id, args) ?? (typeof text === 'string' ? text : text(args as never))
+  }
+}
+const LEVEL_LABELS: Record<TimelineLevel, string> = { years: 'pivot.labelYears', quarters: 'pivot.labelQuarters', months: 'pivot.labelMonths', days: 'pivot.labelDays' }
+const monthName = (say: Say, m: number): string => say('pivot.monthLabels').split(' ')[m] ?? String(m + 1)
+const quarterName = (say: Say, m: number): string => say('pivot.quarterLabel', { q: Math.floor(m / 3) + 1 })
 const ymd = (t: number) => { const d = new Date(t); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() } }
 /** The start of the period containing `t`. */
 function periodStart(level: TimelineLevel, t: number): number {
@@ -117,26 +147,27 @@ function periodAt(level: TimelineLevel, origin: number, index: number): number {
   const { y, m } = ymd(origin)
   return level === 'years' ? Date.UTC(y + index, 0, 1) : Date.UTC(y, m + index * (level === 'quarters' ? 3 : 1), 1)
 }
-function periodLabel(level: TimelineLevel, t: number, locale: TimelineLabelLocale): string {
+function periodLabel(level: TimelineLevel, t: number, say: Say): string {
   const { y, m, d } = ymd(t)
-  return level === 'years' ? String(y) : level === 'quarters' ? `Q${Math.floor(m / 3) + 1}` : level === 'months' ? locale === 'zh-TW' ? `${m + 1}月` : MONTHS[m]! : String(d)
+  return level === 'years' ? String(y) : level === 'quarters' ? quarterName(say, m) : level === 'months' ? monthName(say, m) : String(d)
 }
 /** The label of the row above the periods where it changes: the year, or the month and year for days. */
-function groupLabel(level: TimelineLevel, t: number, locale: TimelineLabelLocale): string | undefined {
+function groupLabel(level: TimelineLevel, t: number, say: Say): string | undefined {
   const { y, m } = ymd(t)
-  return level === 'years' ? undefined : level === 'days' ? locale === 'zh-TW' ? `${m + 1}月` : `${MONTHS[m]} ${y}` : String(y)
+  return level === 'years' ? undefined : level === 'days' ? say('pivot.monthInYear', { month: monthName(say, m), y: String(y) }) : String(y)
 }
 /** A date in the selection label, without its year. */
-function formatPeriod(level: TimelineLevel, t: number, locale: TimelineLabelLocale): string {
-  const { y, m, d } = ymd(t)
-  return level === 'years' ? String(y) : level === 'quarters' ? `Q${Math.floor(m / 3) + 1}` : level === 'months' ? locale === 'zh-TW' ? `${m + 1}月` : MONTHS[m]! : locale === 'zh-TW' ? `${m + 1}月${d}日` : `${MONTHS[m]} ${d}`
+function formatPeriod(level: TimelineLevel, t: number, say: Say): string {
+  const { m, d } = ymd(t)
+  return level === 'days' ? say('pivot.dayInMonth', { month: monthName(say, m), d }) : periodLabel(level, t, say)
 }
 /** Excel's selection label, year first ("2024 3月 - 5月" in the zh-TW capture → "2024 MAR - MAY"). */
-function selectionText(level: TimelineLevel, start: number, end: number, locale: TimelineLabelLocale): string {
-  const a = ymd(start).y, b = ymd(end).y, single = periodStart(level, start) === periodStart(level, end)
-  if (level === 'years') return single ? String(a) : `${a} - ${b}`
-  if (single) return `${a} ${formatPeriod(level, start, locale)}`
-  return a === b ? `${a} ${formatPeriod(level, start, locale)} - ${formatPeriod(level, end, locale)}` : `${a} ${formatPeriod(level, start, locale)} - ${b} ${formatPeriod(level, end, locale)}`
+function selectionText(level: TimelineLevel, start: number, end: number, say: Say): string {
+  const a = String(ymd(start).y), b = String(ymd(end).y), single = periodStart(level, start) === periodStart(level, end)
+  const range = (from: string, to: string) => say('pivot.periodRange', { from, to }), within = (y: string, period: string) => say('pivot.periodInYear', { y, period })
+  if (level === 'years') return single ? a : range(a, b)
+  const from = formatPeriod(level, start, say), to = formatPeriod(level, end, say)
+  return single ? within(a, from) : a === b ? within(a, range(from, to)) : range(within(a, from), within(b, to))
 }
 
 export interface TimelinePeriod { index: number; start: number; x: number; width: number; selected: boolean; label: string; group?: string }
@@ -159,9 +190,10 @@ export interface TimelineLayout {
   thumb?: Box
 }
 
-export function timelineLayout(m: TimelineModel, box: Box, scale: number): TimelineLayout {
+/** `words` is the language the host set, if any. */
+export function timelineLayout(m: TimelineModel, box: Box, scale: number, words?: DrawnWords): TimelineLayout {
   const s = scale, P = TIMELINE_PT, show = m.show ?? { header: true, selectionLabel: true, timeLevel: true, scrollbar: true }
-  const locale = m.labelLocale ?? 'en-US'
+  const say = sayIn(m, words)
   const bar = { x: box.x + P.barLeft * s, y: box.y + P.barTop * s, width: Math.max(0, box.width - (P.barLeft + P.barRight) * s), height: P.barHeight * s }
   const pitch = TIMELINE_PERIOD_PT[m.level] * s
   const origin = periodStart(m.level, m.range.start)
@@ -176,23 +208,19 @@ export function timelineLayout(m: TimelineModel, box: Box, scale: number): Timel
     const index = first + k, start = periodAt(m.level, origin, index), end = periodAt(m.level, origin, index + 1)
     const selected = !sel || (start <= sel.end && end > sel.start)
     const previous = k === 0 ? undefined : periodAt(m.level, origin, index - 1)
-    const group = groupLabel(m.level, start, locale)
-    periods.push({ index, start, x: bar.x + k * pitch, width: pitch, selected, label: periodLabel(m.level, start, locale), ...(group !== undefined && (previous === undefined || groupLabel(m.level, previous, locale) !== group) ? { group } : {}) })
+    const group = groupLabel(m.level, start, say)
+    periods.push({ index, start, x: bar.x + k * pitch, width: pitch, selected, label: periodLabel(m.level, start, say), ...(group !== undefined && (previous === undefined || groupLabel(m.level, previous, say) !== group) ? { group } : {}) })
   }
   // No selection handles (Ruling AK): Excel draws none in a static capture, with or without a selection
   // (refs/timeline-*.png, refs/measure-timeline-selection.png).
   const track = show.scrollbar ? { x: bar.x, y: bar.y + bar.height + P.trackGap * s, width: bar.width, height: P.trackHeight * s } : undefined
   const fraction = inView / total
   const thumb = track && fraction < 1 ? { x: bar.x + bar.width * first / total, y: track.y - s, width: Math.max(2 * s, bar.width * fraction), height: P.thumbHeight * s } : undefined
-  const label = sel ? selectionText(m.level, sel.start, sel.end, locale) : locale === 'zh-TW' ? '所有週期' : 'All Periods'
-  const levelLabels: Record<TimelineLevel, Record<TimelineLabelLocale, string>> = {
-    years: { 'en-US': 'YEARS', 'zh-TW': '年' }, quarters: { 'en-US': 'QUARTERS', 'zh-TW': '季' },
-    months: { 'en-US': 'MONTHS', 'zh-TW': '月' }, days: { 'en-US': 'DAYS', 'zh-TW': '天' },
-  }
+  const label = sel ? selectionText(m.level, sel.start, sel.end, say) : say('pivot.allPeriods')
   return {
     ...(show.header ? { separatorY: box.y + P.separator * s, caption: { x: box.x + P.captionX * s, baseline: box.y + P.captionBaseline * s } } : {}),
     ...(show.selectionLabel ? { selectionLabel: { x: box.x + P.labelX * s, baseline: box.y + P.selectionBaseline * s, text: label } } : {}),
-    ...(show.timeLevel ? { level: { right: box.x + box.width - P.levelRight * s, baseline: box.y + P.selectionBaseline * s, text: levelLabels[m.level][locale] } } : {}),
+    ...(show.timeLevel ? { level: { right: box.x + box.width - P.levelRight * s, baseline: box.y + P.selectionBaseline * s, text: say(LEVEL_LABELS[m.level]) } } : {}),
     yearBaseline: box.y + P.yearBaseline * s,
     periodBaseline: box.y + P.periodBaseline * s,
     bar, pitch, total, first, periods,
@@ -307,7 +335,7 @@ export function paintSlicer(ctx: CanvasRenderingContext2D, m: SlicerModel, box: 
 
 export function paintTimeline(ctx: CanvasRenderingContext2D, m: TimelineModel, box: Box, scale: number, familyCss: (family: string) => string = JSON.stringify): void {
   if (![box.x, box.y, box.width, box.height, scale, m.range.start, m.range.end].every(Number.isFinite) || box.width <= 0 || box.height <= 0 || scale <= 0) return
-  const a = m.appearance ?? fallbackTimeline(m), layout = timelineLayout(m, box, scale), P = TIMELINE_PT
+  const a = m.appearance ?? fallbackTimeline(m), layout = drawn(words => timelineLayout(m, box, scale, words)), P = TIMELINE_PT
   const d = deviceOf(ctx)
   ctx.save()
   try {

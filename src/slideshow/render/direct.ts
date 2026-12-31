@@ -8,6 +8,7 @@
  * step, and colour changes need a re-raster this path does not do.
  */
 import type { ContentPaintAssets } from '../../drawing/content'
+import { drawnIn, type DrawnWords } from '../../drawing/drawnText'
 import { paintScene } from '../../drawing/scene-paint'
 import type { FontResolver } from '../../core/fonts/register'
 import { paintWatermark, type ResolvedWatermark, type WatermarkOptions } from '../../core/watermark'
@@ -30,6 +31,8 @@ export interface DirectAssets {
   /** Additive to the brief: the slide's build records. Absent, paragraph ranges are read back from the state's `sp:<id>/p:<st>-<end>` keys. */
   builds?: readonly BuildOwnership[]
   contentAssets?: ContentPaintAssets
+  /** The show's language, for the card of a chart that cannot be drawn. */
+  words?: DrawnWords
 }
 
 const RANGE_KEY = /^sp:([^#/]+)\/p:(\d+)-(\d+)$/
@@ -109,7 +112,7 @@ export function paintDirect(ctx: CanvasRenderingContext2D, slide: PptxSlide, sta
     ctx.scale(assets.scale, assets.scale)
     ctx.fillStyle = slide.background ?? '#ffffff'
     ctx.fillRect(0, 0, w, h)
-    for (const layer of plan.layers) paint(layer)
+    drawnIn(assets.words, () => { for (const layer of plan.layers) paint(layer) })
     // Always last, outside every target's transform.
     if (assets.watermark) paintWatermark(ctx, { widthPx: w, heightPx: h, background: slide.background }, assets.watermark)
   } finally {
