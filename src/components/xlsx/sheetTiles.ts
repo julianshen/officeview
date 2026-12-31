@@ -16,6 +16,7 @@ import type { RenderSheetAssets } from '../../xlsx/render'
 import type { TextShaper } from '../../core/shaping/types'
 import type { SparklineViewState } from '../../xlsx/view/renderViewport'
 import { renderSheetViewport } from '../../xlsx/view/renderViewport'
+import { drawnIn, drawnKey } from '../../drawing/drawnText'
 import { paintNoticeText, VIEWPORT_WORDS, type ViewportWords } from '../../xlsx/view/viewportWords'
 import { paintWatermark, type ResolvedWatermark } from '../../core/watermark'
 import type { StreamTileSource } from './streamTiles'
@@ -34,6 +35,8 @@ export interface CanvasTile extends TileSurface {
   cost?: { records: number; gridlines: number; resourceNotice?: string }
   /** The "zoom in" notice painted on it: a tile that shows an older one is painted again. */
   coarseNotice?: string
+  /** The interface text in its drawings, and how it read when painted. */
+  drawn?: { said: ReturnType<typeof drawnIn>; key: string }
 }
 export interface SheetFrame {
   paletteKey: string
@@ -327,7 +330,7 @@ export class SheetTileRenderer {
     const cost = cached?.cost, coarseNotice = (frame.words ?? VIEWPORT_WORDS).coarse
     // A cached tile counts its detail work against this frame; one that no longer
     // fits is repainted against what is left (coarse past the budget).
-    if (cached && cost && (cached.coarseNotice === undefined || cached.coarseNotice === coarseNotice) && cost.records <= budget.records && cost.gridlines <= budget.gridlines) {
+    if (cached && cost && (cached.coarseNotice === undefined || cached.coarseNotice === coarseNotice) && (!cached.drawn || cached.drawn.key === drawnKey(cached.drawn.said, frame.words?.drawn)) && cost.records <= budget.records && cost.gridlines <= budget.gridlines) {
       budget.records -= cost.records
       budget.gridlines -= cost.gridlines
       if (visible) this.stats.tileHits++
@@ -379,13 +382,14 @@ export class SheetTileRenderer {
           plan = { kind: 'coarse', diagnostics: [], groups: [{ groupId: 'frame-budget', bounds: box, slots: { start: 0, end: 0 }, cols: { c0: 0, c1: 0 } }], extent: frame.extent, work: { ...plan.work, records: 0, gridlines: 0 } }
         } else { budget.records -= plan.work.records; budget.gridlines -= plan.work.gridlines }
       }
-      let result: ReturnType<typeof renderSheetViewport>
+      let result!: ReturnType<typeof renderSheetViewport>
       try {
-        result = renderSheetViewport(frame.sheet, ctx, frame.geometry, viewport, frame.assets, {
+        const said = drawnIn(frame.words?.drawn, () => { result = renderSheetViewport(frame.sheet, ctx, frame.geometry, viewport, frame.assets, {
           sparklineViews: frame.sparklineViews,
           colors: frame.colors, ...(frame.words ? { words: frame.words } : {}), preparedPlan: plan, profile: this.profile, owner: frame.identity, cache: frame.layoutCache, merges: frame.merges, frameBudget: budget,
           ...(admission ? { layoutAdmission: admission } : {}), ...(frame.layoutHost ? { layoutHost: frame.layoutHost } : {}), ...(frame.shaper ? { shaper: frame.shaper } : {}),
-        })
+        }) })
+        if (said.length) surface.drawn = { said, key: drawnKey(said, frame.words?.drawn) }
       } catch (error) {
         // Text shaping on this tile's context was not admitted: the declared
         // coarse resource outcome (no further text is shaped for it).

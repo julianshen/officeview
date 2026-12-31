@@ -92,4 +92,5 @@ export const controls = {
   'controls.chartWhyOther': ({ detail }: { detail: string }) => detail,
   'controls.chartsNotListed': ({ n }: { n: number }) => `${n} more ${n === 1 ? 'chart' : 'charts'} not listed.`,
   'controls.chartsNoMemory': 'Chart descriptions for this page could not be kept in memory.',
+  'controls.chartNotLoaded': 'Chart not loaded',
 }

@@ -1,3 +1,4 @@
+import { drawnWords, warnOnce } from '../drawing/drawnText'
 import { documentNotices, type AnyDoc } from '../components/loadOfficeSource'
 import { codeText } from './codes'
 import { errors } from './en/errors'
@@ -31,13 +32,6 @@ const TABLES: Record<Locale, () => Promise<Table>> = {
   es: async () => (await import('./locales/es')).default,
 }
 
-const warned = new Set<string>()
-/** A file and its viewer each load the language, so what is wrong with it is said once. */
-function warnOnce(message: string, ...details: unknown[]): void {
-  if (warned.has(message)) return
-  warned.add(message)
-  console.warn(message, ...details)
-}
 function supported(tag: string): Locale {
   const found = resolveLocale(tag)
   if (!found) warnOnce(`[officeview] no translation for locale "${tag}"; the interface uses American English`)
@@ -63,8 +57,12 @@ function ownText(e: unknown): TextRef | undefined {
   return typeof ref?.id === 'string' && Object.keys(errors).includes(ref.id) ? ref as TextRef : undefined
 }
 
+/** The rules that recognise why a chart is a card. They sit with the viewer's controls, which every viewer loads anyway. */
+const chartRules = () => import('../components/viewerControls').catch((e: unknown) => warnOnce('[officeview] the reasons for undrawn charts could not be loaded', e))
+
 const loaded = (source: TextSource): Loaded => ({
   ...source,
+  drawn: (over) => drawnWords(source, over),
   error(e, over) {
     const message = e instanceof Error ? e.message : String(e)
     const ref = ownText(e) ?? codeText(e, message) ?? mainErrorText(message) ?? { id: 'errors.open', args: { detail: message } }
@@ -80,6 +78,6 @@ export const english = loaded(EN)
 export async function load(locale?: string): Promise<Loaded | undefined> {
   if (!locale) return english
   const tag = supported(locale)
-  const table = await TABLES[tag]().catch((e: unknown) => warnOnce(`[officeview] the text for "${tag}" could not be loaded; the interface uses American English`, e))
+  const [table] = await Promise.all([TABLES[tag]().catch((e: unknown) => warnOnce(`[officeview] the text for "${tag}" could not be loaded; the interface uses American English`, e)), chartRules()])
   return table ? loaded({ tag, table, f: fmt(tag) }) : undefined
 }

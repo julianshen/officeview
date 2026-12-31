@@ -155,7 +155,7 @@ function RemoteUnitsView({
     presentRef.current = present.start
     return () => { presentRef.current = null }
   })
-  const showFailed = present.notice === core['core.showFailed']
+  const showFailed = (['core.showFailed', 'core.showNoMemory'] as const).find((id) => core[id] === present.notice)
   const presentButton = present.offered
     ? (
       <button type="button" data-ov-present-button="" onClick={() => void present.start({ from: 'beginning' }).catch(() => {})} className={remoteButtonCls('overlay')}>
@@ -235,7 +235,7 @@ function RemoteUnitsView({
         <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS}>{showFailed ? coreText('core.showFailed') : present.notice}</div> : null}
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS}>{showFailed ? coreText(showFailed) : present.notice}</div> : null}
         {ended ? <div role="alert" data-stream-error={ended} lang={tag} className={REMOTE_ALERT_CLS}>{t('stream.ended')}</div> : null}
         {/* The floating controls stay at the top of the scroller (zero height: opening Find moves nothing). Under the
             Print/Present row, the search bar floats one row lower (under the whole bar once it wraps), so on a narrow view

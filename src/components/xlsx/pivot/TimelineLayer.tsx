@@ -1,8 +1,9 @@
 import { pivot } from '../../../i18n/en/pivot'
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
+import { useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react'
 import { logicalToViewport, type ViewportSize } from '../../../xlsx/view/scrollWindow'
 import { clipBoxToPaneRegion, paneRegionClips, paneRegionKind } from '../../../xlsx/view/frozenPanes'
 import type { ScrollWindow } from '../../../xlsx/view/contracts'
+import { TextContext } from '../../../i18n/react'
 import { focusRing } from '../../ui/kit'
 import { bottomLimit, paperHit } from './paperHit'
 import { usePivotText } from './usePivotText'
@@ -40,7 +41,8 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
   useEffect(() => controller.subscribe(() => tick(value => value + 1)), [controller])
   const model = controller.model(savedModel.name) ?? savedModel
   const zoom = window.zoom
-  const layout = timelineLayout(model, box, PX_PER_PT)
+  const source = useContext(TextContext)
+  const layout = timelineLayout(model, box, PX_PER_PT, source?.drawn?.(source.over))
   const clips = paneRegionClips(window.frozen, window.logicalOrigin, zoom, viewport)
   const barAt = logicalToViewport(window, { x: layout.bar.x, y: layout.bar.y })
   const barBox = { x: barAt.x, y: barAt.y, width: layout.bar.width * zoom, height: layout.bar.height * zoom }
@@ -67,8 +69,11 @@ export function TimelineLayer({ model: savedModel, box, window, viewport, contro
     return { start: period.start, index: period.index, selected: period.selected, name: periodName(period), rect }
   }).filter((entry): entry is { start: number; index: number; selected: boolean; name: string; rect: { x: number; y: number; width: number; height: number } } => entry !== undefined)
   if (!periods.length) return null
-  const levelBox = layout.level ? place(layout.level.right - 76, layout.level.baseline - 20, 76, 20, false) : undefined
-  const clearBox = place(box.x + Math.max(6, box.width - 138), box.y + 30, 62, 24, false)
+  // The picker hides the painted label. Chinese, Japanese and Korean characters reach below the baseline.
+  const levelBox = layout.level ? place(layout.level.right - 76, layout.level.baseline - 20, 76, /[^\x00-\u024f]/.test(layout.level.text) ? 24 : 20, false) : undefined
+  // In a language, Clear stands beside the picker: over it, it would hide a level that is one character long.
+  const clearX = box.x + Math.max(6, box.width - 138)
+  const clearBox = place(source?.tag && layout.level ? Math.max(box.x + 6, Math.min(clearX, layout.level.right - 76 - 62 - 2)) : clearX, box.y + 30, 62, 24, false)
   // On a coarse pointer the two header controls reach the 44 px target (S3-R9), never down onto a period. Clear is
   // drawn over the select's left edge, so where they share a row Clear's hit area stops at the select's left edge.
   const periodRects = periods.map(period => period.rect)

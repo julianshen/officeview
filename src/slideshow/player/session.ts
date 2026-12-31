@@ -722,6 +722,7 @@ export async function createSession(start: ShowStart): Promise<SessionController
       schedule: (fn, ms) => sessionDeps.timer(win).set(fn, ms),
       metadata: (i) => acquire(i),
       ...(watermark ? { watermark } : {}),
+      ...(start.text?.drawn ? { words: start.text.drawn(start.text.over) } : {}),
       ...(sessionDeps.backend ? { force: sessionDeps.backend } : {}),
     })
     // S2-7: one media player per show, on the audience surface only (spec 5.2); leases are charged to the show's workspace.

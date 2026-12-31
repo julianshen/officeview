@@ -262,7 +262,7 @@ export function PresenterView({ session, host, doc, text }: PresenterViewProps):
     const result = { images: p.images, ready: countReady(p.images) }
     try {
       paintPreview(ctx, { slide: p.slide, state: p.state, backing: { w: canvas.width, h: canvas.height } }, {
-        images: p.images, resolveFont: p.resolveFont, builds: p.builds, scale: 1, scratch: surfaces.scratch, sink: src.sink,
+        images: p.images, resolveFont: p.resolveFont, builds: p.builds, scale: 1, scratch: surfaces.scratch, sink: src.sink, ...(p.words ? { words: p.words } : {}),
         ...(src.watermark ? { watermark: src.watermark } : {}),
       })
     } catch (e) {

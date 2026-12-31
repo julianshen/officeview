@@ -1,8 +1,9 @@
+import { drawnWords } from '../drawing/drawnText'
 import { fmt } from './fmt'
 import type { Area, Message, T, TextSource } from './types'
 
 /** English, with no language set by the host. */
-export const EN: TextSource = { table: {}, f: fmt('en-US') }
+export const EN: TextSource = { table: {}, f: fmt('en-US'), drawn: (over) => over && drawnWords(EN, over) }
 
 /**
  * Text from an area: the host's own messages first, then the loaded language, then the area's English.

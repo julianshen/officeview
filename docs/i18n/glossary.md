@@ -152,6 +152,7 @@ column has one.
 | refresh | 刷新 | 重新整理 | | 更新 | 새로 고침 | Aktualisieren | actualizar |
 | slicer | 切片器 | 交叉分析篩選器 | | スライサー | 슬라이서 | Datenschnitt | segmentación de datos |
 | timeline | 日程表 | 時間表 | | タイムライン | 시간 표시 막대 | Zeitachse | escala de tiempo |
+| all periods (timeline) | 所有期间 | 所有週期 | | すべての期間 | 모든 기간 | Alle Zeiträume | todos los períodos |
 | column area | 列区域 | 欄區域 | | 列エリア | 열 영역 | Spaltenbereich | área de columnas |
 | report filter | 报表筛选 | 報表篩選 | | レポート フィルター | 보고서 필터 | Berichtsfilter | filtro de informe |
 | label filter | 标签筛选 | 標籤篩選 | | ラベル フィルター | 레이블 필터 | Beschriftungsfilter | filtro de etiqueta |
