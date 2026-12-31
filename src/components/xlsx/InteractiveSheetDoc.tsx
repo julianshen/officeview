@@ -3329,10 +3329,41 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
   allowPrintRef.current = allowPrint
   const printLeaseUnhold = useRef<(() => void) | null>(null)
   const releasePrint = () => { setPrintPages(null); setPrintReserved(0); printLease.current?.dispose(); printLease.current = null; printLeaseUnhold.current?.(); printLeaseUnhold.current = null }
+  const printRemote = async () => {
+    const base = frameOf(), host = globalThis.document, sheetEntry = entry
+    if (!remote || !base || !sheetEntry || !host.defaultView) { announce(plain('sheet.printLargeFile')); return }
+    const token = ++printToken.current
+    const [surface, pager] = await Promise.all([import('../paged/printDocument').catch(() => null), import('./remotePrint').catch(() => null)])
+    if (token !== printToken.current || !allowPrintRef.current || remote.isClosed) return
+    if (!surface || !pager) { announce(plain('sheet.printFailed')); return }
+    const sheetId = activeSheetId, store = remote.store(sheetId), metrics = sheetEntry.metrics
+    const { frozen: _frozen, watermark, plan: _plan, pending: _pending, ...frame } = base
+    const plans = new WorkerViewportPlans(remote)
+    const resized = !sizesOf(sheetId).empty
+    const pages = pager.remotePrintPages({
+      sheet: sheetEntry.sheet, metrics, used: remote.layout(sheetId).used, profile, watermark,
+      frameAt: (box, scale) => ({
+        ...frame, origin: { x: box.x, y: box.y }, viewport: { width: box.width, height: box.height }, zoom: 1, dpr: scale,
+        plan: tilePlanSource({ store, metrics, scale, identity: frame.identity, extent: frame.extent, plans, resized }),
+        pending: (inner: LogicalCellBox, visible: boolean) => store.pendingIn(metrics, inner, scale, !visible),
+      }),
+      pendingIn: (box, scale) => store.pendingIn(metrics, box, scale, false),
+      beginFrame: () => remote.beginPageFrame(),
+      createCanvas: () => host.createElement('canvas'),
+    })
+    if (!pages) { plans.dispose(); announce({ id: 'core.tooLarge', failed: true, line: () => tooLargeText(latestCoreText.current) }); return }
+    printJob.current?.abort()
+    const job = printJob.current = new AbortController()
+    try {
+      await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
+    } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
+    finally { plans.dispose() }
+  }
   const preparePrint = async () => {
     if (!allowPrintRef.current) return
     // Static print needs every cell on the main thread; a worker-backed workbook never has them.
-    if (remote) { announce(plain('sheet.printLargeFile')); return }
+    // A worker-backed workbook has no cells on the main thread: its active sheet prints the way the screen is drawn.
+    if (remote) { await printRemote(); return }
     const token = ++printToken.current
     // Held until these pages are released: a shaper replaced meanwhile is not disposed under them.
     const printShaper = activeShaper
@@ -3401,7 +3432,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
       else if (missing.length) announce({ id: 'sheet.printPictures', failed: true, line: t => missing.map(m => t('sheet.printPictures', { name: m.name || t('sheet.unnamed', { n: m.index + 1 }), n: m.n })).join(' ') })
       else if (note) announce(plain(note))
       try {
-        await surface.printDocument(pages, host.body, { signal: job.signal, printLabel: controlText('controls.print'), ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
+        await surface.printDocument(pages, host.body, { signal: job.signal, ...(props.title !== undefined ? { title: props.title } : {}), onNotice: () => { if (!job.signal.aborted) announce(plain('sheet.printFailed')) } })
       } catch { if (!job.signal.aborted) announce(plain('sheet.printFailed')) }
       finally { pages.dispose(); unhold() }
       return
@@ -4233,7 +4264,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
         </div>
         {allowPrint && (
           <div data-officeview-sheet-print="" aria-hidden="true">
-            {!printPages && <p data-testid="officeview-sheet-print-notice" lang={interfaceLocale}>{t(remote ? 'sheet.printLargeFile' : 'sheet.printHint')}</p>}
+            {!printPages && <p data-testid="officeview-sheet-print-notice" lang={interfaceLocale}>{t('sheet.printHint')}</p>}
             <div data-testid="officeview-sheet-print-pages">
               {printPages && printPivotNote && <p lang={interfaceLocale}>{t(printPivotNote)}</p>}
               {printPages?.map((unit, index) => unit.page

@@ -134,7 +134,7 @@ export function useRemotePrint(doc: RemoteOfficeDoc, o: { allowPrint: boolean; t
         if (!live() || !root) return
         surface.current = ac
         await m.printRasters(pages, root, {
-          signal: ac.signal, ...(o.title !== undefined ? { title: o.title } : {}), printLabel: t('controls.print'),
+          signal: ac.signal, ...(o.title !== undefined ? { title: o.title } : {}),
           onNotice: (problem) => { if (!ac.signal.aborted) setNotice(() => (problem === 'too-large' ? TOO_LARGE : FAILED)) },
         })
       } catch (e) {

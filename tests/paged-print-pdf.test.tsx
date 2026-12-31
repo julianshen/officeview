@@ -140,31 +140,16 @@ describe('print through a PDF', () => {
     expect(printsFromFrame(win({ pdfViewerEnabled: true, maxTouchPoints: 0, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0' }))).toBe(true)
   })
   const imagesLoad = () => setInterval(() => root.querySelectorAll('iframe').forEach(f => f.contentDocument?.querySelectorAll('img').forEach(i => i.dispatchEvent(new Event('load')))), 1)
-  it('on a phone whose tap is spent, a Print button takes a fresh tap and prints inside it; with the tap alive it prints at once', async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
-    const tap = { isActive: false }
-    vi.stubGlobal('navigator', { pdfViewerEnabled: true, maxTouchPoints: 5, userActivation: tap, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.1 Mobile/15E148 Safari/604.1' })
-    const ac = new AbortController()
-    let feed = imagesLoad()
-    let job = await printDocument([page()], root, { ...opts(), signal: ac.signal, printLabel: 'Drucken' })
-    clearInterval(feed)
-    const button = document.querySelector<HTMLButtonElement>('[data-officeview-print-confirm]')!
-    expect(button.textContent).toBe('Drucken'); expect(framePrint).not.toHaveBeenCalled()
-    button.click()
-    expect(framePrint).toHaveBeenCalledTimes(1); expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
-    // A job that ends takes its button with it.
-    feed = imagesLoad()
-    job = await printDocument([page()], root, { ...opts(), signal: ac.signal })
-    clearInterval(feed)
-    expect(document.querySelector('[data-officeview-print-confirm]')).not.toBeNull()
+  it('waits for a unit that has rows to load before it paints it, one unit at a time', async () => {
+    const order: string[] = []
+    const unit = (name: string) => ({ ...page(), prepare: async () => { order.push(`load ${name}`); await new Promise(r => setTimeout(r, 5)); order.push(`loaded ${name}`) }, paint: () => { order.push(`paint ${name}`) } })
+    const job = await printDocument([unit('a'), unit('b')], root, opts())
+    expect(order).toEqual(['load a', 'loaded a', 'paint a', 'load b', 'loaded b', 'paint b'])
     job!.dispose()
-    expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
-    tap.isActive = true
-    feed = imagesLoad()
-    job = await printDocument([page()], root, { ...opts(), signal: ac.signal })
-    clearInterval(feed)
-    expect(framePrint).toHaveBeenCalledTimes(2); expect(document.querySelector('[data-officeview-print-confirm]')).toBeNull()
-    job!.dispose()
+  })
+  it('a unit that cannot load fails the print with a notice', async () => {
+    const job = await printDocument([{ ...page(), prepare: async () => { throw new Error('rows did not load') } }], root, opts())
+    expect(job).toBeNull(); expect(notice).toHaveBeenCalledWith('failed'); expect(root.querySelector('iframe')).toBeNull()
   })
   it('falls back to image pages when the page policy refuses the PDF frame, although the frame reports load', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })

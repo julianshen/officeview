@@ -104,17 +104,20 @@ describe('paged drawings in the worker-backed viewer', () => {
     await waitFor(() => expect(ui.container.textContent).toMatch(/Drawing part xl\/media\/image1\.png is not shown in the large-file view/))
   })
 
-  it('print of a worker-backed sheet is refused visibly, naming that drawings are not printed (never a silent omission)', FIRST_PAINT_TEST, async () => {
+  it('print of a worker-backed sheet goes out from the viewer\'s own frame, never with the host page', FIRST_PAINT_TEST, async () => {
     const h = workerPort()
     const ui = render(<OfficeFile data={workbook()} interactiveSheets viewerWorker={() => h.port} />)
     await waitFor(() => expect(ui.getByRole('gridcell', { name: /alpha/ })).toBeTruthy(), FIRST_PAINT_WAIT)
     const print = vi.fn()
     window.print = print
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob(['png'], { type: 'image/png' })) })
     fireEvent.click(ui.getByRole('button', { name: 'Print' }))
-    await waitFor(() => expect(ui.container.textContent).toMatch(/cannot be printed from the large-file view.*drawings/))
+    await waitFor(() => expect(document.querySelector('iframe[data-officeview-print-frame]')).not.toBeNull())
     expect(print).not.toHaveBeenCalled()
-    // The browser's own print shows the same statement, not an instruction that cannot work.
-    expect(ui.getByTestId('officeview-sheet-print-notice').textContent).toMatch(/cannot be printed from the large-file view.*drawings/)
+    expect(ui.container.textContent).not.toMatch(/cannot be printed from the large-file view/)
     expect(ui.queryAllByTestId('officeview-sheet-print-pages').flatMap(el => [...el.querySelectorAll('canvas')])).toHaveLength(0)
+    // Leaving ends the print: its frame goes with it.
+    ui.unmount()
+    await waitFor(() => expect(document.querySelector('iframe[data-officeview-print-frame]')).toBeNull())
   })
 })
