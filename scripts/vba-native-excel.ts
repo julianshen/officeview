@@ -45,7 +45,7 @@ export function saveScript(path: string): string[] {
   return [alone, ...ours(path), 'set saved of wb to false', 'save wb']
 }
 
-export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' | 'invoice-unfiltered' = 'baseline', scale?: InvoiceScale): Promise<{ bytes: Uint8Array; version: string }> {
+export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 'business-expanded' | 'edges' | 'subtotals' | 'dashboard' | 'calculated' | 'multi' | 'invoice' | 'invoice-unfiltered' = 'baseline', scale?: InvoiceScale): Promise<{ bytes: Uint8Array; version: string }> {
   let bytes: Uint8Array
   let filters: string[] = []
   if (kind === 'invoice' || kind === 'invoice-unfiltered') {
@@ -73,9 +73,10 @@ export async function recalculate(kind: 'baseline' | 'precision' | 'business' | 
     const { edgeBook, readEdgeBook } = await import('./vba-edge-grid')
     bytes = await edgeBook()
     await readEdgeBook(bytes, false)
-  } else if (kind === 'business') {
-    bytes = await businessBook()
-    await readBusinessBook(bytes, false)
+  } else if (kind === 'business' || kind === 'business-expanded') {
+    const expanded = kind === 'business-expanded'
+    bytes = await businessBook(expanded)
+    await readBusinessBook(bytes, false, expanded)
   } else bytes = kind === 'precision' ? await precisionBook() : await probeBook('excel')
   const excel = existsSync('/Applications/Microsoft Excel.app') ? '/Applications/Microsoft Excel.app' : 'Microsoft Excel'
   // Asking a closed Excel for its workbooks would start it.

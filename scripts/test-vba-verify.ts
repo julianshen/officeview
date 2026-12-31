@@ -1,10 +1,9 @@
 // Explicit local verification of synthetic inputs only. Run serially to
 // keep the worker startup deadline meaningful. Never launch native Office.
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { manifest } from './vba-reference'
 import { verifyRecordings } from './vba-verification'
 
 const args = process.argv.slice(2)
@@ -52,14 +51,8 @@ try {
   const report = verifyRecordings(readFileSync('dist/officeview-vba.js'), viewer,
     [...recordings, { workerSha256: probes.workerSha256, browser: probes.chromium }], native, expanded)
 
-  // The original worksheet capture covers V6 only. Never extrapolate it
-  // to supplemental workflows, even when they use the same functions.
-  const original = file(expanded ? 'original' : 'viewer')
-  if (expanded) {
-    const bundle = viewer as { cases: unknown[] }
-    writeFileSync(original, JSON.stringify({ ...bundle, cases: bundle.cases.slice(0, manifest.length) }), { flag: 'wx' })
-  }
-  const business = JSON.parse(replay('test-vba-business', '--viewer', original))
+  // The two archives are independent captures, each bound to its own manifest.
+  const business = JSON.parse(replay('test-vba-business', ...(expanded ? ['--expanded'] : []), '--viewer', file('viewer')))
   for (const name of ['edges','subtotals','dashboard']) replay('test-vba-' + name, '--worker', file(name))
   replay('test-vba-multi', '--worker', file('multi-worker'), '--viewer', file('multi-viewer'))
   for (const name of ['calculated','invoice']) replay('test-vba-' + name, '--viewer', file(name))
@@ -70,7 +63,7 @@ try {
   const pending = report.results.filter(r => r.outcome === 'missing')
   console.log(JSON.stringify({
     browser: report.browser, workerSha256: report.workerSha256, manifestSha256: report.manifestSha256,
-    viewerCases: report.results.length, worksheetInputs: manifest.length, worksheetControls: business.totals,
+    viewerCases: report.results.length, worksheetInputs: business.inputs, worksheetControls: business.totals,
     nativeVba: { office: report.office, tracks: report.tracks, differences, pending: pending.map(r => r.id) },
   }, null, 2))
   if (differences.length) process.exitCode = 1

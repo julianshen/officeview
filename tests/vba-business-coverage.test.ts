@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
+import { archivedBusiness, compareBusiness, expandedSha256 } from '../scripts/vba-business-results'
 import { compareVba, expandedSuite, suite } from '../scripts/vba-reference'
 import { verifyRecordings } from '../scripts/vba-verification'
 import { BUSINESS_CASES } from './helpers/vba-business-cases'
@@ -84,4 +85,25 @@ it('only counts a workflow once both inputs have independent results and preserv
   const mismatch = compare(entries)
   expect(mismatch.workflows.F50).toBe('different')
   expect(mismatch.results.at(-1)).toMatchObject({ values: 'exact', display: 'different' })
+})
+
+it('replays the 102 additional worksheet controls without promoting them to native VBA results', async () => {
+  const viewer = stub()
+  const original = archivedBusiness(readFileSync('validation/vba-native/2026-12-28/business.json'))
+  const bytes = readFileSync('validation/vba-native/2026-12-31/business-expanded.json')
+  const capture = archivedBusiness(bytes, expandedSha256)
+  expect(() => archivedBusiness(bytes)).toThrow('worksheet capture changed')
+  expect(capture.values.slice(0, original.values.length)).toEqual(original.values)
+  expect(capture.values.slice(original.values.length)).toEqual(BUSINESS_CASES.map(c => c.expected.D2))
+  const report = await compareBusiness(viewer, capture, true)
+  expect(report).toMatchObject({ inputs: 300, workflows: 100, excel: '16.118.1',
+    totals: { exact: 615, 'date-system': 1, different: 0, pending: 0 } })
+  expect(report.nativeVba.buttons.inputs.missing + report.nativeVba.functions.inputs.missing).toBe(300)
+  await expect(compareBusiness(viewer, original, true)).rejects.toThrow('unexpected worksheet capture')
+  await expect(compareBusiness(viewer, { ...capture, values: capture.values.slice(1) }, true))
+    .rejects.toThrow('unexpected worksheet capture')
+  viewer.cases.at(-1).sheets[0].values.D2 = '-1'
+  const changed = await compareBusiness(viewer, capture, true)
+  expect(changed.totals.different).toBe(1)
+  expect(changed.results.at(-1)).toMatchObject({ id: 'F50-challenge', status: 'different' })
 })
