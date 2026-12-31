@@ -1,0 +1,3629 @@
+{
+ "calibration204": {
+  "loVsOfficeView": {
+   "button:match": 96,
+   "function:match": 61,
+   "button:value-differs": 39,
+   "button:lo-failed": 8
+  },
+  "loVsExcel": {
+   "button:agrees": 96,
+   "function:agrees": 60,
+   "button:differs": 39,
+   "function:differs": 1
+  }
+ },
+ "skipped96": {
+  "function:match": 91,
+  "button:value-differs": 4,
+  "function:lo-failed": 1
+ },
+ "rows": [
+  {
+   "id": "B1-code-a",
+   "workflow": "B1",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B1-code-b",
+   "workflow": "B1",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B1-unknown",
+   "workflow": "B1",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B1-lowercase",
+   "workflow": "B1",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B2-overlap",
+   "workflow": "B2",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B2-over",
+   "workflow": "B2",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B2-fallback",
+   "workflow": "B2",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B3-loop-exit",
+   "workflow": "B3",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B3-complete",
+   "workflow": "B3",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F1-9",
+   "workflow": "F1",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F1-10",
+   "workflow": "F1",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F1-19",
+   "workflow": "F1",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F1-20",
+   "workflow": "F1",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F2-no-match",
+   "workflow": "F2",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F2-list",
+   "workflow": "F2",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F3-both-true",
+   "workflow": "F3",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F3-both-false",
+   "workflow": "F3",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F3-mismatch",
+   "workflow": "F3",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B4-bulk-tie-down",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 100,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 1115.05,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": 1065.05,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 100,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 1115.05,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": 1065.05,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-bulk-tie-up",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 100.02,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 1115.17,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": 1065.17,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 100.02,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 1115.17,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": 1065.17,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-threshold",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 100,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 1115,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": 1065,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 100,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 1115,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": 1065,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-small-tie-even",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 61.28,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 951.78,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": 901.78,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 61.28,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 951.78,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": 901.78,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-small-tie-odd",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 58.28,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 905.78,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": 855.78,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 58.28,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 905.78,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": 855.78,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-credit-tie-even",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -61.28,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": -921.78,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": -971.78,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -61.28,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": -921.78,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": -971.78,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B4-credit-tie-odd",
+   "workflow": "B4",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -58.28,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": -875.78,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!E2",
+     "officeview": -925.78,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -58.28,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": -875.78,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!E2",
+     "excel": -925.78,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F4-tie-even-down",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-tie-even-up",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-tie-six",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-tie-eight",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-bulk",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-credit-tie",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F4-credit-bulk",
+   "workflow": "F4",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B5-plain",
+   "workflow": "B5",
+   "track": "button",
+   "inExcel": false,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 88,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C2",
+     "officeview": 78,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 118,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": null
+  },
+  {
+   "id": "B5-fraction",
+   "workflow": "B5",
+   "track": "button",
+   "inExcel": false,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 33.91,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C2",
+     "officeview": 29.92,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 45.88,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": null
+  },
+  {
+   "id": "B5-credit",
+   "workflow": "B5",
+   "track": "button",
+   "inExcel": false,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": -37.91,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C2",
+     "officeview": -33.92,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": -49.88,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": null
+  },
+  {
+   "id": "B5-tiny",
+   "workflow": "B5",
+   "track": "button",
+   "inExcel": false,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": -1.91,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C2",
+     "officeview": -1.92,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": -1.88,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": null
+  },
+  {
+   "id": "F5-tie-down",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F5-bulk",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F5-credit-tie",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F5-fifteen",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F5-zero",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F5-negative",
+   "workflow": "F5",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B6-partial",
+   "workflow": "B6",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 85.1,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 35.15,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 85.1,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 35.15,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B6-full",
+   "workflow": "B6",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 120,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 120,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B6-unused",
+   "workflow": "B6",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 19.95,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 19.95,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B6-zero",
+   "workflow": "B6",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 7.125,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!D2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 7.13,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!D2",
+     "excel": 0,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F6-ordinary",
+   "workflow": "F6",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F6-tie-even",
+   "workflow": "F6",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F6-tie-odd",
+   "workflow": "F6",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F6-refund",
+   "workflow": "F6",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B7-ordinary",
+   "workflow": "B7",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 120,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C3",
+     "officeview": 68,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C4",
+     "officeview": 46,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 120,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C3",
+     "excel": 68,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C4",
+     "excel": 46,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B7-cents",
+   "workflow": "B7",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 19.9,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C3",
+     "officeview": 6.05,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C4",
+     "officeview": 2.75,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 19.9,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C3",
+     "excel": 6.05,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C4",
+     "excel": 2.75,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B7-refunds",
+   "workflow": "B7",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -7,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C3",
+     "officeview": -2.5,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C4",
+     "officeview": -0.25,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -7,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C3",
+     "excel": -2.5,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C4",
+     "excel": -0.25,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B7-offset",
+   "workflow": "B7",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C3",
+     "officeview": -20,
+     "libreoffice": -1,
+     "written": true
+    },
+    {
+     "cell": "Data!C4",
+     "officeview": 20,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C3",
+     "excel": -20,
+     "libreoffice": -1
+    },
+    {
+     "cell": "Data!C4",
+     "excel": 20,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F7-zero",
+   "workflow": "F7",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F7-9",
+   "workflow": "F7",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F7-10",
+   "workflow": "F7",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F7-49",
+   "workflow": "F7",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F7-50",
+   "workflow": "F7",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B8-ordinary",
+   "workflow": "B8",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 254,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 254,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B8-cents",
+   "workflow": "B8",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 31.49,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 31.49,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B8-credits",
+   "workflow": "B8",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -8.25,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -8.25,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B8-zero",
+   "workflow": "B8",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F8-zero",
+   "workflow": "F8",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F8-two",
+   "workflow": "F8",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F8-seven",
+   "workflow": "F8",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F8-credit",
+   "workflow": "F8",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F8-dozen",
+   "workflow": "F8",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B9-ordinary",
+   "workflow": "B9",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 254,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 254,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B9-cents",
+   "workflow": "B9",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 31.49,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 31.49,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B9-credits",
+   "workflow": "B9",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -12.5,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -12.5,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B9-zero",
+   "workflow": "B9",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F9-zero",
+   "workflow": "F9",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "lo-failed",
+   "note": "FAILED F9-zero 1007 Index out of defined range."
+  },
+  {
+   "id": "F9-one",
+   "workflow": "F9",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F9-four",
+   "workflow": "F9",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F9-nine",
+   "workflow": "F9",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B10-year-end",
+   "workflow": "B10",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B10-leap-jan31",
+   "workflow": "B10",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B10-century-1900",
+   "workflow": "B10",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B10-month-zero",
+   "workflow": "B10",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F10-leap-span",
+   "workflow": "F10",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F10-century-span",
+   "workflow": "F10",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F10-year-transition",
+   "workflow": "F10",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F10-negative",
+   "workflow": "F10",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B11-system-1900",
+   "workflow": "B11",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B11-system-1904",
+   "workflow": "B11",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F11-system-1900",
+   "workflow": "F11",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F11-system-1904",
+   "workflow": "F11",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 45352,
+     "libreoffice": 43890
+    }
+   ]
+  },
+  {
+   "id": "B12-ordinary",
+   "workflow": "B12",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 174,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 174,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B12-cents",
+   "workflow": "B12",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 23.45,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 23.45,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B12-credits",
+   "workflow": "B12",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 4.25,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 4.25,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B12-boundary",
+   "workflow": "B12",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 0.0003,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 0.0003,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F12-ordinary",
+   "workflow": "F12",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F12-zero",
+   "workflow": "F12",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F12-credit",
+   "workflow": "F12",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F12-boundary",
+   "workflow": "F12",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B13-ordinary",
+   "workflow": "B13",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B13-cents",
+   "workflow": "B13",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B13-credits",
+   "workflow": "B13",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B13-zero",
+   "workflow": "B13",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F13-ordinary",
+   "workflow": "F13",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F13-zero",
+   "workflow": "F13",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F13-credit",
+   "workflow": "F13",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F13-boundary",
+   "workflow": "F13",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B14-ordinary",
+   "workflow": "B14",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 254,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 254,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B14-cents",
+   "workflow": "B14",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 31.49,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 31.49,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B14-credits",
+   "workflow": "B14",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": -8.25,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": -8.25,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B14-zero",
+   "workflow": "B14",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!B2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!B2",
+     "excel": 0,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F14-ordinary",
+   "workflow": "F14",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F14-cents",
+   "workflow": "F14",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F14-zero",
+   "workflow": "F14",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F14-boundary",
+   "workflow": "F14",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B15-ordinary",
+   "workflow": "B15",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 254,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 254,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B15-cents",
+   "workflow": "B15",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 27.99,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 27.99,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B15-gap",
+   "workflow": "B15",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": -5,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": -5,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "B15-empty",
+   "workflow": "B15",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!C2",
+     "officeview": 0,
+     "libreoffice": -1,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!C2",
+     "excel": 0,
+     "libreoffice": -1
+    }
+   ]
+  },
+  {
+   "id": "F15-ordinary",
+   "workflow": "F15",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F15-cents",
+   "workflow": "F15",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F15-zero",
+   "workflow": "F15",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F15-boundary",
+   "workflow": "F15",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F16-ordinary",
+   "workflow": "F16",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F16-cents",
+   "workflow": "F16",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F16-credit",
+   "workflow": "F16",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F16-zero",
+   "workflow": "F16",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B16-ordinary",
+   "workflow": "B16",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B16-ordinary 1007 Property or method not found: ListObjects."
+  },
+  {
+   "id": "B16-cents",
+   "workflow": "B16",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B16-cents 1007 Property or method not found: ListObjects."
+  },
+  {
+   "id": "B16-credit",
+   "workflow": "B16",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B16-credit 1007 Property or method not found: ListObjects."
+  },
+  {
+   "id": "B16-zero",
+   "workflow": "B16",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B16-zero 1007 Property or method not found: ListObjects."
+  },
+  {
+   "id": "F17-ordinary",
+   "workflow": "F17",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F17-cents",
+   "workflow": "F17",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F17-credit",
+   "workflow": "F17",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F17-zero",
+   "workflow": "F17",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B17-ordinary",
+   "workflow": "B17",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B17-ordinary 1007 An exception occurred "
+  },
+  {
+   "id": "B17-duplicate",
+   "workflow": "B17",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B17-duplicate 1007 An exception occurred "
+  },
+  {
+   "id": "B17-short",
+   "workflow": "B17",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B17-short 1007 An exception occurred "
+  },
+  {
+   "id": "B17-wrap",
+   "workflow": "B17",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "lo-failed",
+   "note": "FAILED B17-wrap 1007 An exception occurred "
+  },
+  {
+   "id": "F18-ordinary",
+   "workflow": "F18",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F18-first",
+   "workflow": "F18",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F18-duplicate",
+   "workflow": "F18",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F18-zero",
+   "workflow": "F18",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B18-ordinary",
+   "workflow": "B18",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B18-duplicate",
+   "workflow": "B18",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B18-leading-zero",
+   "workflow": "B18",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B18-credit",
+   "workflow": "B18",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F19-ordinary",
+   "workflow": "F19",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F19-duplicate",
+   "workflow": "F19",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F19-leading-zero",
+   "workflow": "F19",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F19-credit",
+   "workflow": "F19",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B19-ordinary",
+   "workflow": "B19",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B19-case-insensitive",
+   "workflow": "B19",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B19-credits",
+   "workflow": "B19",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B19-no-match",
+   "workflow": "B19",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F20-ordinary",
+   "workflow": "F20",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F20-case-insensitive",
+   "workflow": "F20",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F20-credits",
+   "workflow": "F20",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F20-no-match",
+   "workflow": "F20",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B20-ordinary",
+   "workflow": "B20",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B20-case-insensitive",
+   "workflow": "B20",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B20-credits",
+   "workflow": "B20",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B20-zero",
+   "workflow": "B20",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F21-ordinary",
+   "workflow": "F21",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F21-case-insensitive",
+   "workflow": "F21",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F21-credits",
+   "workflow": "F21",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F21-zero",
+   "workflow": "F21",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B21-ordinary",
+   "workflow": "B21",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B21-duplicate",
+   "workflow": "B21",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B21-leading-zero",
+   "workflow": "B21",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B21-credit",
+   "workflow": "B21",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B21-no-discount",
+   "workflow": "B21",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F22-ordinary",
+   "workflow": "F22",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F22-duplicate",
+   "workflow": "F22",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F22-leading-zero",
+   "workflow": "F22",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F22-credit",
+   "workflow": "F22",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F22-no-discount",
+   "workflow": "F22",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B22-ordinary",
+   "workflow": "B22",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B22-fractional",
+   "workflow": "B22",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B22-credits",
+   "workflow": "B22",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B22-zero-weight",
+   "workflow": "B22",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F23-ordinary",
+   "workflow": "F23",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F23-fractional",
+   "workflow": "F23",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F23-credits",
+   "workflow": "F23",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F23-zero-weight",
+   "workflow": "F23",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B23-ordinary",
+   "workflow": "B23",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B23-credit",
+   "workflow": "B23",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B23-tens",
+   "workflow": "B23",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B23-zero",
+   "workflow": "B23",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F24-ordinary",
+   "workflow": "F24",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F24-credit",
+   "workflow": "F24",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F24-tens",
+   "workflow": "F24",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F24-zero",
+   "workflow": "F24",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "B24-ordinary",
+   "workflow": "B24",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B24-credits",
+   "workflow": "B24",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B24-sparse",
+   "workflow": "B24",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B24-fractional",
+   "workflow": "B24",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F25-ordinary",
+   "workflow": "F25",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F25-credits",
+   "workflow": "F25",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F25-sparse",
+   "workflow": "F25",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F25-fractional",
+   "workflow": "F25",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B25-standard",
+   "workflow": "B25",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B25-challenge",
+   "workflow": "B25",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B26-standard",
+   "workflow": "B26",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B26-challenge",
+   "workflow": "B26",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B27-standard",
+   "workflow": "B27",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B27-challenge",
+   "workflow": "B27",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B28-standard",
+   "workflow": "B28",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B28-challenge",
+   "workflow": "B28",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B29-standard",
+   "workflow": "B29",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B29-challenge",
+   "workflow": "B29",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B30-standard",
+   "workflow": "B30",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B30-challenge",
+   "workflow": "B30",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B31-standard",
+   "workflow": "B31",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B31-challenge",
+   "workflow": "B31",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B32-standard",
+   "workflow": "B32",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B32-challenge",
+   "workflow": "B32",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B33-standard",
+   "workflow": "B33",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B33-challenge",
+   "workflow": "B33",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B34-standard",
+   "workflow": "B34",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B34-challenge",
+   "workflow": "B34",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B35-standard",
+   "workflow": "B35",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B35-challenge",
+   "workflow": "B35",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B36-standard",
+   "workflow": "B36",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B36-challenge",
+   "workflow": "B36",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B37-standard",
+   "workflow": "B37",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B37-challenge",
+   "workflow": "B37",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B38-standard",
+   "workflow": "B38",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B38-challenge",
+   "workflow": "B38",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B39-standard",
+   "workflow": "B39",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!D2",
+     "officeview": 89.8,
+     "libreoffice": -999,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!D2",
+     "excel": 89.8,
+     "libreoffice": -999
+    }
+   ]
+  },
+  {
+   "id": "B39-challenge",
+   "workflow": "B39",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!D2",
+     "officeview": 0,
+     "libreoffice": -999,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!D2",
+     "excel": 0,
+     "libreoffice": -999
+    }
+   ]
+  },
+  {
+   "id": "B40-standard",
+   "workflow": "B40",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B40-challenge",
+   "workflow": "B40",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B41-standard",
+   "workflow": "B41",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B41-challenge",
+   "workflow": "B41",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B42-standard",
+   "workflow": "B42",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!D2",
+     "officeview": -1.25,
+     "libreoffice": -999,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!D2",
+     "excel": -1.25,
+     "libreoffice": -999
+    }
+   ]
+  },
+  {
+   "id": "B42-challenge",
+   "workflow": "B42",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "value-differs",
+   "diffs": [
+    {
+     "cell": "Data!D2",
+     "officeview": 0,
+     "libreoffice": -999,
+     "written": true
+    }
+   ],
+   "excelAgrees": false,
+   "vsExcel": [
+    {
+     "cell": "Data!D2",
+     "excel": 0,
+     "libreoffice": -999
+    }
+   ]
+  },
+  {
+   "id": "B43-standard",
+   "workflow": "B43",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B43-challenge",
+   "workflow": "B43",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B44-standard",
+   "workflow": "B44",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B44-challenge",
+   "workflow": "B44",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B45-standard",
+   "workflow": "B45",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B45-challenge",
+   "workflow": "B45",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B46-standard",
+   "workflow": "B46",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B46-challenge",
+   "workflow": "B46",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B47-standard",
+   "workflow": "B47",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B47-challenge",
+   "workflow": "B47",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B48-standard",
+   "workflow": "B48",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B48-challenge",
+   "workflow": "B48",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B49-standard",
+   "workflow": "B49",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B49-challenge",
+   "workflow": "B49",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B50-standard",
+   "workflow": "B50",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "B50-challenge",
+   "workflow": "B50",
+   "track": "button",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F26-standard",
+   "workflow": "F26",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F26-challenge",
+   "workflow": "F26",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F27-standard",
+   "workflow": "F27",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F27-challenge",
+   "workflow": "F27",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F28-standard",
+   "workflow": "F28",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F28-challenge",
+   "workflow": "F28",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F29-standard",
+   "workflow": "F29",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F29-challenge",
+   "workflow": "F29",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F30-standard",
+   "workflow": "F30",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F30-challenge",
+   "workflow": "F30",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F31-standard",
+   "workflow": "F31",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F31-challenge",
+   "workflow": "F31",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F32-standard",
+   "workflow": "F32",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F32-challenge",
+   "workflow": "F32",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F33-standard",
+   "workflow": "F33",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F33-challenge",
+   "workflow": "F33",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F34-standard",
+   "workflow": "F34",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F34-challenge",
+   "workflow": "F34",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F35-standard",
+   "workflow": "F35",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F35-challenge",
+   "workflow": "F35",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F36-standard",
+   "workflow": "F36",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F36-challenge",
+   "workflow": "F36",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F37-standard",
+   "workflow": "F37",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F37-challenge",
+   "workflow": "F37",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F38-standard",
+   "workflow": "F38",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F38-challenge",
+   "workflow": "F38",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F39-standard",
+   "workflow": "F39",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F39-challenge",
+   "workflow": "F39",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F40-standard",
+   "workflow": "F40",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F40-challenge",
+   "workflow": "F40",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F41-standard",
+   "workflow": "F41",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F41-challenge",
+   "workflow": "F41",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F42-standard",
+   "workflow": "F42",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F42-challenge",
+   "workflow": "F42",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F43-standard",
+   "workflow": "F43",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F43-challenge",
+   "workflow": "F43",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F44-standard",
+   "workflow": "F44",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F44-challenge",
+   "workflow": "F44",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F45-standard",
+   "workflow": "F45",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F45-challenge",
+   "workflow": "F45",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F46-standard",
+   "workflow": "F46",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F46-challenge",
+   "workflow": "F46",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F47-standard",
+   "workflow": "F47",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F47-challenge",
+   "workflow": "F47",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F48-standard",
+   "workflow": "F48",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F48-challenge",
+   "workflow": "F48",
+   "track": "function",
+   "inExcel": true,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": true
+  },
+  {
+   "id": "F49-standard",
+   "workflow": "F49",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F49-challenge",
+   "workflow": "F49",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F50-standard",
+   "workflow": "F50",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  },
+  {
+   "id": "F50-challenge",
+   "workflow": "F50",
+   "track": "function",
+   "inExcel": false,
+   "outcome": "match",
+   "diffs": [],
+   "excelAgrees": null
+  }
+ ]
+}

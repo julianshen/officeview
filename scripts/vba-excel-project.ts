@@ -225,7 +225,8 @@ export function functionCells(item: VbaCase): [cell: string, formula: string][] 
 }
 
 /** The case's workbook with a project Excel runs. Cell data, formulas, names and tables are the benchmark's own. */
-export async function excelCase(item: VbaCase): Promise<Uint8Array> {
+/** `defer` false keeps the function's formulas in place, for an application that calculates on request. */
+export async function excelCase(item: VbaCase, defer = true): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(await buildVbaCase(item))
   const sheets = item.lines ? 2 : 1
   zip.file('xl/vbaProject.bin', vbaProject(item.source, sheets))
@@ -245,7 +246,7 @@ export async function excelCase(item: VbaCase): Promise<Uint8Array> {
     await edit('xl/sharedStrings.xml', xml => xml.replace(/<t>/g, '<t xml:space="preserve">'))
   // Cells that call the function keep their saved value and lose their formula; the harness enters each
   // formula as the action, so Excel first calls the function with the project fully loaded.
-  for (const [cell] of functionCells(item)) {
+  for (const [cell] of defer ? functionCells(item) : []) {
     await edit('xl/worksheets/sheet1.xml', xml => xml.replace(new RegExp(`(<c r="${cell}"[^>]*>)<f>[^<]*</f>`), '$1'))
   }
   if ('button' in item.target) {
