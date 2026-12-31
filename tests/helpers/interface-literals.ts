@@ -93,7 +93,5 @@ export function interfaceLiterals(file: string, source: string): { line: number;
   return found
 }
 
-/** The files not yet translated. The macro run panel waits for a fluent reader to check its sentences: they are what a person agrees to. */
-export const WAITING: readonly string[] = [
-  'src/components/xlsx/MacroSheet.tsx',
-]
+/** The files not yet translated. */
+export const WAITING: readonly string[] = []
