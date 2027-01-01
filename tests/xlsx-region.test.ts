@@ -37,7 +37,7 @@ describe('resolving a region tag', () => {
   ])('%s is %s', (tag, region) => { expect(resolveRegion(tag)).toBe(region) })
   // A country without a profile is not folded into its language's home region:
   // Austria, Mexico and Australia have their own separators, dates or currency.
-  it.each(['fr-FR', 'de-AT', 'de-CH', 'es-MX', 'en-AU', 'en-CA', 'zh-SG', 'zh-MO', 'xx', '', 'x'.repeat(200)])('%s has no region', tag => { expect(resolveRegion(tag)).toBeUndefined() })
+  it.each(['fr-FR', 'de-AT', 'de-CH', 'es-MX', 'en-AU', 'en-CA', 'zh-SG', 'zh-MO', 'zh-MY', 'zh-US', 'zh-Hant-MY', 'xx', '', 'x'.repeat(200)])('%s has no region', tag => { expect(resolveRegion(tag)).toBeUndefined() })
   it('has a profile for each of the nine regions and only for a canonical tag', () => {
     expect(REGION_TAGS).toEqual(['en-US', 'en-GB', 'zh-TW', 'zh-CN', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'es-ES'])
     for (const tag of REGION_TAGS) expect(regionOf(tag)?.tag).toBe(tag)

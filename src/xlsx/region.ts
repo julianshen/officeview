@@ -163,6 +163,7 @@ export function resolveRegion(tag: string): string | undefined {
     if (has('hk') || has('mo')) return has('mo') ? undefined : 'zh-HK'
     if (has('tw')) return 'zh-TW'
     if (has('cn') || has('sg')) return has('sg') ? undefined : 'zh-CN'
+    if (rest.some(part => /^[a-z]{2}$/.test(part))) return undefined
     return has('hant') ? 'zh-TW' : 'zh-CN'
   }
   const home = BY_LANGUAGE[language]
