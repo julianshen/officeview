@@ -8,11 +8,17 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, formulaMagnitude, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, MOVED_TEXT, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, MOVED_TEXT, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, CURRENCY_FORMAT, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, DEFAULT_NUMBER_FORMAT, FORMATTED_TEXT, NUMBER_FORMAT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
 export interface Address { sheet: number; row: number; col: number }
-interface Change extends Address { value: Value; movedText?: true }
+// currency: a Currency written through Value gave this General cell Excel's
+// default currency format. It stays for every later value of the cell.
+interface Change extends Address { value: Value; movedText?: true; currency?: true }
+// What Excel for Mac 16.118 reports as the cell's NumberFormat afterwards
+// (validation V58). It shows 100 as "$100.00 " and -7 as "($7.00)".
+export const WRITTEN_CURRENCY_FORMAT = '$#,##0.00_);($#,##0.00)'
+const general = (style: XlsxCell['style']) => !style?.numFmtId && !style?.formatCode
 export type Overlay = ReadonlyMap<string, Change>
 export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
 export interface Invocation { name: string; args: Value[]; cell?: Address }
@@ -548,7 +554,8 @@ export class WorkbookSnapshot {
     const { sheets, tables } = this.combine(overlay, pick ? 24 : 0)
     w.write(sheets.length)
     const fallback = this.doc.cellStyles?.[0]
-    w.write(active | (pick ? GRID_PICK : 0) | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0))
+    w.write(active | (pick ? GRID_PICK : 0) | (textFormat(fallback) ? DEFAULT_FORMATTED_TEXT : 0) | (currencyFormat(fallback) ? DEFAULT_CURRENCY : 0) |
+      (general(fallback) ? 0 : DEFAULT_NUMBER_FORMAT))
     if (pick) for (const coord of pick) w.write(coord)
     for (const [index, cells] of sheets.entries()) {
       w.string(this.doc.sheets[index].name, 128)
@@ -565,12 +572,12 @@ export class WorkbookSnapshot {
         w.write(change.row + 1)
         w.write(change.col + 1)
         // Admitted dates have no text decoration (at most a plain ;@).
-        const style = source?.style ?? fallback
+        const style = this.styleOf(id, change)
         const format = this.dates.has(id) ? DATE_CELL :
           (textFormat(style) ? FORMATTED_TEXT : 0) | (currencyFormat(style) ? CURRENCY_CELL : 0)
         const written = !state && overlay.has(id) && typeof change.value === 'string' && !change.movedText
-        const unsafe = source?.styleIndex || style?.numFmtId || style?.formatCode
-        w.write(state | format | (written ? WRITTEN_TEXT : 0) | (unsafe ? SORT_UNSAFE : 0))
+        const unsafe = source?.styleIndex || !general(style)
+        w.write(state | format | (written ? WRITTEN_TEXT : 0) | (unsafe ? SORT_UNSAFE : 0) | (general(style) ? 0 : NUMBER_FORMAT))
         w.scalar(state === 2 ? null : change.value)
       }
     }
@@ -600,6 +607,13 @@ export class WorkbookSnapshot {
     }
   }
 
+  // The saved style, or the default for a new cell, with the currency
+  // format an earlier run gave the cell.
+  private styleOf(id: string, change: Change | undefined): XlsxCell['style'] {
+    const style = this.cells.get(id)?.style ?? this.doc.cellStyles?.[0]
+    return change?.currency ? { ...style, numFmtId: 7, formatCode: WRITTEN_CURRENCY_FORMAT } : style
+  }
+
   // Stage everything privately until every record, including the last byte,
   // is validated. Never fold untrusted output into the parsed workbook.
   accept(w: Wire, overlay: Overlay, target?: Address) {
@@ -618,20 +632,25 @@ export class WorkbookSnapshot {
       requireValid(result === null && n <= 1000)
       const origins = new Set<string>()
       for (let i = 0; i < n; i++) {
-        const first = w.uint()
+        const prefix = w.uint(), currency = prefix === CURRENCY_FORMAT
+        const first = currency ? w.uint() : prefix
         const from = first === MOVED_TEXT ? w.uint() : undefined
         const sheet = from === undefined ? first : w.uint()
         const patch: Change = { sheet, row: w.uint(), col: w.uint(), value: w.value() }
         const id = key(patch), cell = this.cells.get(id)
         requireValid(this.doc.sheets[patch.sheet] && isValidCoordinate(patch.row, patch.col) &&
           !staged.has(id) && cell?.formula === undefined && !cell?.valueIsError)
+        // Only a General cell takes the format, and it keeps it afterwards.
+        const prior = overlay.get(id)
+        if (currency) requireValid(from === undefined && !this.dates.has(id) && general(this.styleOf(id, prior)))
+        if (currency || prior?.currency) patch.currency = true
         if (from !== undefined) {
           // Check the pre-run snapshot, never another patch. Sorting can
           // move each saved string once in the final same-column permutation.
           const origin = key({ sheet, row: from, col: patch.col })
-          const prior = overlay.get(origin)
+          const moved = overlay.get(origin)
           requireValid(!origins.has(origin) && typeof patch.value === 'string' &&
-            (prior ? prior.movedText && prior.value === patch.value : this.cells.get(origin)?.value === patch.value))
+            (moved ? moved.movedText && moved.value === patch.value : this.cells.get(origin)?.value === patch.value))
           origins.add(origin)
           patch.movedText = true
         }
@@ -688,7 +707,9 @@ export class WorkbookSnapshot {
       }
       const index = dest.cells.findIndex(c => c.col === col)
       const old = dest.cells[index] ?? { row, col, ref: columnToLetters(col) + String(row + 1), styleIndex: 0, style: this.doc.cellStyles?.[0] }
-      const cell = { ...old, value, hasCachedValue: true, valueIsError: false }
+      // A new cell and a new style object. The saved cell and its style,
+      // which other cells share, are left as parsed.
+      const cell = { ...old, value, hasCachedValue: true, valueIsError: false, ...(patch.currency ? { style: this.styleOf(key(patch), patch) } : {}) }
       if (index < 0) dest.cells.push(cell)
       else dest.cells[index] = cell
     }

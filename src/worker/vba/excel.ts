@@ -8,7 +8,7 @@ import { growRegion } from './rangeGeometry'
 import { constants, endOf, findFrom, matches, searchText, wildcard } from './search'
 import { applyOrder, BLANK_KEY, compareKey, filterCriterion, filterMatches, NUMBER_KEY, SORT_MAX_CELLS, sortText, stableSort, TEXT_KEY } from './sortFilter'
 import { Tables } from './tableRanges'
-import { GRID_PICK, type GridPick, validPick, aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, FORMATTED_TEXT, ROW_OPERATIONS_DISABLED, sheetCellCount, MOVED_TEXT, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
+import { GRID_PICK, type GridPick, validPick, aggregateKinds, aggregateRange, chainLimits, filterFits, filterLimits, CURRENCY_CELL, CURRENCY_FORMAT, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, DEFAULT_NUMBER_FORMAT, FORMATTED_TEXT, NUMBER_FORMAT, ROW_OPERATIONS_DISABLED, sheetCellCount, MOVED_TEXT, SORT_UNSAFE, TABLE_ROWS_ONLY, WRITTEN_TEXT, isRangeName, MAX_PRODUCT_RANGES, MAX_SUBTOTAL_RANGES, MAX_SUMMARY_RANGES, subtotalKind, summaryKinds, roundingKinds, TABLES, validAggregateArity, type Wire, type Value } from './wire'
 
 const CELLS = 1, QUALIFIED = 2, ROWS = 4, COLUMNS = 8, WRITE = 16, CLEAR = 32, READ = 64
 const CAPTURE = 128, EACH = 256, SHEET_OP = 512, REF_SHEET = 1024, REF_RANGE = 2048, RANGE_OP = 4096, VALUE2 = 8192, TRANSFER = 16384
@@ -38,6 +38,10 @@ const SORT = AGGREGATE | ROWS | COLUMNS, FILTER = AGGREGATE | CLEAR
 const HAS_HEADER = 8, KEY_COUNT_SHIFT = 4
 const FILTER_AND = 1, FILTER_OR = 2
 const MOVING = DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT
+// Flags a request can carry, and one that only this run sets: the cell
+// took the default currency format from a Currency written through Value.
+const CELL_FLAGS = DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT | SORT_UNSAFE | NUMBER_FORMAT
+const CURRENCY_ADDED = 256
 const RECEIVER_SHEET = 1, RECEIVER_RANGE = 2, RECEIVER_FILTER = 3, RECEIVER_VISIBLE = 4
 // The target table is independent of scalar storage. Saved Range locals
 // use offsets 1..LOCALS-1, disjoint from the two block bands and the stack.
@@ -65,6 +69,8 @@ export class Excel implements Adapter {
   private readonly textRow: Int32Array
   private readonly dirty: Int32Array
   private readonly target: Int32Array
+  // Whether each target slot was bound through Value2.
+  private readonly value2: Int32Array
   private readonly receiver: Int32Array
   private readonly source: Int32Array
   private readonly dest: Int32Array
@@ -102,6 +108,7 @@ export class Excel implements Adapter {
   private filterRevision = 0
   constructor(private readonly s: Syntax, private readonly v: Scalars, input: Wire) {
     this.target = s.words(5 * TARGET_SLOTS)
+    this.value2 = s.words(TARGET_SLOTS)
     this.receiver = s.words(LIMIT.nodes + 1)
     this.source = s.words(LIMIT.nodes + 1)
     this.dest = s.words(LIMIT.nodes + 1)
@@ -131,9 +138,9 @@ export class Excel implements Adapter {
     this.tables = new Tables(s, v, TABLE_NAME)
     this.sheets = input.uint()
     const active = input.uint()
-    this.active = (active & ~(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY | GRID_PICK)) >>> 0
+    this.active = (active & ~(DEFAULT_FORMATTED_TEXT | DEFAULT_CURRENCY | DEFAULT_NUMBER_FORMAT | GRID_PICK)) >>> 0
     this.defaultFormat = (active & DEFAULT_FORMATTED_TEXT ? FORMATTED_TEXT : 0) |
-      (active & DEFAULT_CURRENCY ? CURRENCY_CELL : 0)
+      (active & DEFAULT_CURRENCY ? CURRENCY_CELL : 0) | (active & DEFAULT_NUMBER_FORMAT ? NUMBER_FORMAT : 0)
     if (this.sheets > SHEETS_MAX || this.active >= this.sheets) s.fail('Protection', 'sheet scope')
     if (active & GRID_PICK) {
       this.pick = [input.uint(), input.uint(), input.uint(), input.uint(), input.uint(), input.uint()]
@@ -154,8 +161,8 @@ export class Excel implements Adapter {
         if (!row || row > ROWS_MAX || !col || col > COLS_MAX) s.fail('Protection', 'coordinate')
         const id = this.locate(cellKey(i, row, col), 0)
         if (this.flags[id]) s.fail('Protection', 'duplicate cell')
-        const raw = input.uint(), state = (raw & ~(DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT | SORT_UNSAFE)) >>> 0
-        this.formats[id] = raw & (DATE_CELL | CURRENCY_CELL | FORMATTED_TEXT | WRITTEN_TEXT | SORT_UNSAFE)
+        const raw = input.uint(), state = (raw & ~CELL_FLAGS) >>> 0
+        this.formats[id] = raw & CELL_FLAGS
         if (state > 2 || ((raw & CURRENCY_CELL) && (raw & DATE_CELL))) s.fail('Protection', 'cell state')
         this.flags[id] = state + 1 // editable, read only, unavailable
         this.cells[this.materialized++] = id
@@ -641,7 +648,7 @@ export class Excel implements Adapter {
     else if (name(member) === 'row' && !write && !invoke) mode = COUNT | ROWS
     else if (name(member) === 'column' && !write && !invoke) mode = COUNT | COLUMNS
     else if (name(member) === 'clearcontents' && invoke) mode = CLEAR
-    else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = write ? WRITE : name(member) === 'value2' ? READ | VALUE2 : READ
+    else if ((name(member) === 'value' || name(member) === 'value2') && !invoke) mode = (write ? WRITE : READ) | (name(member) === 'value2' ? VALUE2 : 0)
     if (!mode) return 0
     if ((mode & (READ | WRITE)) && ungroupedName(ref)) {
       const source = reference(ref)
@@ -866,7 +873,7 @@ export class Excel implements Adapter {
     }
     // Only the direct write of a visible iterator can carry a negative
     // endpoint. The destination remains one cell, never a bulk target.
-    this.setTarget(slot, sheet, r, c, lastRow, visible ? -this.filterRevision : lastCol, t)
+    this.setTarget(slot, sheet, r, c, lastRow, visible ? -this.filterRevision : lastCol, t, !!(op & VALUE2))
     if (op & CLEAR) this.assign(slot, -1, t)
     else if (!(op & WRITE)) v.put(slot, Kind.Missing, 0, t) // a step has no scalar value
   }
@@ -1225,9 +1232,10 @@ export class Excel implements Adapter {
     filter.set([sheet + 1, r - 1, c - 1, lastRow - 1, lastCol - 1, hidden])
     this.filterRevision++
   }
-  private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number) {
+  private setTarget(slot: number, sheet: number, r: number, c: number, lastRow: number, lastCol: number, t: number, value2 = false) {
     if (slot < 0 || slot >= TARGET_SLOTS) this.s.fail('Limit', 'target slots', t)
     this.target.set([sheet, r, c, lastRow, lastCol], slot * 5)
+    this.value2[slot] = Number(value2)
   }
   private read(sheet: number, row: number, col: number, op: number, slot: number, t: number, visible = false) {
     this.checkCell(sheet, row, visible, t)
@@ -1284,22 +1292,30 @@ export class Excel implements Adapter {
     if (lastCol < 0) {
       if (-lastCol !== this.filterRevision || sheet + 1 !== this.filter[0]) this.s.fail('Unsupported', 'filter changed', t)
       this.s.spend(t)
-      return this.write(sheet, r, c, slot, t, true)
+      return this.write(sheet, r, c, slot, t, true, 0, !!this.value2[target])
     }
     this.s.spend(t, (lastRow - r + 1) * (lastCol - c + 1))
     for (let row = r; row <= lastRow; row++) for (let col = c; col <= lastCol; col++)
-      this.write(sheet, row, col, slot, t)
+      this.write(sheet, row, col, slot, t, false, 0, !!this.value2[target])
   }
-  // Converts the source slot in place. Transfers must pass a scratch copy.
-  private write(sheet: number, row: number, col: number, slot: number, t: number, visible = false, textRow = 0) {
+  // Converts a Date in the source slot in place. Transfers must pass a
+  // scratch copy. A Currency stays, because one assignment can store it in
+  // several cells.
+  private write(sheet: number, row: number, col: number, slot: number, t: number, visible = false, textRow = 0, value2 = false) {
     this.checkCell(sheet, row, visible, t)
     const id = this.locate(cellKey(sheet, row, col), t)
     if (this.flags[id] === 2 || this.flags[id] === 3) this.s.fail('Protection', 'read-only cell', t)
     // Store worksheet numbers so Value and Value2 can read the same write.
-    if (slot >= 0 && (this.v.type[slot] === Kind.Currency || this.v.type[slot] === Kind.Date))
+    if (slot >= 0 && this.v.type[slot] === Kind.Date)
       this.v.put(slot, Kind.Double, this.v.worksheetNumber(slot, t), t)
-    if ((this.formats[id] & DATE_CELL) && slot >= 0 && (this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
-      this.v.worksheetDate(this.v.number(slot, t), t)
+    // Through Value, Excel stores a Currency rounded to cents whatever the
+    // cell's format, and gives a General cell its default currency format.
+    // Value2 stores all four decimals and leaves the format alone.
+    const money = slot >= 0 && this.v.type[slot] === Kind.Currency
+    const amount = money ? this.v.cellMoney(slot, t, value2) : 0
+    const format = this.flags[id] ? this.formats[id] : this.defaultFormat
+    if ((format & DATE_CELL) && slot >= 0 && (money || this.v.type[slot] === Kind.Double || this.v.type[slot] === Kind.Long))
+      this.v.worksheetDate(money ? amount : this.v.number(slot, t), t)
     if (this.flags[id] !== 4) {
       if (this.changes >= this.dirty.length) this.s.fail('Limit', 'writes', t)
       if (!this.flags[id]) {
@@ -1309,9 +1325,14 @@ export class Excel implements Adapter {
       this.dirty[this.changes++] = id
       this.flags[id] = 4
     }
+    // The cell is no longer plain, so a later sort or filter refuses it,
+    // as it will when the next run sees the format in the snapshot.
+    if (money && !value2 && !(format & (NUMBER_FORMAT | MOVING)))
+      this.formats[id] |= CURRENCY_CELL | NUMBER_FORMAT | SORT_UNSAFE | CURRENCY_ADDED
     this.revision++
     this.textRow[id] = textRow
     if (slot < 0) this.v.put(FIRST + id, Kind.Empty, 0, t)
+    else if (money) this.v.put(FIRST + id, Kind.Double, amount, t)
     else this.v.copy(FIRST + id, slot, t)
     // Count every materialized cell, just as the next run does when the
     // host encodes the combined overlay. Clearing cannot shrink this box.
@@ -1336,7 +1357,7 @@ export class Excel implements Adapter {
     for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
       this.s.spend(t)
       this.v.copy(scratch, start + row + col * rows, t)
-      this.write(sheet, r + row, c + col, scratch, t)
+      this.write(sheet, r + row, c + col, scratch, t, false, 0, !!this.value2[target])
     }
   }
   copy(target: number, source: number, op: number, t: number) {
@@ -1356,13 +1377,14 @@ export class Excel implements Adapter {
       this.s.spend(t, 2)
       const at = backward ? cells - 1 - i : i, row = Math.floor(at / cols), col = at % cols
       this.read(from, r + row, c + col, op, source, t)
-      this.write(sheet, toRow + row, toCol + col, source, t)
+      this.write(sheet, toRow + row, toCol + col, source, t, false, 0, !!this.value2[target])
     }
   }
   publish(out: Wire) {
     out.write(this.changes)
     for (let i = 0; i < this.changes; i++) {
       const id = this.dirty[i], key = this.keys[id], slot = FIRST + id
+      if (this.formats[id] & CURRENCY_ADDED) out.write(CURRENCY_FORMAT)
       if (this.textRow[id]) {
         out.write(MOVED_TEXT)
         out.write(this.textRow[id] - 1)

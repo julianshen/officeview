@@ -1,7 +1,7 @@
 import JSZip from 'jszip'
 import { expect, it } from 'vitest'
 import { OfficePackage } from '../src/core/zip'
-import { ROW_OPERATIONS_DISABLED, sheetCellCount, TABLE_ROWS_ONLY, TABLES, Wire } from '../src/worker/vba/wire'
+import { DEFAULT_NUMBER_FORMAT, ROW_OPERATIONS_DISABLED, sheetCellCount, TABLE_ROWS_ONLY, TABLES, Wire } from '../src/worker/vba/wire'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot, type Overlay } from '../src/xlsx/vba/overlay'
 import { VBA_CASES, buildVbaCase } from './helpers/vba-cases'
@@ -30,7 +30,7 @@ function wire(fill: (w: Wire) => void) {
 }
 function encoded(snap: WorkbookSnapshot, overlay: Overlay = new Map()) {
   const r = wire(w => snap.encode(w, overlay, 0))
-  expect([r.uint(), r.uint(), r.text()]).toEqual([1, 0, 'Data'])
+  expect([r.uint(), r.uint() & ~DEFAULT_NUMBER_FORMAT, r.text()]).toEqual([1, 0, 'Data'])
   const word = r.uint()
   const count = snap.view(overlay).sheets[0].rows.reduce((n, row) => n + row.cells.length, 0)
   expect(sheetCellCount(word)).toBe(count)

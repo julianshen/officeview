@@ -20,7 +20,7 @@ export async function variantChecks(check, sub) {
     'v = "done"\n' +
     'Cells(1, 2).Value = v\n' +
     'MsgBox "retyped"',
-  ), { messages: ['retyped'], value: null, changes: [[0, 0, 0, 12.3456], [0, 0, 1, 'done']] })
+  ), { messages: ['retyped'], value: null, changes: [[0, 0, 0, 12.35], [0, 0, 1, 'done']], currency: ['A1'] })
 
   // Reading an empty vs populated worksheet cell into a Variant local.
   await check(sub(

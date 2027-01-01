@@ -11,7 +11,7 @@ export async function byrefChecks(check, sub) {
   ) +
     '\nPrivate Sub UpdateAll(ByRef a As Long, b As Double, ByRef c As Currency, s As String, ByRef f As Boolean)\n' +
     'a = a + 4\nb = b * 2\nc = c + 2.25@\ns = s & "!"\nf = Not f\nEnd Sub',
-  { messages: [], value: null, changes: [[0, 0, 0, 7], [0, 0, 1, 3], [0, 0, 2, 12.25], [0, 0, 3, 'hi!'], [0, 0, 4, true]] })
+  { messages: [], value: null, changes: [[0, 0, 0, 7], [0, 0, 1, 3], [0, 0, 2, 12.25], [0, 0, 3, 'hi!'], [0, 0, 4, true]], currency: ['C1'] })
 
   // Pure UDF entry calling a Private Function with explicit ByRef and omitted passing mode.
   await check(
@@ -45,7 +45,7 @@ export async function byrefChecks(check, sub) {
   ) +
     '\nPrivate Sub AliasVar(ByRef a As Variant, ByRef b As Variant)\n' +
     'a = 4.25@\nb = b + 0.75@\nEnd Sub',
-  { messages: [], value: null, changes: [[0, 0, 0, 5]] })
+  { messages: [], value: null, changes: [[0, 0, 0, 5]], currency: ['A1'] })
 
   // Multi-hop alias forwarding (Main -> Middle -> Leaf) and ByVal breaking alias.
   await check(
@@ -111,7 +111,7 @@ export async function byrefChecks(check, sub) {
     'If Not IsEmpty(x) Then\nMsgBox "bad-start"\nEnd If\n' +
     'x = 9\nx = "text"\nx = True\nx = Empty\nEnd Sub\n' +
     'Private Sub SetCur(x As Variant)\nx = 12.3456@\nEnd Sub',
-  { messages: ['cur'], value: null, changes: [[0, 0, 0, 12.3456]] })
+  { messages: ['cur'], value: null, changes: [[0, 0, 0, 12.35]], currency: ['A1'] })
 
   const optToByRef =
     'Function Main(Optional ByVal x As Variant) As Long\n' +

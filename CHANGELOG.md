@@ -52,6 +52,11 @@ in git history.
 - Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
 - A second VBA sort can use saved text moved by an earlier sort. The macro panel explains ambiguous filter criteria, missing sort headers and the separate limits on writes and computation.
 
+- **A macro's Currency amounts land in a cell as Excel leaves them.** A procedure that writes a Currency with `.Value` now stores the amount rounded to two decimals, ties away from zero (7.125 becomes 7.13), and a General cell takes the format `$#,##0.00_);($#,##0.00)`, so 100 shows as `$100.00` and -7 as `($7.00)`. A cell that already has a number format keeps it, and `.Value2` stores all four decimals and changes no format. The format stays on the cell for later runs, so a procedure that reads it back with `.Value` gets a Currency, and sorting or filtering that cell is refused like any other formatted cell. Measured in Excel for Mac 16.118; Excel for Windows has not confirmed it. Deploy the worker and viewer together: the macro wire format is now version 8.
+- **A Currency can be combined with a Double in a macro.** These used to be refused. A sum or difference is a Currency, with the Double rounded to four decimals first (0.3 + 0.00005 is 0.3001). A product with a Double, and any division of a Currency, is a Double with all its decimals (19.95 × 0.0825 is 1.645875). A comparison treats the Double as a Currency, so 2.35 equals 2.35000001. Measured in Excel for Mac 16.118, where a product and a quotient differ from the language specification.
+
+- **A VBA function that returns a Date in a workbook using the 1904 date system gives Excel's result.** Excel does not shift the returned date into the 1904 system, so the cell holds a serial 1,462 days later than the same date written by a procedure. The viewer used to shift it. Dates a procedure writes, and both cases in a 1900 workbook, are unchanged.
+
 - A confirmed direct Excel function call now uses the same 15 significant digits for numeric formula literals as a reviewed formula chain. Both actions refuse nonzero literals that would become zero. Cell references retain their stored precision.
 
 ## [0.15.0] - 2026-12-29

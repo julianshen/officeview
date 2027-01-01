@@ -423,7 +423,7 @@ export function calculateChain(s: Syntax, values: Scalars, input: Wire, output: 
         }
         s.withFrames(() => interpret(program, values, proc[pc], argc, effects))
         actual = 0
-        stack[top++] = values.worksheetNumber(0, s.token[proc[pc]])
+        stack[top++] = values.resultNumber(0, s.token[proc[pc]])
       } else if (op === ChainOp.Negate) stack[top - 1] = -stack[top - 1]
       else {
         const right = stack[--top], left = stack[top - 1]

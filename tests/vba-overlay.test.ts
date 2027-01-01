@@ -5,7 +5,7 @@ import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { asVariant } from '../src/testdata/macro-fixtures'
 import { parseXlsx } from '../src/xlsx/parse'
 import { WorkbookSnapshot } from '../src/xlsx/vba/overlay'
-import { sheetCellCount, Wire, SORT_UNSAFE, type Value } from '../src/worker/vba/wire'
+import { sheetCellCount, Wire, SORT_UNSAFE, NUMBER_FORMAT, type Value } from '../src/worker/vba/wire'
 
 const book = async (formula = 'Tax(A1,2,"fee, tax")') => asVariant(await buildXlsx([{
   name: 'Data', rows: [{ r: 1, cells: [{ ref: 'A1', v: 5 }, { ref: 'B1', v: 10, formula }] }],
@@ -62,7 +62,7 @@ describe('local macro view transaction', () => {
     w.finish()
     const r = new Wire(w.bytes, true)
     expect([r.uint(), r.uint(), r.text(), r.uint()]).toEqual([1, 0, 'Data', 2])
-    expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 1, 4 | SORT_UNSAFE, 5])
+    expect([r.uint(), r.uint(), r.uint(), r.value()]).toEqual([1, 1, 4 | SORT_UNSAFE | NUMBER_FORMAT, 5])
     cell.value = 5.5
     expect(() => new WorkbookSnapshot(doc)).toThrow('MacroProtectionError')
   })

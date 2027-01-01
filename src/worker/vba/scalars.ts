@@ -1,4 +1,4 @@
-import { checked, fromNumber, integerValue, product, rounded, toNumber } from './currency'
+import { cellAmount, checked, fromNumber, integerValue, product, rounded, toNumber } from './currency'
 import { checkedDate, dateAdd, dateDiff, datePart, dateSerial } from './dates'
 import { validDateSerial } from './wire'
 import { LIMIT, Syntax } from './syntax'
@@ -49,13 +49,19 @@ export class Scalars {
     this.units[slot] = checked(this.s, t, n)
     this.type[slot] = Kind.Currency
   }
-  // Arithmetic widens Long exactly. Only assignment and CCur convert Double.
+  // Arithmetic widens Long exactly. Assignment, CCur, a comparison and a sum
+  // or difference convert a Double. A product or quotient uses mixed().
   private money(slot: number, t: number, convert = false) {
     this.s.spend(t)
     if (this.type[slot] === Kind.Currency) return this.units[slot]
     if (this.type[slot] === Kind.Long) return BigInt(this.value[slot]) * 10_000n
     if (convert && this.type[slot] === Kind.Double) return fromNumber(this.s, t, this.value[slot])
     return this.s.fail('Unsupported', 'Currency operand', t)
+  }
+  // An operand of Currency arithmetic that Excel carries out in Doubles.
+  private mixed(slot: number, t: number) {
+    if (this.type[slot] === Kind.Double) { this.s.spend(t); return this.value[slot] }
+    return toNumber(this.s, t, this.money(slot, t))
   }
   worksheetDate(serial: number, t: number) {
     if (!validDateSerial(serial, this.date1904)) this.s.fail('Unsupported', 'worksheet date', t)
@@ -71,6 +77,25 @@ export class Scalars {
     }
     if (this.type[slot] === Kind.Currency) return toNumber(this.s, t, this.money(slot, t))
     return this.number(slot, t)
+  }
+  // The worksheet number for a Currency slot. Value2 stores all four
+  // decimals. Value stores the amount rounded to cents.
+  cellMoney(slot: number, t: number, value2: boolean) {
+    const units = this.money(slot, t)
+    return toNumber(this.s, t, value2 ? units : cellAmount(units))
+  }
+  // What a formula receives when a function returns. Excel hands a Date
+  // back as its automation serial and does not shift it into the 1904
+  // system, so the cell lands 1,462 days later than the same date written
+  // by a Sub (measured in Excel for Mac 16.118, validation V58). The 1900
+  // result still goes through the worksheet mapping above.
+  resultNumber(slot: number, t: number) {
+    if (this.date1904 && this.type[slot] === Kind.Date) {
+      const serial = this.value[slot]
+      if (!validDateSerial(serial, true)) this.s.fail('Unsupported', 'worksheet date', t)
+      return serial
+    }
+    return this.worksheetNumber(slot, t)
   }
   put(slot: number, kind: Kind, value: number, t: number) {
     if (slot < 0 || slot >= this.type.length) this.s.fail('Limit', 'value slots', t)
@@ -180,7 +205,9 @@ export class Scalars {
         if (this.type[i] !== Kind.Date) this.s.fail('Unsupported', 'date comparison', t)
         return this.value[i]
       }
-      if (this.type[left] === Kind.Currency || this.type[right] === Kind.Currency) return this.money(i, t)
+      // Excel compares a Currency with a Double as Currencies: 2.35 equals
+      // 2.35000001 and is not above 2.34999 (Excel for Mac 16.118).
+      if (this.type[left] === Kind.Currency || this.type[right] === Kind.Currency) return this.money(i, t, true)
       if (this.type[i] === Kind.String && this.type[left] === this.type[right]) return this.text(i, t)
       if (this.type[i] === Kind.Boolean && this.type[left] === this.type[right]) return -this.value[i]
       return this.number(i, t)
@@ -219,7 +246,17 @@ export class Scalars {
       return this.s.fail('Unsupported', 'date operator', t)
     }
     if (lhs === Kind.Currency || rhs === Kind.Currency) {
-      const a = this.money(slot, t), b = this.money(right, t)
+      // Measured in Excel for Mac 16.118. Division, and a product with a
+      // Double, are ordinary Double arithmetic. In a sum or difference the
+      // Double becomes a Currency first, as CCur would make it, and the
+      // result is a Currency: 0.3@ + 0.00005 is 0.3001.
+      const real = lhs === Kind.Double || rhs === Kind.Double
+      if (op === '/' || (real && op === '*')) {
+        const x = this.mixed(slot, t), y = this.mixed(right, t)
+        if (op === '/' && !y) this.s.fail('Runtime', 'division by zero', t)
+        return this.put(slot, Kind.Double, op === '/' ? x / y : x * y, t)
+      }
+      const a = this.money(slot, t, real), b = this.money(right, t, real)
       switch (op) {
         case '+': return this.amount(slot, a + b, t)
         case '-': return this.amount(slot, a - b, t)

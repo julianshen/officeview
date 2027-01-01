@@ -204,6 +204,7 @@ export async function arrayChecks(check, sub) {
       [0, 0, 0, -12], [0, 0, 1, 2.5], [0, 0, 2, 5],
       [0, 0, 3, 'a"b-ok'], [0, 0, 4, true], [0, 0, 5, 12.35], [0, 0, 6, 'keep'],
     ],
+    currency: ['C1', 'F1'],
   })
 
   // Exact 64-bit Currency precision inside a 2D array, lossy export refusal, and overflow.
