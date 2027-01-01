@@ -705,13 +705,17 @@ export function generalNumberText(value: number, semantics: ResolvedSemantics): 
   const decimal = regionOf(semantics.locale)?.decimal ?? '.'
   const magnitude = Math.abs(value)
   let text: string
-  if (magnitude !== 0 && (magnitude >= 1e11 || magnitude < 1e-4)) {
+  // A small value keeps plain notation when it fits exactly (0.00001); otherwise, and below 1E-09, General writes an exponent.
+  const plainSmall = magnitude >= 1e-9 && Number(value.toFixed(9)) === Number(value.toPrecision(15))
+  if (magnitude !== 0 && (magnitude >= 1e11 || (magnitude < 1e-4 && !plainSmall))) {
     const [mantissa, exponent] = value.toExponential(5).split('e')
     const power = Number(exponent)
     text = `${String(Number(mantissa))}E${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`
   } else {
     const whole = Math.max(1, Math.floor(Math.log10(Math.max(magnitude, 1))) + 1)
-    text = String(Number(value.toFixed(Math.max(0, 10 - whole))))
+    const fixed = value.toFixed(Math.max(0, 10 - whole))
+    text = fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed
+    if (text === '-0') text = '0'
   }
   return decimal === '.' ? text : text.replace('.', decimal)
 }
