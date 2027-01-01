@@ -133,15 +133,25 @@ export async function openRichValues(pkg: Pkg, metadataPath: string | undefined,
     }
   }
   let work = 0
+  const arraysDone = new Map<number, RichArray | undefined>()
   const array = (i: number | undefined): RichArray | undefined => {
-    const node = i === undefined ? undefined : arrays[i]
-    if (!node || work > RICH_WORK_MAX) return undefined
-    const all = getChildren(node, 'v')
-    const rows = index(attrs(node).r) ?? 0, cols = index(attrs(node).c) ?? 1
-    if (rows * cols !== all.length) return undefined
-    const kept = all.slice(0, RICH_ARRAY_MAX_CELLS).map(v => scalar(textOf(v), attrs(v).t ?? ''))
-    work += kept.length + 1
-    return { rows, cols, values: kept, ...(all.length > kept.length ? { truncated: true as const } : {}) }
+    if (i === undefined || work > RICH_WORK_MAX) return undefined
+    if (arraysDone.has(i)) return arraysDone.get(i)
+    // Every attempt is charged, and a refused array is remembered like a read one.
+    work += 1
+    const node = arrays[i]
+    let out: RichArray | undefined
+    if (node) {
+      const all = getChildren(node, 'v')
+      const rows = index(attrs(node).r) ?? 0, cols = index(attrs(node).c) ?? 1
+      if (rows * cols === all.length) {
+        const kept = all.slice(0, RICH_ARRAY_MAX_CELLS).map(v => scalar(textOf(v), attrs(v).t ?? ''))
+        work += kept.length
+        out = { rows, cols, values: kept, ...(all.length > kept.length ? { truncated: true as const } : {}) }
+      }
+    }
+    arraysDone.set(i, out)
+    return out
   }
   // A value is resolved once and reused. A value that names itself, directly or through others, resolves to
   // undefined at that link. A value cut short by the depth limit is not remembered, since it may be whole from higher up.
@@ -151,12 +161,16 @@ export async function openRichValues(pkg: Pkg, metadataPath: string | undefined,
     if (i === undefined) return undefined
     if (done.has(i)) return done.get(i)
     if (depth > MAX_DEPTH) { cut = true; return undefined }
+    if (active.has(i) || work > RICH_WORK_MAX) return undefined
+    // Every attempt is charged, and a value that cannot be read is remembered, so asking again costs nothing.
+    work += 1
     const node = values[i]
     const structure = node && structures[index(attrs(node).s) ?? -1]
-    if (!node || !structure || active.has(i) || work > RICH_WORK_MAX) return undefined
-    const raw = getChildren(node, 'v').map(v => textOf(v))
-    if (raw.length !== structure.keys.length) return undefined
-    work += raw.length + 1
+    const given = node && structure ? getChildren(node, 'v') : undefined
+    // Counted before any text is read: a value with far more entries than its structure has keys is refused as is.
+    if (!node || !structure || !given || given.length !== structure.keys.length) { done.set(i, undefined); return undefined }
+    const raw = given.map(v => textOf(v))
+    work += raw.length
     active.add(i)
     const outerCut = cut
     cut = false

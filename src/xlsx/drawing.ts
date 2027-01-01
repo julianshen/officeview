@@ -857,19 +857,28 @@ function rasterSize(bytes: Uint8Array): { width: number; height: number } | unde
   return undefined
 }
 
+/** Column and row starts per sheet, shared between calls of `placeCellPicture`. */
+export type CellPictureEdges = Map<XlsxSheet, { xs: number[]; ys: number[] }>
+
 /**
  * A picture saved inside a cell (a Python plot returned as an Excel value), as a picture drawing over that cell: the
  * whole picture, in its own proportions, centred in the cell's box (the merge's box when the cell starts one). It goes
  * through the same decode and paint path as any worksheet picture. Nothing is added when the box is empty or the
  * picture's size cannot be read.
  */
-export function placeCellPicture(sheet: XlsxSheet, row: number, col: number, ref: string, image: { part: string; data: Uint8Array; mime: string }): boolean {
+export function placeCellPicture(sheet: XlsxSheet, row: number, col: number, ref: string, image: { part: string; data: Uint8Array; mime: string }, edges?: CellPictureEdges): boolean {
   if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return false
   const size = rasterSize(image.data)
   if (!size) return false
   const merge = sheet.mergeRanges.find(range => range.minRow === row && range.minCol === col)
   const lastRow = Math.min(MAX_ROWS - 1, merge?.maxRow ?? row), lastCol = Math.min(MAX_COLS - 1, merge?.maxCol ?? col)
-  const xs = prefixes(sheet, 'col', lastCol + 1), ys = prefixes(sheet, 'row', lastRow + 1)
+  // With a shared `edges`, a sheet's column and row starts are worked out once for all its pictures, not once each.
+  let known = edges?.get(sheet)
+  if (!known || known.xs.length <= lastCol + 1 || known.ys.length <= lastRow + 1) {
+    known = { xs: prefixes(sheet, 'col', edges ? Math.max(lastCol + 1, (known?.xs.length ?? 0) * 2) : lastCol + 1), ys: prefixes(sheet, 'row', edges ? Math.max(lastRow + 1, (known?.ys.length ?? 0) * 2) : lastRow + 1) }
+    edges?.set(sheet, known)
+  }
+  const { xs, ys } = known
   // One pixel in from each edge, so the cell's grid lines stay visible.
   const x = xs[col]! + 1, y = ys[row]! + 1, width = (xs[lastCol + 1] ?? x) - x - 1, height = (ys[lastRow + 1] ?? y) - y - 1
   if (!(width > 0 && height > 0)) return false

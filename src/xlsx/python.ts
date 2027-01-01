@@ -19,7 +19,9 @@ export const PYTHON_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheet
 
 export { PYTHON_NOTICE, PYTHON_NOTICE_CODE } from '../core/python'
 
-/** The Python part is read only up to this declared size; a larger one is reported without its code. */
+/** At most this many pictures are drawn inside cells. A cell past it keeps the fallback the file saved. */
+export const PYTHON_CELL_PICTURES_MAX = 1024
+/** The Python part is read only while it inflates to at most this many bytes; a larger one is reported without its code. */
 export const PYTHON_PART_MAX_BYTES = 8 * 1024 * 1024
 /** At most this many cells are listed; `cellCount` still counts them all. */
 export const PYTHON_CELLS_MAX = 4096
@@ -252,7 +254,7 @@ export async function readPython(pkg: PythonPackage, pythonPath: string | undefi
       parts.set(image.part, part)
     }
     const bytes = part?.bytes, mime = part?.mime
-    if (bytes && mime) { image.data = bytes; image.mime = mime; if (result.kind === 'image') { const fallback = { value: cell.value, valueIsError: cell.valueIsError }; cell.value = ''; cell.valueIsError = false; pictures?.push({ sheet, cell, part: image.part, data: bytes, mime, fallback }) } }
+    if (bytes && mime) { image.data = bytes; image.mime = mime; if (result.kind === 'image' && pictures && pictures.length < PYTHON_CELL_PICTURES_MAX) { const fallback = { value: cell.value, valueIsError: cell.valueIsError }; cell.value = ''; cell.valueIsError = false; pictures.push({ sheet, cell, part: image.part, data: bytes, mime, fallback }) } }
   }
   return info
 }

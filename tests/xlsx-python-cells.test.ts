@@ -5,7 +5,7 @@ import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
 import { evaluateWorkbookFormulas } from '../src/xlsx/formula/workbook'
-import { parsePythonFormula, PYTHON_CELLS_MAX, PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../src/xlsx/python'
+import { parsePythonFormula, PYTHON_CELL_PICTURES_MAX, PYTHON_CELLS_MAX, PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../src/xlsx/python'
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -61,7 +61,8 @@ describe('doc.python', () => {
     expect(doc.python!.bytes).toBeGreaterThan(0)
     expect(doc.sheets[0].rows[0].cells[2].value).toBe(3)
     // A Python cell with no saved result stays empty: the formula engine's #NAME? is not shown for it.
-    expect(doc.sheets[0].rows[0].cells[3]).toMatchObject({ value: '', valueIsError: false })
+    // The empty text is the cell's cache from then on, so a recalculation keeps it. A formula that reads the cell sees a text, not a blank.
+    expect(doc.sheets[0].rows[0].cells[3]).toMatchObject({ value: '', hasCachedValue: true, valueIsError: false })
   })
 
   it('lists cells in calculation order: sheets in tab order, then row by row', async () => {
@@ -177,6 +178,31 @@ describe('hostile workbooks', () => {
     expect(performance.now() - started).toBeLessThan(5000)
     expect(doc.python!.cellCount).toBe(4)
   })
+  it('a value with far more entries than its structure has keys is refused once, however often it is named', async () => {
+    const K = 4000, M = 100000
+    const started = performance.now()
+    await variant(async zip => {
+      zip.file('xl/richData/rdrichvaluestructure.xml', `<rvStructures xmlns="${RD}"><s t="_x">${Array.from({ length: K }, (_, i) => `<k n="k${i}" t="r"/>`).join('')}</s><s t="_y"><k n="a" t="s"/></s></rvStructures>`)
+      zip.file('xl/richData/rdrichvalue.xml', `<rvData xmlns="${RD}"><rv s="0">${'<v>1</v>'.repeat(K)}</rv><rv s="1">${'<v>x</v>'.repeat(M)}</rv></rvData>`)
+      zip.file('xl/metadata.xml', (await zip.file('xl/metadata.xml')!.async('string')).replace(/<xlrd:rvb i="\d+"\/>/g, '<xlrd:rvb i="0"/>'))
+    })
+    expect(performance.now() - started).toBeLessThan(8000)
+  }, 30000)
+  it('in-cell pictures are capped per workbook, and a cell past the cap keeps its saved fallback', async () => {
+    const N = PYTHON_CELL_PICTURES_MAX + 5
+    const started = performance.now()
+    const doc = await variant(async zip => {
+      const vm = /<c r="D7"[^>]*vm="(\d+)"/.exec(await zip.file('xl/worksheets/sheet1.xml')!.async('string'))![1]
+      const cells = Array.from({ length: N }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="e" vm="${vm}"><f>_xlfn._xlws.PY(3,0)</f><v>#VALUE!</v></c></row>`)
+      zip.file('xl/worksheets/sheet1.xml', `<worksheet xmlns="${MAIN}"><sheetData>${cells.join('')}</sheetData></worksheet>`)
+      zip.remove('xl/calcChain.xml')
+    })
+    expect(performance.now() - started).toBeLessThan(8000)
+    expect((doc.sheets[0]!.drawings ?? []).filter(d => d.source.element === 'pythonCellPicture')).toHaveLength(PYTHON_CELL_PICTURES_MAX)
+    const cells = doc.sheets[0]!.rows.flatMap(r => r.cells)
+    expect(cells[0]).toMatchObject({ value: '', valueIsError: false })
+    expect(cells.at(-1)).toMatchObject({ value: '#VALUE!' })
+  }, 30000)
   it('a key named __proto__ stays an ordinary key and changes no prototype', async () => {
     const doc = await variant(async zip => {
       const structures = await zip.file('xl/richData/rdrichvaluestructure.xml')!.async('string')

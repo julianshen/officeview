@@ -18,7 +18,7 @@ import type {
 import { parseDefinedNames } from './formula/names'
 import { parseTableMetadata, isTablePartSource } from './formula/tables'
 import { collectDeclaredTable, createDeclaredBudget, declaredSheetBuilder, hasDeclaredFiltering, parseDeclaredContainer, type DeclaredSheetFilters } from './view/declaredFilters'
-import { parseWorksheetDrawings, placeCellPicture, collectXlsxImages, settleChartFallbacks } from './drawing'
+import { parseWorksheetDrawings, placeCellPicture, type CellPictureEdges, collectXlsxImages, settleChartFallbacks } from './drawing'
 import { hasXlsxCharts, loadChartModule } from './chartLoader'
 import { ensureCfParser, hasConditionalFormatting } from './cfLoader'
 import { frozenPaneFrom, sheetViewRightToLeft } from './frozenPane'
@@ -616,8 +616,9 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
     doc.python = python
     // A plot saved as a picture inside its cell is drawn there, like any worksheet picture.
     let placed = false
+    const edges: CellPictureEdges = new Map()
     for (const picture of cellPictures) {
-      if (placeCellPicture(picture.sheet, picture.cell.row, picture.cell.col, picture.cell.ref, picture)) placed = true
+      if (placeCellPicture(picture.sheet, picture.cell.row, picture.cell.col, picture.cell.ref, picture, edges)) placed = true
       // A picture that could not be placed leaves the cell with what the file saved under it, not with nothing.
       else Object.assign(picture.cell, picture.fallback)
     }
