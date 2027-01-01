@@ -873,6 +873,31 @@ Spec: `docs/superpowers/specs/2026-11-22-streaming-s4-design.md` ("As built"
 sections). Validation: `docs/validation/streaming-s4a.md`, `streaming-s4b.md`,
 `streaming-s4c.md`.
 
+## Image format: lossless WebP (`raster-webp@1`)
+
+A browser that lists `raster-webp@1` in its HELLO `features` gets its page images (`UNIT_RASTER`) and sheet tiles
+(`XLSX_TILE`) as lossless WebP. Every other session gets PNG, as before. Print pages, notes images and show-plan
+layers are PNG in every session.
+
+- **Same pixels.** The WebP decodes to the RGBA the PNG would hold, byte for byte, transparent pixels included
+  (`test/raster-webp.test.ts`). The visible mark and the Layer-1 mark are applied before the encode, exactly as for
+  PNG, and the delivery record still holds the SHA-256 of the canonical PNG, so `detect` is unchanged.
+- **Where it is made.** In the per-session encode job that already decodes the canonical PNG to add the Layer-1
+  mark: the job now ends in a WebP encode instead of a PNG encode. A session without the forensic mark has its
+  canonical PNG transcoded once, and sessions that share the canonical raster share that result for as long as the
+  render cache keeps the PNG.
+- **The encoder** is libwebp compiled to WebAssembly (`@jsquash/webp`, Apache-2.0), at method 0 and quality 80
+  (`src/mark/webp.ts`). For lossless data quality means effort: above 75 the encoder looks back over the whole image
+  for repeats, which is what finds repeated letter shapes and the repeated visible mark.
+- **What the browser checks.** Only the simple lossless container is accepted (`RIFF`/`WEBP`/one `VP8L` chunk filling
+  the file, of the declared size), so no metadata chunk can ride along, and only in a session that asked for it
+  (`src/stream/raster.ts`).
+- **Framing.** A WebP body is framed at gzip level 0 (stored blocks in the same gzip wrapper): deflate finds nothing
+  in WebP data.
+
+Measured on this build with both marks on (`scripts/stream-compress/README.md`): a page image is about 60 % of its
+PNG size on the wire and a sheet tile 34 to 47 %; the encode job takes 63 to 86 ms per megapixel against 140 to 156.
+
 ## Validation records
 
 Per stage, in `docs/validation/`: `streaming.md` (overview),

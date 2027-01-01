@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 import type { Server, ServerWebSocket } from 'bun'
 import { encodeMessage } from '../../src/stream/frame'
 import { encodeUnit } from '../../src/stream/unit'
-import { encodeRasterBody } from '../../src/stream/raster'
+import { encodeRasterBody, RASTER_WEBP_FEATURE } from '../../src/stream/raster'
 import { AssetTooLarge, encodeAssets } from '../../src/stream/asset-wire'
 import { ASSET_ALLOWANCE } from '../../src/stream/remote/reservation'
 import { encodeManifest, MEDIA_AUDIO_CAPS, type Manifest } from '../../src/stream/manifest'
@@ -388,8 +388,10 @@ export function createStreamServer(o: StreamServerOptions) {
   /** §14 per-kind encoded (`totalLen`) caps. A message over its cap is never
    * framed, so a conforming client never sees an encoded-cap rejection. */
   const ENCODED: Record<number, number> = { [KIND.MANIFEST]: 256 << 10, [KIND.ASSET_DEFINE]: 1 << 20, [KIND.UNIT_RASTER]: 8 << 20, [KIND.UNIT_COMMANDS]: 8 << 20, [KIND.XLSX_TILE]: 8 << 20, [KIND.SHOW_PLAN]: 8 << 20, [KIND.NOTES_RASTER]: NOTES_ENCODED_CAP, [KIND.PRINT_RASTER]: PRINT_ENCODED_CAP, [KIND.MEDIA_CHUNK]: 4 << 20 }
-  const frame = (kind: number, reqId: number, payload: Uint8Array): Uint8Array[] | undefined => {
-    const z = new Uint8Array(gzipSync(payload, { level: 6 }))
+  /** `level`: gzip's. A WebP raster is framed at level 0 (stored blocks inside the same gzip wrapper, so the client
+   * is unchanged): deflate finds nothing in WebP data and only costs time. */
+  const frame = (kind: number, reqId: number, payload: Uint8Array, level: 0 | 6 = 6): Uint8Array[] | undefined => {
+    const z = new Uint8Array(gzipSync(payload, { level }))
     if (z.length + 4 > ENCODED[kind]!) return undefined
     return encodeMessage({ ver: 1, kind: kind as never, reqId, payload, compress: () => z, fragmentBytes: FRAGMENT })
   }
@@ -691,7 +693,8 @@ export function createStreamServer(o: StreamServerOptions) {
     }
     let unmarked: string | undefined
     if (unit.kind === 'raster') {
-      const d = await deliverRaster(alive, s.sid, sd, ui, sc, unit, (u) => prepareUnit(reqId, ui, u), ws.data.gone.signal)
+      const webp = sd.features.includes(RASTER_WEBP_FEATURE)
+      const d = await deliverRaster(alive, s.sid, sd, ui, sc, unit, (u) => prepareUnit(reqId, ui, u, webp), ws.data.gone.signal, webp)
       if (d === undefined) return
       if (typeof d === 'string') return refuse(ws, reqId, d)
       messages = d.messages; unmarked = d.unmarked
@@ -720,15 +723,20 @@ export function createStreamServer(o: StreamServerOptions) {
    * raster, frame it with `pack`, then the durable delivery record — in that
    * order, so a unit over its frame cap leaves no delivery row, and nothing
    * goes out unrecorded. `undefined`: the caller died meanwhile (send nothing). */
-  async function deliverRaster(alive: () => boolean, sid: string, sd: { doc: DocState; forensic?: Issued }, unitIndex: number, scale: number, unit: RenderedUnit & { kind: 'raster' }, pack: (u: RenderedUnit & { kind: 'raster' }) => Uint8Array[][] | undefined, signal?: AbortSignal): Promise<{ messages: Uint8Array[][]; unmarked?: string } | RefusalCode | undefined> {
+  async function deliverRaster(alive: () => boolean, sid: string, sd: { doc: DocState; forensic?: Issued }, unitIndex: number, scale: number, unit: RenderedUnit & { kind: 'raster' }, pack: (u: RenderedUnit & { kind: 'raster' }) => Uint8Array[][] | undefined, signal?: AbortSignal, /** The session takes lossless WebP (`raster-webp@1`): `pack` gets WebP bytes in `png`. Units only; a print page is always PNG. */ webp = false): Promise<{ messages: Uint8Array[][]; unmarked?: string } | RefusalCode | undefined> {
     // Every raster this session receives — fallbacks included — carries its Layer-1 mark.
     let unmarked: string | undefined
     const canonical = sd.forensic ? unit.png : undefined
     if (sd.forensic) {
-      const m = await markUnit(sid, sd, `${unitIndex}@${scale}`, unit, signal)
+      const m = await markUnit(sid, sd, `${unitIndex}@${scale}`, unit, signal, webp)
       if (!alive()) return undefined
       if (typeof m === 'string') return m
       unit = m.unit; unmarked = m.unmarked
+    } else if (webp) {
+      const t = await transcoded(sid, unit, signal)
+      if (!alive()) return undefined
+      if (typeof t === 'string') return t
+      unit = { ...unit, png: t }
     }
     const messages = pack(unit)
     if (!messages) return 'policy-refused'
@@ -1062,7 +1070,7 @@ export function createStreamServer(o: StreamServerOptions) {
   /** One tile for a session: the canonical tile (the render cache, else the pool, then cached), Layer-1 over it on
    * the tile's own basis, the frame, then the durable `tile_deliveries` row (forensic sessions, as units). In that
    * order, so a tile over its frame cap leaves no row. `undefined`: the caller died meanwhile (send nothing). */
-  async function deliverTile(alive: () => boolean, sid: string, sd: { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; clock: SheetClock; forensic?: Issued }, a: TilesArgs, sizes: WireSizes, view: CanonicalView, t: TileCoord, reqId: number, signal: AbortSignal): Promise<Uint8Array[][] | TileRefusalCode | undefined> {
+  async function deliverTile(alive: () => boolean, sid: string, sd: { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; clock: SheetClock; forensic?: Issued; features: readonly string[] }, a: TilesArgs, sizes: WireSizes, view: CanonicalView, t: TileCoord, reqId: number, signal: AbortSignal): Promise<Uint8Array[][] | TileRefusalCode | undefined> {
     // A long batch can outlive the parse: every tile re-charges it.
     if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return 'policy-refused'
     const mark = markOf(sd.policy, sd.decision)
@@ -1077,15 +1085,21 @@ export function createStreamServer(o: StreamServerOptions) {
     if (!alive()) return undefined
     const canonical = tile.png
     let png = canonical, unmarked: string | undefined
+    const webp = sd.features.includes(RASTER_WEBP_FEATURE)
     if (sd.forensic) {
-      const m = await markUnit(sid, sd, tileBasisLabel(a.sheetId, a.zoomStep, a.dpr, t.col, t.row), { png: canonical, w: tile.w, h: tile.h }, signal)
+      const m = await markUnit(sid, sd, tileBasisLabel(a.sheetId, a.zoomStep, a.dpr, t.col, t.row), { png: canonical, w: tile.w, h: tile.h }, signal, webp)
       if (!alive()) return undefined
       if (typeof m === 'string') return m === 'rate-limited' ? 'rate-limited' : 'policy-refused'
       png = m.unit.png; unmarked = m.unmarked
+    } else if (webp) {
+      const w = await transcoded(sid, { png: canonical, w: tile.w, h: tile.h }, signal)
+      if (!alive()) return undefined
+      if (typeof w === 'string') return w === 'rate-limited' ? 'rate-limited' : 'policy-refused'
+      png = w
     }
     let body: Uint8Array
     try { body = encodeTileBody({ sheetIndex: a.sheetIndex, viewGen: a.viewGen, zoomStep: a.zoomStep, dpr: a.dpr, col: t.col, row: t.row, png, w: tile.w, h: tile.h }) } catch { return 'policy-refused' }
-    const f = frame(KIND.XLSX_TILE, reqId, body)
+    const f = frame(KIND.XLSX_TILE, reqId, body, webp ? 0 : 6)
     if (!f) return 'policy-refused'
     // Durable before the tile goes out (never a delivered mark without a record); a failed write refuses it.
     if (sd.forensic) {
@@ -2215,21 +2229,40 @@ export function createStreamServer(o: StreamServerOptions) {
   /** §9.4 steps 4–5 for one session: Layer-1 over the canonical raster under
    * the scratch lease, on the basis keyed by `label` (a unit's `${i}@${scale}`,
    * or `notesBasisLabel`). Unmarkable units ship canonical bytes with a reason. */
-  async function markUnit<U extends { png: Uint8Array; w: number; h: number }>(sid: string, sd: { doc: DocState; forensic?: Issued }, label: string, unit: U, signal?: AbortSignal): Promise<{ unit: U; unmarked?: string } | RefusalCode> {
+  async function markUnit<U extends { png: Uint8Array; w: number; h: number }>(sid: string, sd: { doc: DocState; forensic?: Issued }, label: string, unit: U, signal?: AbortSignal, /** Encode as lossless WebP (`raster-webp@1`): the unit returned holds WebP in `png`, marked or not. */ webp = false): Promise<{ unit: U; unmarked?: string } | RefusalCode> {
     let release: () => void
     try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
     try {
       const kBasis = deriveBasisKey(o.keys.kBasisRoot, sd.doc.docRef, label)
-      const r = await o.pool.encode(sid, { png: unit.png, w: unit.w, h: unit.h, kBasis, code: sd.forensic!.code, ...(o.encodeHangMs ? { hangMs: o.encodeHangMs } : {}) }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
-      if ('unmarked' in r) { forensicStats.unmarked++; return { unit, unmarked: r.unmarked } }
+      const r = await o.pool.encode(sid, { png: unit.png, w: unit.w, h: unit.h, kBasis, code: sd.forensic!.code, ...(webp ? { webp: true } : {}), ...(o.encodeHangMs ? { hangMs: o.encodeHangMs } : {}) }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
+      if ('unmarked' in r) { forensicStats.unmarked++; return { unit: webp ? { ...unit, png: r.png } : unit, unmarked: r.unmarked } }
       forensicStats.marked++
       forensicStats.carriers.push(r.carriers); if (forensicStats.carriers.length > 256) forensicStats.carriers.shift()
       return { unit: { ...unit, png: r.png } }
     } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
   }
 
-  /** Frames a unit's messages under every per-kind cap, or undefined (nothing sent). */
-  function prepareUnit(reqId: number, unitIndex: number, unit: RenderedUnit): Uint8Array[][] | undefined {
+  /** Canonical PNG → its lossless WebP, kept for as long as the render cache keeps the PNG (the key is the cached
+   * bytes themselves), so sessions that share a canonical raster share its transcode. Completed results only: two
+   * sessions that miss together each encode once. */
+  const webpOf = new WeakMap<Uint8Array, Uint8Array>()
+  /** A canonical raster as lossless WebP for a `raster-webp@1` session without the forensic mark: the pool's
+   * transcode under the session's scratch lease, as `markUnit` runs its encode. */
+  async function transcoded(sid: string, unit: { png: Uint8Array; w: number; h: number }, signal?: AbortSignal): Promise<Uint8Array | RefusalCode> {
+    const hit = webpOf.get(unit.png)
+    if (hit) return hit
+    let release: () => void
+    try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
+    try {
+      const out = await o.pool.transcode(sid, { png: unit.png, w: unit.w, h: unit.h }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
+      webpOf.set(unit.png, out)
+      return out
+    } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
+  }
+
+  /** Frames a unit's messages under every per-kind cap, or undefined (nothing sent). `webp`: a raster unit's `png`
+   * holds WebP (see `frame`). */
+  function prepareUnit(reqId: number, unitIndex: number, unit: RenderedUnit, webp = false): Uint8Array[][] | undefined {
     if (unit.kind === 'commands') {
       let payloads: Uint8Array[]
       try { payloads = encodeAssets(unit.assets) } catch (e) { if (e instanceof AssetTooLarge) return undefined; throw e }
@@ -2240,7 +2273,7 @@ export function createStreamServer(o: StreamServerOptions) {
       const f = frame(KIND.UNIT_COMMANDS, reqId, encodeUnit({ unitId: unitIndex, discriminator: 1, body: unit.ops }))
       return f ? [...out, f] : undefined
     }
-    const f = frame(KIND.UNIT_RASTER, reqId, encodeUnit({ unitId: unitIndex, discriminator: 2, body: encodeRasterBody(unit.w, unit.h, unit.png) }))
+    const f = frame(KIND.UNIT_RASTER, reqId, encodeUnit({ unitId: unitIndex, discriminator: 2, body: encodeRasterBody(unit.w, unit.h, unit.png) }), webp ? 0 : 6)
     return f ? [f] : undefined
   }
 

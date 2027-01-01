@@ -55,6 +55,11 @@ export interface StreamOptions {
    * feature, as Stage 3 did.
    */
   streamSheets?: 'tiles' | 'units'
+  /**
+   * The format a stream session asks for its page images and sheet tiles in. Unset (the default) asks for lossless
+   * WebP, which a server that supports it sends in place of PNG: the same pixels in fewer bytes. `'png'` keeps PNG.
+   */
+  streamImages?: 'png'
 }
 
 /**
@@ -140,7 +145,7 @@ export function useOfficeFile(
     // §6.3: the mode is the branch. A stream source (or a promise of one) opens
     // a session through the lazy remote chunk and never reaches a byte reader.
     const openRemote = (src: StreamSource) => import('../stream/remote/open').then((m) => m.openRemoteDocument(src, {
-      signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets,
+      signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets, streamImages: latest.current.streamImages,
       onNotice: (n) => { if (!cancelled) latest.current.onStreamNotice?.(n) },
     }))
     // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
@@ -258,6 +263,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
   streamFonts,
   onStreamNotice,
   streamSheets,
+  streamImages,
   macroNotice = true,
   onMacros,
   region,
@@ -301,6 +307,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
     ...(streamFonts ? { streamFonts } : {}),
     ...(onStreamNotice ? { onStreamNotice } : {}),
     ...(streamSheets ? { streamSheets } : {}),
+    ...(streamImages ? { streamImages } : {}),
   })
   // The macro report belongs to the document it was read from: one call per ready document that carries macros.
   const macrosCallback = useRef(onMacros)

@@ -8,6 +8,7 @@ import { basis } from './basis'
 import { embed, pedestalFor } from './embed'
 import { DEFAULT_PARAMS } from './params'
 import { decodePng, encodePng } from './png'
+import { encodeWebpLossless } from './webp'
 import type { Chip, MarkParams } from './types'
 
 export interface MarkRasterInput { png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; params?: MarkParams }
@@ -16,18 +17,47 @@ export type MarkRasterResult =
   | { unmarked: 'capacity' | 'all-masked'; png: Uint8Array }
 
 export function markRaster(input: MarkRasterInput): MarkRasterResult {
+  const m = embedMark(input)
+  if ('unmarked' in m) return { unmarked: m.unmarked, png: input.png }
+  return { png: encodePng(m.w, m.h, m.rgba), carriers: m.carriers, masked: m.masked, pedestalCells: m.pedestalCells }
+}
+
+/** `markRaster` up to the marked pixels: everything but the final encode. `rgba` of an unmarked result is the
+ * canonical page's pixels, when they were decoded. */
+function embedMark(input: MarkRasterInput): { w: number; h: number; rgba: Uint8ClampedArray | Uint8Array; carriers: number; masked: number; pedestalCells: number } | { unmarked: 'capacity' | 'all-masked'; rgba?: Uint8ClampedArray | Uint8Array } {
   const params = input.params ?? DEFAULT_PARAMS
   let chips: Chip[]
   try { chips = basis(input.kBasis, input.w, input.h, params) } catch (e) {
-    if ((e as Error).message === 'Insufficient carrier capacity') return { unmarked: 'capacity', png: input.png }
+    if ((e as Error).message === 'Insufficient carrier capacity') return { unmarked: 'capacity' }
     throw e
   }
   const d = decodePng(input.png)
   if (d.w !== input.w || d.h !== input.h) throw new Error(`markRaster: PNG is ${d.w}x${d.h}, unit is ${input.w}x${input.h}`)
   const marked = embed({ width: d.w, height: d.h, data: d.rgba }, chips, input.code, params)
   const masked = marked.mark.maskedCells
-  if (masked === params.nChips) return { unmarked: 'all-masked', png: input.png }
-  return { png: encodePng(d.w, d.h, marked.data), carriers: params.nChips - masked, masked, pedestalCells: marked.mark.pedestalCells }
+  if (masked === params.nChips) return { unmarked: 'all-masked', rgba: d.rgba }
+  return { w: d.w, h: d.h, rgba: marked.data, carriers: params.nChips - masked, masked, pedestalCells: marked.mark.pedestalCells }
+}
+
+/**
+ * `markRaster` for a session that takes lossless WebP (`raster-webp@1`): the same marked pixels, encoded as WebP.
+ * The result's `png` field then holds WebP bytes. An unmarked result is the canonical page transcoded, so such a
+ * session never receives a PNG.
+ */
+export async function markRasterWebp(input: MarkRasterInput): Promise<MarkRasterResult> {
+  const m = embedMark(input)
+  if ('unmarked' in m) return { unmarked: m.unmarked, png: await encodeWebpLossless(input.w, input.h, m.rgba ?? sized(input).rgba) }
+  return { png: await encodeWebpLossless(m.w, m.h, m.rgba), carriers: m.carriers, masked: m.masked, pedestalCells: m.pedestalCells }
+}
+
+/** A canonical PNG as lossless WebP, pixel for pixel (a `raster-webp@1` session without the forensic mark). */
+export async function transcodeWebp(input: { png: Uint8Array; w: number; h: number }): Promise<{ png: Uint8Array }> {
+  return { png: await encodeWebpLossless(input.w, input.h, sized(input).rgba) }
+}
+function sized(input: { png: Uint8Array; w: number; h: number }) {
+  const d = decodePng(input.png)
+  if (d.w !== input.w || d.h !== input.h) throw new Error(`transcodeWebp: PNG is ${d.w}x${d.h}, unit is ${input.w}x${input.h}`)
+  return d
 }
 
 /** Admission estimate for one encode job (§14): decoded RGBA, its marked copy,

@@ -743,6 +743,7 @@ Stream options, on `<OfficeFile>` and `useOfficeFile` (ignored for byte sources)
 | `streamClient` | `(source: StreamSource) => WebSocket`-like | Opens the socket. Default: `new WebSocket(source.url)`. |
 | `streamFonts` | `{ baseUrl: string }` | Where you serve the server's font pack (`pack.json` and its font files). Only sessions that send drawing commands instead of images need it. The pack is not in the npm package. |
 | `onStreamNotice` | `(notice: { code: string; unit?: number }) => void` | Load notices, per-page failures, resumes and the code a session ended with. |
+| `streamImages` | `'png'` | The format of streamed page images and sheet tiles. Unset (the default), it asks for lossless WebP, which has the same pixels in fewer bytes, and gets PNG from a server that does not support it. `'png'` keeps PNG. |
 | `streamSheets` | `'tiles' \| 'units'` | How a streamed workbook is shown. Unset (the default), it asks for server-painted tiles with selection, find, copy and screen-reader text, and falls back to page images on an older server. `'tiles'` asks for tiles only; `'units'` asks for page images. |
 
 What a reader gets, when the server allows it:

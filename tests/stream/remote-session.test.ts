@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { gzipSync } from 'node:zlib'
 import { encodeMessage, FRAGMENT_CAP, Reassembler } from '../../src/stream/frame'
 import { encodeManifest, type Manifest } from '../../src/stream/manifest'
-import { encodeRasterBody } from '../../src/stream/raster'
+import { encodeRasterBody, rasterMime } from '../../src/stream/raster'
 import { encodeUnit } from '../../src/stream/unit'
 import { StreamSession } from '../../src/stream/remote/session'
 import { createRemoteDoc } from '../../src/stream/remote/remote-doc'
@@ -57,10 +57,19 @@ function pngHeader(w: number, h: number) {
 }
 const raster = (unitId: number, w = 2, h = 2) => encodeUnit({ unitId, discriminator: 2, body: encodeRasterBody(w, h, pngHeader(w, h)) })
 
-async function opened(m: Partial<Manifest> = {}, extra: { faces?: () => Promise<string[]> } = {}) {
+/** The header of a simple lossless WebP of `w × h` (`RIFF`/`WEBP`/`VP8L`): the session reads nothing past it. */
+function webpHeader(w: number, h: number): Uint8Array {
+  const b = new Uint8Array(26), v = new DataView(b.buffer)
+  b.set([0x52, 0x49, 0x46, 0x46], 0); v.setUint32(4, b.length - 8, true); b.set([0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c], 8)
+  v.setUint32(16, b.length - 20, true); b[20] = 0x2f; v.setUint32(21, (w - 1) | ((h - 1) << 14), true)
+  return b
+}
+const webpRaster = (unitId: number, w = 2, h = 2) => encodeUnit({ unitId, discriminator: 2, body: encodeRasterBody(w, h, webpHeader(w, h)) })
+
+async function opened(m: Partial<Manifest> = {}, extra: { faces?: () => Promise<string[]>; features?: string[] } = {}) {
   const sock = new FakeSocket()
   const manifest: Manifest = { ...exampleManifest(), recorder: { ...exampleManifest().recorder, requiredFaces: [] }, session: { ...exampleManifest().session, token: tokenFor('j1') }, ...m }
-  const p = StreamSession.open({ kind: 'stream', url: 'wss://x/stream' }, { client: () => sock as never, faces: extra.faces ?? (async () => []) })
+  const p = StreamSession.open({ kind: 'stream', url: 'wss://x/stream' }, { client: () => sock as never, faces: extra.faces ?? (async () => []), ...(extra.features ? { features: extra.features } : {}) })
   sock.open(); await settle()
   const hello = sock.sent.find((x) => x.type === 'hello')!
   sock.frame(1, hello.reqId, encodeManifest(manifest))
@@ -187,6 +196,32 @@ describe('StreamSession (scripted socket)', () => {
     expect(s.stats().inFlight).toBe(1)
     u.release(); u.release()
     expect(s.stats()).toMatchObject({ inFlight: 0, inFlightBytes: 0 })
+  })
+  it('a lossless WebP raster is accepted in a session that asked for it (raster-webp@1)', async () => {
+    const { s, sock } = await opened({}, { features: ['raster-webp@1'] })
+    const p = s.unit(0, 1)
+    await settle()
+    sock.frame(3, sock.units()[0]!.reqId, webpRaster(0))
+    const u = await p
+    expect(u).toMatchObject({ kind: 'raster', w: 2, h: 2 })
+    expect(rasterMime((u as { png: Uint8Array }).png)).toBe('image/webp')
+    u.release()
+    // A PNG is still accepted there (an older server ignores the feature).
+    const q = s.unit(0, 1)
+    await settle()
+    sock.frame(3, sock.units()[1]!.reqId, raster(0))
+    const v = await q
+    expect(rasterMime((v as { png: Uint8Array }).png)).toBe('image/png')
+    v.release()
+  })
+  it('a WebP raster in a session that did not ask for it fails the unit', async () => {
+    const { s, sock } = await opened()
+    const p = s.unit(0, 1)
+    await settle()
+    sock.frame(3, sock.units()[0]!.reqId, webpRaster(0))
+    await settle()
+    sock.frame(3, sock.units()[1]!.reqId, webpRaster(0))
+    expect(((await p.then(() => undefined, (x) => x)) as StreamSessionError).code).toBe('unit-failed')
   })
   it('review 2: a raster larger than the requested unit at its bucket is refused', async () => {
     const { s, sock } = await opened({ units: { count: 1, list: [{ w: 2, h: 2 }] } })

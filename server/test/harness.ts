@@ -272,12 +272,13 @@ export class Client {
    * collects its reqId: every kind-5 body, decoded (`decodeTileBody`), up to the closing text (`tiles-done` or a
    * whole-request `refused`) as `end`. `send: false` only collects (the caller sent it).
    */
-  async tiles(reqId: number, req: Record<string, unknown>, o: { ms?: number; send?: boolean } = {}) {
+  /** `webp`: the session's HELLO listed `raster-webp@1`, so a tile may be a lossless WebP. */
+  async tiles(reqId: number, req: Record<string, unknown>, o: { ms?: number; send?: boolean; webp?: boolean } = {}) {
     if (o.send !== false) this.send({ reqId, type: 'tiles', token: this.manifest!.session.token, ...req })
     const tiles: Array<ReturnType<typeof decodeTileBody>> = []
     for (;;) {
       const m = await this.next((m) => ('text' in m && m.text.reqId === reqId) || ('binary' in m && m.binary.reqId === reqId), o.ms)
-      if ('binary' in m) { if (m.binary.kind !== 5) throw new Error(`unexpected kind ${m.binary.kind} on tiles`); tiles.push(decodeTileBody(m.binary.payload)); continue }
+      if ('binary' in m) { if (m.binary.kind !== 5) throw new Error(`unexpected kind ${m.binary.kind} on tiles`); tiles.push(decodeTileBody(m.binary.payload, { webp: o.webp === true })); continue }
       return { tiles, end: m.text }
     }
   }

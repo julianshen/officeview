@@ -102,7 +102,7 @@ describe('client sheet session (S4 §6.10–6.11)', () => {
   it('no sheetMode from the server → units', async () => {
     const socks: FakeSocket[] = []
     const client = () => { const s = new FakeSocket(); socks.push(s); return s as never }
-    const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, streamSheets: 'tiles', faces: async () => [] })
+    const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, streamSheets: 'tiles', streamImages: 'png', faces: async () => [] })
     await settle(); socks[0]!.open(); await settle()
     const hello = socks[0]!.of('hello')[0]!
     expect(hello.features).toEqual(FEATURES)
@@ -442,7 +442,7 @@ describe('sheet request deadlines (fix round 1)', () => {
 
 /** Stage 4b Task 12 (P1, F1): the HELLO each `streamSheets` value sends. */
 describe('4b default HELLO (P1, F1)', () => {
-  async function helloOf(o: { streamSheets?: 'tiles' | 'units' }) {
+  async function helloOf(o: { streamSheets?: 'tiles' | 'units'; streamImages?: 'png' }) {
     const socks: FakeSocket[] = []
     const client = () => { const s = new FakeSocket(); socks.push(s); return s as never }
     const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, faces: async () => [], ...o })
@@ -454,15 +454,18 @@ describe('4b default HELLO (P1, F1)', () => {
     return hello
   }
 
-  it('openRemoteDocument sends sheet-view@1 by default', async () => {
-    expect((await helloOf({})).features).toEqual(['sheet-view@1'])
+  it('openRemoteDocument sends sheet-view@1 and raster-webp@1 by default', async () => {
+    expect((await helloOf({})).features).toEqual(['sheet-view@1', 'raster-webp@1'])
+    expect((await helloOf({ streamImages: 'png' })).features).toEqual(['sheet-view@1'])
   })
 
-  it('explicit tiles sends exactly sheet-tiles@1', async () => {
-    expect((await helloOf({ streamSheets: 'tiles' })).features).toEqual(['sheet-tiles@1'])
+  it('explicit tiles sends sheet-tiles@1 in place of sheet-view@1', async () => {
+    expect((await helloOf({ streamSheets: 'tiles' })).features).toEqual(['sheet-tiles@1', 'raster-webp@1'])
+    expect((await helloOf({ streamSheets: 'tiles', streamImages: 'png' })).features).toEqual(['sheet-tiles@1'])
   })
 
-  it("streamSheets: 'units' sends Stage 3's HELLO", async () => {
-    expect(Object.keys(await helloOf({ streamSheets: 'units' })).sort()).toEqual(['client', 'recVersions', 'reqId', 'type'])
+  it("streamSheets: 'units' with PNG images sends Stage 3's HELLO", async () => {
+    expect((await helloOf({ streamSheets: 'units' })).features).toEqual(['raster-webp@1'])
+    expect(Object.keys(await helloOf({ streamSheets: 'units', streamImages: 'png' })).sort()).toEqual(['client', 'recVersions', 'reqId', 'type'])
   })
 })

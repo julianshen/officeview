@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@jsquash/webp": "2.1.0",
     "@napi-rs/canvas": "^1.2.1",
     "jszip": "3.10.2",
     "fast-xml-parser": "^5.12.2"

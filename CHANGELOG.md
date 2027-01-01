@@ -10,6 +10,11 @@ in git history.
 
 ## [Unreleased]
 
+### Changed
+
+- **Streamed page images and sheet tiles are sent as lossless WebP.** The pixels are the same as the PNG's, so text sharpness and both marks are unchanged. With both marks on, a page image is about 60 % of its former size and a sheet tile 34 to 47 %, and the server spends about half the CPU preparing each one. The browser asks for it in its HELLO (`raster-webp@1`); an older server ignores that and sends PNG, and an older browser never asks, so either side can be upgraded first. Print pages, speaker notes and slide show layers stay PNG. `<OfficeFile streamImages="png">` keeps PNG.
+- **The visible mark on streamed sheet tiles repeats exactly.** Its copies now sit on a whole-pixel lattice, less than one pixel from where they were, so every copy has the same pixels and a tile's encoder stores the text once. A sheet tile rendered before this change is not reproduced pixel for pixel by this version, so `detect` cannot trace a leaked sheet tile served by an older build. Pages and slides are unaffected.
+
 ## [0.15.0] - 2027-01-01
 
 ### Upgrading from 0.14.0
