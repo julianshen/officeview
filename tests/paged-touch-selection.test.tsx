@@ -145,6 +145,33 @@ describe('<OfficeDoc> text selection by touch', () => {
     expect(await copied(container)).toBe('alpha beta gamma')
   })
 
+  test('a tap outside the viewer puts the selection away; its own toolbar and a scroll of the page around it do not', async () => {
+    const { container, canvas } = await mount()
+    const scroller = container.querySelector('[data-officeview-root]') as HTMLElement
+    const toolbar = container.querySelector('[role="toolbar"]') as HTMLElement
+    // The toolbar belongs to the viewer: it is inside the element the selection treats as its own.
+    expect(scroller.parentElement!.contains(toolbar)).toBe(true)
+    const beside = document.createElement('p')
+    document.body.appendChild(beside)
+    try {
+      await holdBeta(canvas, container)
+      fireEvent.pointerUp(canvas, touch(1, 160, 104))
+      await waitFor(() => expect(handles(container)).toHaveLength(2))
+      // The viewer's toolbar: its Copy acts on the selection.
+      fireEvent.pointerDown(toolbar, touch(2, 20, 20))
+      fireEvent.pointerUp(toolbar, touch(2, 20, 20))
+      // A finger that scrolls the page the viewer sits in.
+      fireEvent.pointerDown(beside, touch(3, 20, 700))
+      fireEvent.pointerUp(beside, touch(3, 20, 500))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(handles(container)).toHaveLength(2)
+      fireEvent.pointerDown(beside, touch(4, 20, 700))
+      fireEvent.pointerUp(beside, touch(4, 22, 701))
+      await waitFor(() => expect(handles(container)).toHaveLength(0))
+      expect(bubble(container)).toBeNull()
+    } finally { beside.remove() }
+  })
+
   test('overlapping handles of a short word: a press takes the handle whose knob it is nearer, not the one on top', async () => {
     const { container, canvas } = await mount()
     await holdBeta(canvas, container)

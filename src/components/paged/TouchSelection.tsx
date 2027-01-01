@@ -207,6 +207,23 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
     const touchMove = (e: TouchEvent) => { if (drag.current && e.cancelable) e.preventDefault() }
     // Android fires contextmenu on a long press: the hold is ours.
     const menu = (e: Event) => { if (touching) e.preventDefault() }
+    // A tap outside the viewer puts the selection away too, as a tap beside selected text does on a phone. The
+    // viewer's own controls around the pages (the toolbar's Copy acts on the selection) are not outside.
+    const root = el.parentElement
+    let outside: { id: number; x: number; y: number } | null = null
+    const outsideDown = (e: PointerEvent) => {
+      outside = e.pointerType === 'touch' && e.target instanceof Node && !(root ?? el).contains(e.target) ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
+    }
+    const outsideUp = (e: PointerEvent) => {
+      const was = outside
+      if (!was || e.pointerId !== was.id) return
+      outside = null
+      if (e.type === 'pointerup' && Math.hypot(e.clientX - was.x, e.clientY - was.y) <= PRESS_SLOP_PX && now.current.selection) now.current.select(undefined)
+    }
+    const doc = el.ownerDocument
+    doc.addEventListener('pointerdown', outsideDown, true)
+    doc.addEventListener('pointerup', outsideUp, true)
+    doc.addEventListener('pointercancel', outsideUp, true)
     el.addEventListener('pointerdown', down)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
@@ -215,6 +232,9 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
     el.addEventListener('contextmenu', menu)
     return () => {
       cancel()
+      doc.removeEventListener('pointerdown', outsideDown, true)
+      doc.removeEventListener('pointerup', outsideUp, true)
+      doc.removeEventListener('pointercancel', outsideUp, true)
       el.removeEventListener('pointerdown', down)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
