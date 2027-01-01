@@ -12,6 +12,7 @@ import { createIntervalSet, visibilityFromHidden } from '../src/xlsx/view/visibi
 
 const visibility = visibilityFromHidden(createIntervalSet([]))
 const projection = createSheetMetrics({ rows: createAxisMetrics({ logicalCount: 100, defaultSizeCss: 20 }), cols: createAxisMetrics({ logicalCount: 100, defaultSizeCss: 64 }) })
+const sheet = projection
 const viewport = { width: 640, height: 400 }
 const view = { baseHidden: createIntervalSet([]), visibility, filter: null, sort: null }
 const cell = (row: number, col: number) => ({ row, col })
@@ -61,7 +62,7 @@ describe('cornerPoint', () => {
 })
 
 describe('<GridSemantics> range handles', () => {
-  function mount(selection = range(cell(2, 1), cell(5, 4))) {
+  function mount(selection = range(cell(2, 1), cell(5, 4)), projection = sheet) {
     const seen: GridTransition[] = []
     let current = selection, window = createScrollWindow(projection, viewport)
     const props = () => gridFixture({ projection, viewport, window, selection: current, view, onChange: t => { seen.push(t); current = t.selection; window = t.window; ui.rerender(<GridSemantics {...props()} />) } })
@@ -136,6 +137,20 @@ describe('<GridSemantics> range handles', () => {
     fireEvent.pointerUp(handle('last'), touch(330, 130))
     expect(selection().active).toEqual(cell(6, 5))
     expect(rangeCorners(selection(), projection)).toEqual({ first: cell(6, 5), last: cell(6, 5) })
+  })
+
+  it('overlapping handles of a small range: a press takes the handle whose knob it is nearer, not the one on top', () => {
+    coarse(true)
+    // 10px cells, as a sheet zoomed far out: the range's corners are 20px apart, inside one 44px target.
+    const small = createSheetMetrics({ rows: createAxisMetrics({ logicalCount: 100, defaultSizeCss: 10 }), cols: createAxisMetrics({ logicalCount: 100, defaultSizeCss: 10 }) })
+    const selection = selectCell(selectCell(emptyGridSelection(), small, cell(2, 2)), small, cell(3, 3), { extend: true })
+    const { handle, selection: current } = mount(selection, small)
+    // The first knob is at 20,20 and the last handle's target (18..62) covers it. A press there that lands on the
+    // last handle moves the first corner, and the last corner stays.
+    fireEvent.pointerDown(handle('last'), touch(21, 21))
+    fireEvent.pointerMove(handle('last'), touch(6, 6))
+    fireEvent.pointerUp(handle('last'), touch(6, 6))
+    expect(rangeCorners(current(), small)).toEqual({ first: cell(0, 0), last: cell(3, 3) })
   })
 
   it('a whole-column selection has no handles', () => {

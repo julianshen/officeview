@@ -105,11 +105,18 @@ export function RangeHandles(props: RangeHandlesProps): ReactElement | null {
     const bounds = layer.current?.getBoundingClientRect()
     return { x: e.clientX - (bounds?.left ?? 0) - grab.x, y: e.clientY - (bounds?.top ?? 0) - grab.y }
   }
-  const begin = (corner: Corner, at: { x: number; y: number }) => (e: ReactPointerEvent<HTMLDivElement>) => {
+  const begin = (pressed: Corner, pressedAt: { x: number; y: number }) => (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || drag.current) return
     e.preventDefault()
     e.stopPropagation()
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* capture is an optimization */ }
+    // The handles of a small cell overlap, and the later one covers the other's knob: the finger takes the handle
+    // whose knob it is nearer, whichever element it landed on.
+    const finger = local(e, { x: 0, y: 0 })
+    const other: Corner = pressed === 'first' ? 'last' : 'first'
+    const otherAt = cornerPoint(scroll, projection, viewport, corners[other], other)
+    const nearer = !!otherAt && Math.hypot(finger.x - otherAt.x, finger.y - otherAt.y) < Math.hypot(finger.x - pressedAt.x, finger.y - pressedAt.y)
+    const corner = nearer ? other : pressed, at = nearer ? otherAt : pressedAt
     const fixed = corner === 'first' ? corners.last : corners.first
     // The finger holds the knob on the corner; the cell it moves to is the one just inside that corner.
     const inset = corner === 'first' ? 1 : -1
