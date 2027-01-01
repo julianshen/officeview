@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': 'Cargando el visor de hojas de cálculo…',
   'core.sheetFailed': 'No se pudo cargar el visor de hojas de cálculo. Vuelva a cargar la página para intentarlo de nuevo.',
   'core.macros': 'Este archivo contiene macros. No se ejecutan.',
+  'core.python': 'Este libro contiene Python. Se muestran los resultados guardados.',
   'core.showFailed': 'No se pudo cargar la presentación. Vuelva a cargar la página para intentarlo de nuevo.',
   'core.tooLarge': ({ name }) => `La hoja “${name}” es demasiado grande para una imagen estática.`,
   'core.tooLargeWhy': 'Esta hoja es demasiado grande para exportarla como una sola imagen.',

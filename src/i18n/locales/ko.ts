@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': '스프레드시트 뷰어를 로드하는 중…',
   'core.sheetFailed': '스프레드시트 뷰어를 로드할 수 없습니다. 페이지를 새로 고친 후 다시 시도하세요.',
   'core.macros': '이 파일에는 매크로가 포함되어 있습니다. 매크로는 실행되지 않습니다.',
+  'core.python': '이 통합 문서에는 Python이 포함되어 있습니다. 저장된 결과가 표시됩니다.',
   'core.showFailed': '슬라이드 쇼를 로드할 수 없습니다. 페이지를 새로 고친 후 다시 시도하세요.',
   'core.tooLarge': ({ name }) => `"${name}" 시트가 너무 커서 정적 이미지로 만들 수 없습니다.`,
   'core.tooLargeWhy': '이 시트는 너무 커서 하나의 이미지로 내보낼 수 없습니다.',

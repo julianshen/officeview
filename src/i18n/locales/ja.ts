@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': 'スプレッドシート ビューアーを読み込んでいます…',
   'core.sheetFailed': 'スプレッドシート ビューアーを読み込めませんでした。ページを再読み込みしてください。',
   'core.macros': 'このファイルにはマクロが含まれています。マクロは実行されません。',
+  'core.python': 'このブックには Python が含まれています。保存された結果を表示しています。',
   'core.showFailed': 'スライド ショーを読み込めませんでした。ページを再読み込みしてください。',
   'core.tooLarge': ({ name }) => `シート「${name}」は大きすぎるため、静止画像にできません。`,
   'core.tooLargeWhy': 'このシートは大きすぎるため、1 つの画像としてエクスポートできません。',

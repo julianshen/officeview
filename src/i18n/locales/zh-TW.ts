@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': '正在載入試算表檢視器…',
   'core.sheetFailed': '無法載入試算表檢視器。請重新載入頁面後再試一次。',
   'core.macros': '此檔案包含巨集。巨集不會執行。',
+  'core.python': '此活頁簿包含 Python。顯示的是已儲存的結果。',
   'core.showFailed': '無法載入投影片放映。請重新載入頁面後再試一次。',
   'core.tooLarge': ({ name }) => `工作表「${name}」太大，無法產生靜態影像。`,
   'core.tooLargeWhy': '此工作表太大，無法匯出為單一影像。',

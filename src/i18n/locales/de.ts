@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': 'Tabellenansicht wird geladen…',
   'core.sheetFailed': 'Die Tabellenansicht konnte nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.',
   'core.macros': 'Diese Datei enthält Makros. Sie werden nicht ausgeführt.',
+  'core.python': 'Diese Arbeitsmappe enthält Python. Es werden die gespeicherten Ergebnisse angezeigt.',
   'core.showFailed': 'Die Bildschirmpräsentation konnte nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.',
   'core.tooLarge': ({ name }) => `Das Blatt „${name}“ ist zu groß für ein statisches Bild.`,
   'core.tooLargeWhy': 'Dieses Blatt ist zu groß, um als ein Bild exportiert zu werden.',

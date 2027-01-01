@@ -120,10 +120,34 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
     ])
     expect(python!.cells).toEqual([
       { sheet: expect.any(String), ref: 'D1', script: 0, returns: 'value', args: ['A1:B4'], hasSavedResult: true },
-      { sheet: expect.any(String), ref: 'D3', script: 1, returns: 'object', args: ['A1:B4'], hasSavedResult: true },
-      { sheet: expect.any(String), ref: 'D5', script: 2, returns: 'object', args: [], hasSavedResult: true },
-      { sheet: expect.any(String), ref: 'D7', script: 3, returns: 'value', args: [], hasSavedResult: true },
+      { sheet: expect.any(String), ref: 'D3', script: 1, returns: 'object', args: ['A1:B4'], hasSavedResult: true, result: expect.anything() },
+      { sheet: expect.any(String), ref: 'D5', script: 2, returns: 'object', args: [], hasSavedResult: true, result: expect.anything() },
+      { sheet: expect.any(String), ref: 'D7', script: 3, returns: 'value', args: [], hasSavedResult: true, result: expect.anything() },
     ])
+  })
+
+  it('reads the DataFrame card, the plot object and the picture in a cell from the saved rich values', async () => {
+    const doc = await load()
+    const [, frame, plot, picture] = doc.python!.cells
+    expect(frame.result).toEqual({
+      kind: 'object', display: 'DataFrame', type: "<class 'pandas.core.frame.DataFrame'>", typeName: 'DataFrame', text: expect.stringContaining('x   y'),
+      preview: { rows: 4, cols: 3, values: ['', 'x', 'y', 0, 1, 10, 1, 2, 20, 2, 3, 40] },
+    })
+    expect(plot.result).toMatchObject({ kind: 'object', display: 'Image', typeName: 'PngImageFile', image: { part: 'xl/media/image1.png' } })
+    expect(picture.result).toMatchObject({ kind: 'image', image: { part: 'xl/media/image2.png' } })
+    // The cells show what Excel shows, not the fallback #VALUE! the file carries.
+    const cell = (ref: string) => doc.sheets[0].rows.flatMap(r => r.cells).find(c => c.ref === ref)!
+    expect(cell('D3')).toMatchObject({ value: 'DataFrame', valueIsError: false })
+    expect(cell('D5')).toMatchObject({ value: 'Image', valueIsError: false })
+    expect(cell('D7')).toMatchObject({ value: null, valueIsError: false })
+  })
+
+  it('keeps the fallback value when a rich value part is missing', async () => {
+    const zip = await JSZip.loadAsync(readFileSync(join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')))
+    zip.remove('xl/richData/rdrichvaluestructure.xml')
+    const doc = await parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+    expect(doc.python!.cells.some(c => c.result)).toBe(false)
+    expect(doc.sheets[0].rows.flatMap(r => r.cells).find(c => c.ref === 'D3')).toMatchObject({ value: '#VALUE!', valueIsError: true })
   })
 
   it('keeps the saved value of a value cell', async () => {

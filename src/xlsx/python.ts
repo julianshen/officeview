@@ -10,15 +10,13 @@
 import type { OfficePackage } from '../core/zip'
 import { attrs, getChild, getChildren, textOf, xmlRoot, type XmlNode } from '../core/xml'
 import { decodeXlsxString } from './strings'
+import type { RichArray, RichImage, RichValue, RichValues } from './richValues'
 import type { XlsxCell, XlsxSheet } from './types'
 
 export const PYTHON_RELATIONSHIP = 'http://schemas.microsoft.com/office/2023/09/relationships/Python'
 export const PYTHON_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2023/python'
 
-/** The line the viewer shows for a workbook that carries Python cells. */
-export const PYTHON_NOTICE = 'This workbook contains Python. Saved results are shown.'
-/** The stream manifest's notice code for a workbook whose Python cells were not run. */
-export const PYTHON_NOTICE_CODE = 'python-not-run'
+export { PYTHON_NOTICE, PYTHON_NOTICE_CODE } from '../core/python'
 
 /** The Python part is read only up to this declared size; a larger one is reported without its code. */
 export const PYTHON_PART_MAX_BYTES = 8 * 1024 * 1024
@@ -40,7 +38,27 @@ export interface PythonCell {
   hasSavedResult: boolean
   /** The formula names a script the part does not hold. */
   missingScript?: true
+  /** What Excel saved for a cell whose result is not a plain value: a Python object or a picture. */
+  result?: PythonResult
 }
+
+/** A saved Python object (Excel shows it as a card) or a saved picture in the cell. */
+export type PythonResult =
+  | {
+    kind: 'object'
+    /** The text Excel shows in the cell, e.g. `DataFrame` or `Image`. */
+    display: string
+    /** The Python class, e.g. `<class 'pandas.core.frame.DataFrame'>`, and its short name. */
+    type: string
+    typeName: string
+    /** The object's `str()` as saved. */
+    text: string
+    /** The card's table preview, row by row, index and header cells included. */
+    preview?: RichArray
+    /** The card's picture, for a plot. */
+    image?: RichImage
+  }
+  | { kind: 'image'; image: RichImage }
 
 export interface PythonInfo {
   /** The part that holds the code, e.g. `xl/python.xml`. */
@@ -101,6 +119,26 @@ export function parsePythonFormula(formula: string): { script: number; returns: 
   return { script: Number(parts[0]), returns: parts[1] === '1' ? 'object' : 'value', args: parts.slice(2) }
 }
 
+const isValue = (v: unknown): v is RichValue => typeof v === 'object' && v !== null && 'fields' in v
+const isArray = (v: unknown): v is RichArray => typeof v === 'object' && v !== null && 'values' in v
+const isImage = (v: unknown): v is RichImage => typeof v === 'object' && v !== null && 'part' in v
+const text = (v: unknown): string => typeof v === 'string' ? v : ''
+
+/** Reads a Python cell's saved rich value. Undefined for anything that is not a Python object or a local picture. */
+export function pythonResult(value: RichValue | undefined): PythonResult | undefined {
+  if (!value) return undefined
+  if (value.type === '_localImage') return isImage(value.fields.image) ? { kind: 'image', image: value.fields.image } : undefined
+  if (value.type !== '_python') return undefined
+  const typeName = text(value.fields.Python_typeName)
+  const card = isValue(value.fields.preview) ? value.fields.preview : undefined
+  const table = card && isValue(card.fields.arrayPreview) ? card.fields.arrayPreview.fields.array : undefined
+  const picture = card && isValue(card.fields.image) ? card.fields.image.fields.image : undefined
+  return {
+    kind: 'object', display: text(card?.fields._DisplayString) || typeName, type: text(value.fields.Python_type), typeName, text: text(value.fields.Python_str),
+    ...(isArray(table) ? { preview: table } : {}), ...(isImage(picture) ? { image: picture } : {}),
+  }
+}
+
 function pythonRoot(node: XmlNode | undefined): XmlNode | undefined {
   // parseXml returns the document element itself; its name and namespace are kept as root evidence.
   const root = node && xmlRoot(node)
@@ -127,10 +165,12 @@ export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> 
  * workbook's Python relationship names, when there is one. `unsaved` is
  * `unsavedPythonCells` from before the formulas were evaluated: the formula
  * engine cannot compute `PY`, so such a cell is left empty instead of showing
- * the engine's `#NAME?`.
+ * the engine's `#NAME?`. `openRich` opens the workbook's rich values, and is
+ * called only when a Python cell has one.
  */
-export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set()): Promise<PythonInfo | undefined> {
+export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: () => Promise<RichValues | undefined>): Promise<PythonInfo | undefined> {
   const cells: PythonCell[] = []
+  const rich: Array<[PythonCell, XlsxCell]> = []
   let cellCount = 0
   for (const sheet of sheets) for (const row of sheet.rows) for (const cell of row.cells) {
     if (cell.formula === undefined || !PY_CALL.test(cell.formula)) continue
@@ -139,7 +179,10 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
     cellCount++
     const saved = !unsaved.has(cell) && cell.hasCachedValue === true
     if (unsaved.has(cell)) { cell.value = null; cell.hasCachedValue = false; cell.valueIsError = false }
-    if (cells.length < PYTHON_CELLS_MAX) cells.push({ sheet: sheet.name, ref: cell.ref, ...call, hasSavedResult: saved })
+    if (cells.length >= PYTHON_CELLS_MAX) continue
+    const entry: PythonCell = { sheet: sheet.name, ref: cell.ref, ...call, hasSavedResult: saved }
+    cells.push(entry)
+    if (saved && cell.valueMeta !== undefined) rich.push([entry, cell])
   }
   if (pythonPath === undefined && cellCount === 0) return undefined
   const info: PythonInfo = { part: pythonPath ?? '', bytes: (pythonPath !== undefined && pkg.declaredSize(pythonPath)) || 0, scripts: [], cells, cellCount }
@@ -159,5 +202,15 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
     }
   }
   if (!info.unread) for (const cell of cells) if (cell.script >= info.scripts.length) cell.missingScript = true
+  // A Python object or a picture is saved as a rich value behind the cell's `vm`; the cell's own value is only a
+  // fallback error. The cell shows what Excel shows: the object's display text, or nothing under a picture.
+  const values = rich.length && openRich ? await openRich().catch(() => undefined) : undefined
+  if (values) for (const [entry, cell] of rich) {
+    const result = pythonResult(values.forCell(cell.valueMeta!))
+    if (!result) continue
+    entry.result = result
+    cell.value = result.kind === 'object' ? result.display : null
+    cell.valueIsError = false
+  }
   return info
 }

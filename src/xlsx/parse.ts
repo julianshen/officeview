@@ -30,6 +30,7 @@ import { recordDocumentLoadClock } from './formula/loadClock'
 import { initializeSavedSpills } from './formula/saved-spills'
 import { dynamicMetadataIndices } from './metadata'
 import { PYTHON_RELATIONSHIP, readPython, unsavedPythonCells } from './python'
+import { openRichValues } from './richValues'
 import { decodeXlsxString } from './strings'
 import { resolveSheetColor, type SheetColorContext } from './sheetColors'
 import { defaultColumnWidthPx, defaultRowPtOf, maxDigitWidthPx, sheetFormat } from './columnWidth'
@@ -606,7 +607,9 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // Sparkline points are read from the final cell values (same policy as the grid and the chart fill above).
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
   // Python cells are reported, never run: each keeps the result the file saved.
-  const python = await readPython(pkg, pythonPath, sheets, unsavedPython)
+  const workbookRelTypes = new Map<string, string>()
+  for (const [id, type] of relTypes) { const target = relMap.get(id); if (target !== undefined) workbookRelTypes.set(type, resolvePartTarget('xl/workbook.xml', target)) }
+  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, () => openRichValues(pkg, metadataPath, workbookRelTypes))
   if (python) doc.python = python
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) {
@@ -852,6 +855,7 @@ async function parseSheet(
         sharedFormula,
         arrayRef,
         ...(/^\d+$/.test(ca.cm??'')&&dynamicIndices.has(Number(ca.cm))&&formulaType==='array'?{dynamicArray:true}:{}),
+        ...(formula !== undefined && /^\d{1,9}$/.test(ca.vm ?? '') ? { valueMeta: Number(ca.vm) } : {}),
         formulaType,
         ca: calcAlways ? true : undefined,
       }

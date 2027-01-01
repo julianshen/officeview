@@ -6,6 +6,7 @@ const messages: ViewerMessages = {
   'core.sheetLoading': '正在加载电子表格查看器…',
   'core.sheetFailed': '无法加载电子表格查看器。请重新加载页面后重试。',
   'core.macros': '此文件包含宏。宏不会运行。',
+  'core.python': '此工作簿包含 Python。显示的是已保存的结果。',
   'core.showFailed': '无法加载幻灯片放映。请重新加载页面后重试。',
   'core.tooLarge': ({ name }) => `工作表“${name}”太大，无法生成静态图像。`,
   'core.tooLargeWhy': '此工作表太大，无法导出为单个图像。',

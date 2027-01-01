@@ -46,6 +46,8 @@ export interface XlsxCell {
   sharedFormula?: { si: number; ref?: string }
   /** Legacy fixed array formula: OOXML `<f t="array" ref="A1:B2">` output range. */
   arrayRef?: string
+  /** The cell's `vm` attribute (1-based index into the workbook's value metadata), kept on formula cells: it names a rich value such as a Python object or an in-cell picture. */
+  valueMeta?: number
   /** Dynamic array verified through cm -> cellMetadata -> XLDAPR future record.
    * arrayRef then records the saved cache extent, not a fixed output size. */
   dynamicArray?: boolean

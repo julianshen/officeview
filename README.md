@@ -1298,7 +1298,9 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 A workbook with Python in Excel cells opens like any other, and no Python runs. Its document has `python`, a `PythonInfo`: the part that holds the code (`xl/python.xml`), the workbook's start-up code, each script as stored, and each Python cell with its script index, whether it returns an Excel value or a Python object, and the references it passes (the script names them `%P2%`, `%P3%` and so on). Cells are listed in Excel's calculation order: sheets in tab order, then row by row. Up to 4,096 cells are listed and `cellCount` counts them all.
 
-Each Python cell shows the result the file saved. A Python cell with no saved result stays empty. A cell that returns a Python object or a plot shows the plain fallback value the file carries, usually `#VALUE!`: the object card and the image are not drawn yet. Large workbooks opened by the worker do not report `python` yet.
+The viewer shows one line, "This workbook contains Python. Saved results are shown.", in its own language; `pythonNotice={false}` hides it.
+
+Each Python cell shows the result the file saved. A Python cell with no saved result stays empty. A cell that returns a Python object shows the text Excel shows for it, such as `DataFrame` or `Image`, and its entry in `python.cells` has `result`: the Python type, the object's text form, and the saved card, which is a table preview (`preview`) or the plot's picture part (`image`). A plot returned as an Excel value is reported as `result.kind === 'image'`; the cell is empty, because pictures in cells are not drawn yet. Large workbooks opened by the worker do not report `python` yet.
 
 ### VBA source and execution policy
 
