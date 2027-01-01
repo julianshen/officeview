@@ -76,6 +76,7 @@ Four date analogues are reported separately.
 [V49](../../../validation/vba-native/2026-12-31/V49.md) checks enforcement of the isolated worker's browser policy and forbidden names.
 [V57](../../../validation/vba-native/2026-12-31/V57.md) checks source viewing across seven macro-enabled formats, including paged spreadsheet access, in two browser engines.
 [V60](../../../validation/vba-native/2027-01-01/V60.md) makes decimal filters follow two measurements from Excel.
+[V61](../../../validation/vba-native/2027-01-01/V61.md) reads macros saved by Traditional Chinese Excel for Mac, code page 10002, against the Mac's own table.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
