@@ -17,7 +17,7 @@ in git history.
 No export or prop is removed, but a host on 0.14.0 will see these changes.
 
 - **The default look and the chrome are new.** The identity bar is 56 px (was 40) and the band under the pages 64 px (was 24), so pages get less height. Selection and Find follow the accent. Host overrides of any `--ov-color-*` token still win.
-- **A viewer given neither `theme` nor `accent` follows the reader's stored Appearance choice.** Set the props, or `showAppearance={false}`, to keep control.
+- **A viewer given neither `theme` nor `accent` follows the reader's stored Appearance choice.** Set both props to keep control. `showAppearance={false}` only hides the picker: a choice already stored still applies.
 - **Line and page breaks move in Word, RTF and ODT files.** Widow control, first-line indents and list markers now follow Word in every language, so page counts can change.
 - **Print goes through a PDF, and an Excel sheet prints as paper pages** on the sheet's own paper settings, not as one image.
 - **Number filters and the `ROUND` family follow Excel at 15 significant digits.** A few cells and filtered rows differ from 0.14.0.
