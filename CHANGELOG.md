@@ -10,6 +10,24 @@ in git history.
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-01
+
+### Upgrading from 0.14.0
+
+No export or prop is removed, but a host on 0.14.0 will see these changes.
+
+- **The default look and the chrome are new.** The identity bar is 56 px (was 40) and the band under the pages 64 px (was 24), so pages get less height. Selection and Find follow the accent. Host overrides of any `--ov-color-*` token still win.
+- **A viewer given neither `theme` nor `accent` follows the reader's stored Appearance choice.** Set the props, or `showAppearance={false}`, to keep control.
+- **Line and page breaks move in Word, RTF and ODT files.** Widow control, first-line indents and list markers now follow Word in every language, so page counts can change.
+- **Print goes through a PDF, and an Excel sheet prints as paper pages** on the sheet's own paper settings, not as one image.
+- **Number filters and the `ROUND` family follow Excel at 15 significant digits.** A few cells and filtered rows differ from 0.14.0.
+- **`motion` is pinned to `15.0.3`.** A host on another `motion` version ships two copies.
+- **The message id `errors.notOpened` is gone.** While the package is below 1.0 a message id may change in a minor version.
+- **Hosts that enable `allowMacroExecution`:** copy the new `officeview/macro-worker` file to `/officeview-vba.js` in the same deploy as the viewer. The macro wire format is version 8, and a worker and viewer of different versions refuse each other's runs.
+- **Hosts that pass their own `viewerWorker`:** deploy the worker and the viewer together.
+
+Known issue: on a phone, text can be selected only by a double tap. Selecting by dragging, and a magnifier, are planned for the next version.
+
 ### Added
 
 - **Regional settings for workbook contents (`region`).** `<OfficeFile>`, `useOfficeFile`, `loadOfficeFile` and `parseXlsx` take a `region`, separate from `locale`: `en-US` (default), `en-GB`, `zh-TW`, `zh-CN`, `zh-HK`, `ja-JP`, `ko-KR`, `de-DE` or `es-ES`. It sets what Excel takes from the computer's region: the built-in date, time, currency and accounting formats, the decimal, thousands and date separators of every number format, the system long date and time, the words for AM and PM in East Asian regions, the order of a text date in `DATEVALUE` and `DAYS`, and the format a macro's Currency write gives a cell. Every region is checked against Excel for Windows running under it, and Taiwan includes the Republic of China calendar formats. `TEXT` reads its format string in the region's notation (`TT.MM.JJJJ` and `0,00` under Germany, `dd/mm/aaaa` under Spain) and knows General by its local name. A workbook's chart labels follow its region. A streamed document is drawn by the server, which takes its region from `OV_REGION`. Charts in Word and PowerPoint files, and formulas inside conditional formatting rules, stay `en-US`. With the paged viewer worker, deploy the worker and viewer together.
@@ -43,32 +61,6 @@ in git history.
 - Recalculate visible Price × Quantity table columns and their dashboard subtotals together after reviewing a filter.
 
 - Added a replayable Excel control for filtered subtotals over calculated table columns.
-
-### Changed
-
-- **A workbook in the large-file view prints.** A worker-backed workbook (on a phone that is most spreadsheets) used to refuse Print. Its active sheet now prints as paper pages from the viewer's own print frame: each page's rows are read from the worker, drawn the way the screen is drawn, and released before the next. The used range prints, on the sheet's own paper, orientation, scale and margins, up to the print page budget. A "Preparing pages to print…" line shows while the pages are read.
-- **Print goes through a PDF.** Print (the button and Ctrl/Cmd+P) now writes the pages into one PDF, each at its own size, and prints that PDF from a hidden frame, in the page viewer, the interactive spreadsheet viewer and a streamed document. Page sizes travel with the job, so a page no longer depends on `@page` support or on how a browser fits an image to the paper. A browser that cannot print a PDF from a frame (phones and tablets, or a desktop browser with its PDF viewer off) prints as before. A long document that used to be refused as too large now prints at screen resolution instead.
-- **An Excel sheet prints as paper pages.** A sheet used to print as one image of the whole sheet. It now prints on the sheet's own paper size, orientation, margins, scale and fit-to-page setting (Letter, portrait and Excel's default margins where the sheet sets none), broken between rows and columns, down then across. `Paintable` gains an optional `printPages()` that returns these pages for a sheet unit.
-
-### Fixed
-
-- On a phone or a tablet, Print in the interactive spreadsheet viewer printed the host page around the viewer. It now prints the sheets alone, as paper pages, from the viewer's own print frame, like the paged viewers do there.
-- Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
-- A second VBA sort can use saved text moved by an earlier sort. The macro panel explains ambiguous filter criteria, missing sort headers and the separate limits on writes and computation.
-
-- **Number filters treat decimals as Excel does.** In the sheet's filter menu and in a macro's `Range.AutoFilter`, number conditions now compare at 15 significant digits: Greater Than 0.3 hides a cell holding 0.1 + 0.2, and Equals 0.3 keeps it. In the filter menu, Equals also keeps a number cell that shows the number, such as 0.34 formatted to show `0.3`, and Does Not Equal hides it. Both were measured in Excel ([V60](validation/vba-native/2027-01-01/V60.md)).
-- **Macros saved by Traditional Chinese Excel for Mac can be read.** Such a file stores its macro text in code page 10002, which the source reader refused with an encoding error. It now decodes it as macOS does, so the source panel shows the text and the macro can be offered to run ([V61](validation/vba-native/2027-01-01/V61.md)).
-- **Macros saved by Japanese, Korean and Simplified Chinese Excel for Mac can be read.** The source reader now decodes the Mac's code pages 10001, 10003 and 10008 as macOS does, beside 10002. In a Japanese file a yen sign in macro text shows as a backslash ([V62](validation/vba-native/2027-01-01/V62.md)).
-- **A macro's Currency amounts land in a cell as Excel leaves them.** A procedure that writes a Currency with `.Value` now stores the amount rounded to two decimals, ties away from zero (7.125 becomes 7.13), and a General cell takes the format `$#,##0.00_);($#,##0.00)`, so 100 shows as `$100.00` and -7 as `($7.00)`. A cell that already has a number format keeps it, and `.Value2` stores all four decimals and changes no format. The format stays on the cell for later runs, so a procedure that reads it back with `.Value` gets a Currency, and sorting or filtering that cell is refused like any other formatted cell. Measured in Excel for Mac 16.118; Excel for Windows has not confirmed it. Deploy the worker and viewer together: the macro wire format is now version 8.
-- **A Currency can be combined with a Double in a macro.** These used to be refused. A sum or difference is a Currency, with the Double rounded to four decimals first (0.3 + 0.00005 is 0.3001). A product with a Double, and any division of a Currency, is a Double with all its decimals (19.95 × 0.0825 is 1.645875). A comparison treats the Double as a Currency, so 2.35 equals 2.35000001. Measured in Excel for Mac 16.118, where a product and a quotient differ from the language specification.
-
-- **A VBA function that returns a Date in a workbook using the 1904 date system gives Excel's result.** Excel does not shift the returned date into the 1904 system, so the cell holds a serial 1,462 days later than the same date written by a procedure. The viewer used to shift it. Dates a procedure writes, and both cases in a 1900 workbook, are unchanged.
-
-- A confirmed direct Excel function call now uses the same 15 significant digits for numeric formula literals as a reviewed formula chain. Both actions refuse nonzero literals that would become zero. Cell references retain their stored precision.
-
-## [0.15.0] - 2026-12-29
-
-### Added
 
 - Count nonblank visible cells with SUBTOTAL codes 3 and 103 in procedures and reviewed worksheet formulas.
 
@@ -139,6 +131,10 @@ in git history.
 
 ### Changed
 
+- **A workbook in the large-file view prints.** A worker-backed workbook (on a phone that is most spreadsheets) used to refuse Print. Its active sheet now prints as paper pages from the viewer's own print frame: each page's rows are read from the worker, drawn the way the screen is drawn, and released before the next. The used range prints, on the sheet's own paper, orientation, scale and margins, up to the print page budget. A "Preparing pages to print…" line shows while the pages are read.
+- **Print goes through a PDF.** Print (the button and Ctrl/Cmd+P) now writes the pages into one PDF, each at its own size, and prints that PDF from a hidden frame, in the page viewer, the interactive spreadsheet viewer and a streamed document. Page sizes travel with the job, so a page no longer depends on `@page` support or on how a browser fits an image to the paper. A browser that cannot print a PDF from a frame (phones and tablets, or a desktop browser with its PDF viewer off) prints as before. A long document that used to be refused as too large now prints at screen resolution instead.
+- **An Excel sheet prints as paper pages.** A sheet used to print as one image of the whole sheet. It now prints on the sheet's own paper size, orientation, margins, scale and fit-to-page setting (Letter, portrait and Excel's default margins where the sheet sets none), broken between rows and columns, down then across. `Paintable` gains an optional `printPages()` that returns these pages for a sheet unit.
+
 - The Appearance card says "Custom color" in American English, the default. `locale="en-GB"` keeps "Custom colour".
 - The spreadsheet viewer says "Operation canceled.", "Copy canceled." and, to a screen reader, "Color scale" in American English, the default. `locale="en-GB"` keeps "cancelled" and "Colour scale". Descriptions of conditional formats follow the interface language, no longer the workbook's.
 - The spreadsheet status line shows a refusal or a failure in full on a narrow screen, on more rows when it needs them; it used to end in "…". A query that timed out is named once when a sort or filter is refused for it. "Sizes were not restored: not enough memory…" replaces a garbled sentence.
@@ -155,6 +151,20 @@ in git history.
 - `motion`, which animates the viewer's menus, dialogs and readouts, is now pinned to `15.0.3` (was `14.4.0`). A host that depends on a different `motion` version ships two copies.
 
 ### Fixed
+
+- On a phone or a tablet, Print in the interactive spreadsheet viewer printed the host page around the viewer. It now prints the sheets alone, as paper pages, from the viewer's own print frame, like the paged viewers do there.
+- Printing from the interactive spreadsheet viewer printed the host page around the viewer, and left out a sheet too large for the print memory budget. It now prints only the workbook, every sheet included.
+- A second VBA sort can use saved text moved by an earlier sort. The macro panel explains ambiguous filter criteria, missing sort headers and the separate limits on writes and computation.
+
+- **Number filters treat decimals as Excel does.** In the sheet's filter menu and in a macro's `Range.AutoFilter`, number conditions now compare at 15 significant digits: Greater Than 0.3 hides a cell holding 0.1 + 0.2, and Equals 0.3 keeps it. In the filter menu, Equals also keeps a number cell that shows the number, such as 0.34 formatted to show `0.3`, and Does Not Equal hides it. Both were measured in Excel ([V60](validation/vba-native/2027-01-01/V60.md)).
+- **Macros saved by Traditional Chinese Excel for Mac can be read.** Such a file stores its macro text in code page 10002, which the source reader refused with an encoding error. It now decodes it as macOS does, so the source panel shows the text and the macro can be offered to run ([V61](validation/vba-native/2027-01-01/V61.md)).
+- **Macros saved by Japanese, Korean and Simplified Chinese Excel for Mac can be read.** The source reader now decodes the Mac's code pages 10001, 10003 and 10008 as macOS does, beside 10002. In a Japanese file a yen sign in macro text shows as a backslash ([V62](validation/vba-native/2027-01-01/V62.md)).
+- **A macro's Currency amounts land in a cell as Excel leaves them.** A procedure that writes a Currency with `.Value` now stores the amount rounded to two decimals, ties away from zero (7.125 becomes 7.13), and a General cell takes the format `$#,##0.00_);($#,##0.00)`, so 100 shows as `$100.00` and -7 as `($7.00)`. A cell that already has a number format keeps it, and `.Value2` stores all four decimals and changes no format. The format stays on the cell for later runs, so a procedure that reads it back with `.Value` gets a Currency, and sorting or filtering that cell is refused like any other formatted cell. Measured in Excel for Mac 16.118; Excel for Windows has not confirmed it. Deploy the worker and viewer together: the macro wire format is now version 8.
+- **A Currency can be combined with a Double in a macro.** These used to be refused. A sum or difference is a Currency, with the Double rounded to four decimals first (0.3 + 0.00005 is 0.3001). A product with a Double, and any division of a Currency, is a Double with all its decimals (19.95 × 0.0825 is 1.645875). A comparison treats the Double as a Currency, so 2.35 equals 2.35000001. Measured in Excel for Mac 16.118, where a product and a quotient differ from the language specification.
+
+- **A VBA function that returns a Date in a workbook using the 1904 date system gives Excel's result.** Excel does not shift the returned date into the 1904 system, so the cell holds a serial 1,462 days later than the same date written by a procedure. The viewer used to shift it. Dates a procedure writes, and both cases in a 1900 workbook, are unchanged.
+
+- A confirmed direct Excel function call now uses the same 15 significant digits for numeric formula literals as a reviewed formula chain. Both actions refuse nonzero literals that would become zero. Cell references retain their stored precision.
 
 - **The assistant's button no longer covers the viewer's controls (`@officeview/assistant/ui`).** The floating pencil rises to just above the page viewer's dock and zoom pill, or a sheet's zoom controls and worksheet tabs, and returns to the corner when nothing is there. It covered Zoom in and Fit to width, on a phone Find and More options, and in interactive sheets also Reset zoom, tabs and their scroll button. The viewer's menus open over the button, and the popover stays inside a short window.
 
