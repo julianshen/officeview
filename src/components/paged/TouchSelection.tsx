@@ -250,9 +250,17 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, key, index, p.transform, p.displayWidth, pages])
 
-  const handleDown = (side: Side) => (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDown = (pressed: Side) => (e: ReactPointerEvent<HTMLDivElement>) => {
     const built = indexRef.current, sel = now.current.selection
     if (!built || !sel) return
+    // The handles of a short word overlap, and the later one covers the other's knob: the finger takes the handle
+    // whose knob it is nearer, whichever element it landed on.
+    const other: Side = pressed === 'start' ? 'end' : 'start'
+    const away = (which: Side): number => {
+      const c = caretOnScreen(built, which === 'start' ? sel.start : sel.end, which)
+      return c ? Math.hypot(e.clientX - c.x, e.clientY - (c.bottom + KNOB / 2)) : Infinity
+    }
+    const side: Side = away(other) < away(pressed) ? other : pressed
     e.preventDefault()
     e.stopPropagation()
     try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* capture is an optimization */ }

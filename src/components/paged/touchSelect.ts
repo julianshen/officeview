@@ -22,8 +22,21 @@ export interface CaretBox { pageIndex: number; x: number; top: number; bottom: n
 const lineOf = (index: TextIndex, caret: CaretPos): IndexLine | undefined =>
   index.pages.find(page => page.index === caret.pageIndex)?.lines[caret.lineIndex]
 
-/** Spans of a right-to-left line are in reading order, so their x runs right to left. */
-function rightToLeft(line: IndexLine): boolean {
+/**
+ * Whether the character at `at` reads right to left. Shaped text records each character's leading and trailing
+ * edge, and a right-to-left one leads on its right: that holds inside one span and in a mixed-direction line.
+ * Without recorded edges, the line's spans tell: they are in reading order, so their x runs right to left.
+ */
+function rightToLeft(line: IndexLine, at: number): boolean {
+  let offset = 0
+  for (const span of line.spans) {
+    const local = at - offset
+    offset += span.text.length
+    if (local < 0 || local >= span.text.length) continue
+    const edges = span.placement?.edges
+    if (edges && edges.length === span.text.length * 2 && edges[2 * local] !== edges[2 * local + 1]) return edges[2 * local] > edges[2 * local + 1]
+    break
+  }
   const drawn = line.spans.filter(span => span.text.length > 0)
   return drawn.length > 1 && drawn[0].x > drawn[drawn.length - 1].x
 }
@@ -39,13 +52,14 @@ export function caretBox(index: TextIndex, caret: CaretPos, side: 'start' | 'end
   const box = (x: number): CaretBox => ({ pageIndex: caret.pageIndex, x, top: line.top, bottom: line.bottom })
   // The character the caret leans on: the next one at a start, the previous one at an end (the other one at a line edge).
   const leading = side === 'start' ? at < length : at === 0
-  const rects = length ? rectsForRange(line, leading ? at : at - 1, leading ? at + 1 : at) : []
+  const unit = leading ? at : at - 1
+  const rects = length ? rectsForRange(line, unit, unit + 1) : []
   if (!rects.length) {
     const first = line.spans[0]
     return box(first ? first.x : 0)
   }
   const left = Math.min(...rects.map(r => r.x)), right = Math.max(...rects.map(r => r.x + r.width))
-  return box(leading !== rightToLeft(line) ? left : right)
+  return box(leading !== rightToLeft(line, unit) ? left : right)
 }
 
 const before = (a: CaretPos, b: CaretPos): boolean =>

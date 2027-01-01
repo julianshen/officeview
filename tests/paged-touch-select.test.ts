@@ -37,6 +37,18 @@ describe('caretBox', () => {
     expect(caretBox(rtl, at(0, 0, 0), 'start')?.x).toBe(210)
     expect(caretBox(rtl, at(0, 0, 16), 'end')?.x).toBe(140)
   })
+  test('shaped right-to-left text in one span: each end takes its character\'s recorded edge', () => {
+    // Two right-to-left characters in one span at x 100..120: the first stands at 110..120 and leads on its right.
+    const placement = { x: 100, y: 112, width: 20, top: 100, bottom: 116, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }, edges: [20, 10, 10, 0] }
+    const shaped: TextIndex = { pages: [{ index: 0, lines: [{
+      spans: [{ text: '\u05d0\u05d1', x: 100, y: 112, width: 20, fontSize: 12, placement }], text: '\u05d0\u05d1', y: 112, top: 100, bottom: 116,
+    }] }] }
+    expect(caretBox(shaped, at(0, 0, 0), 'start')?.x).toBe(120)
+    expect(caretBox(shaped, at(0, 0, 2), 'end')?.x).toBe(100)
+    // The boundary between the two: the end of the first and the start of the second are the same place.
+    expect(caretBox(shaped, at(0, 0, 1), 'end')?.x).toBe(110)
+    expect(caretBox(shaped, at(0, 0, 1), 'start')?.x).toBe(110)
+  })
   test('no line, no place', () => {
     expect(caretBox(index, at(0, 9, 0), 'start')).toBeUndefined()
     expect(caretBox(index, at(7, 0, 0), 'start')).toBeUndefined()

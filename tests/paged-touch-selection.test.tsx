@@ -145,6 +145,21 @@ describe('<OfficeDoc> text selection by touch', () => {
     expect(await copied(container)).toBe('alpha beta gamma')
   })
 
+  test('overlapping handles of a short word: a press takes the handle whose knob it is nearer, not the one on top', async () => {
+    const { container, canvas } = await mount()
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(handles(container)).toHaveLength(2))
+    // The end handle's target covers the start knob. A press on the start knob's side that lands on the end
+    // handle moves the start: dragged left it extends the selection backwards, and the end stays.
+    const end = container.querySelector('[data-officeview-ui="selection-handle"][data-side="end"]') as HTMLElement
+    fireEvent.pointerDown(end, touch(5, 90, 130))
+    fireEvent.pointerMove(end, touch(5, 10, 130))
+    fireEvent.pointerUp(end, touch(5, 10, 130))
+    await waitFor(() => expect(bubble(container)).toBeTruthy())
+    expect(await copied(container)).toBe('alpha beta')
+  })
+
   test('zoomed in, a hold selects and its drag extends the selection instead of panning the page', async () => {
     const { container, canvas } = await mount()
     const region = container.querySelector('[data-officeview-root]') as HTMLElement
