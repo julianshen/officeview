@@ -229,6 +229,7 @@ export async function readPython(pkg: PythonPackage, pythonPath: string | undefi
   // A Python object or a picture is saved as a rich value behind the cell's `vm`; the cell's own value is only a
   // fallback error. The cell shows what Excel shows: the object's display text, or nothing under a picture.
   let loaded = 0
+  const parts = new Map<string, { bytes: Uint8Array; mime: NonNullable<RichImage['mime']> } | undefined>()
   const values = rich.length && openRich ? await openRich(pkg, metadataPath, rels).catch(() => undefined) : undefined
   if (values) for (const [entry, cell, sheet] of rich) {
     const result = pythonResult(values.forCell(cell.valueMeta!))
@@ -238,11 +239,20 @@ export async function readPython(pkg: PythonPackage, pythonPath: string | undefi
     if (result.kind === 'object') { cell.value = result.display; cell.valueIsError = false }
     // The picture's bytes, for the code panel: sniffed, never trusted by name, and bounded one by one and in all.
     const image = result.image
-    const size = image ? pkg.declaredSize(image.part) ?? 0 : 0
-    if (!image || !pkg.bytes || size <= 0 || size > PYTHON_IMAGE_MAX_BYTES || loaded + size > PYTHON_IMAGES_MAX_BYTES) continue
-    const bytes = await pkg.bytes(image.part, PYTHON_IMAGE_MAX_BYTES).catch(() => undefined)
-    const mime = bytes && sniff(bytes)
-    if (bytes && mime) { image.data = bytes; image.mime = mime; loaded += bytes.length; if (result.kind === 'image') { const fallback = { value: cell.value, valueIsError: cell.valueIsError }; cell.value = ''; cell.valueIsError = false; pictures?.push({ sheet, cell, part: image.part, data: bytes, mime, fallback }) } }
+    if (!image || !pkg.bytes) continue
+    // A part that several cells show is read and counted once.
+    let part = parts.get(image.part)
+    if (!part && !parts.has(image.part)) {
+      const size = pkg.declaredSize(image.part) ?? 0
+      if (size > 0 && size <= PYTHON_IMAGE_MAX_BYTES && loaded + size <= PYTHON_IMAGES_MAX_BYTES) {
+        const read = await pkg.bytes(image.part, PYTHON_IMAGE_MAX_BYTES).catch(() => undefined)
+        const kind = read && sniff(read)
+        if (read && kind && loaded + read.length <= PYTHON_IMAGES_MAX_BYTES) { part = { bytes: read, mime: kind }; loaded += read.length }
+      }
+      parts.set(image.part, part)
+    }
+    const bytes = part?.bytes, mime = part?.mime
+    if (bytes && mime) { image.data = bytes; image.mime = mime; if (result.kind === 'image') { const fallback = { value: cell.value, valueIsError: cell.valueIsError }; cell.value = ''; cell.valueIsError = false; pictures?.push({ sheet, cell, part: image.part, data: bytes, mime, fallback }) } }
   }
   return info
 }

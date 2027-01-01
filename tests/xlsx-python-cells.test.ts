@@ -191,6 +191,17 @@ describe('hostile workbooks', () => {
     expect(doc.python).toBeUndefined()
     expect(doc.sheets[0].rows[0].cells[0].value).toBe('#NAME?')
   })
+  it('a picture part that several cells show is loaded once and drawn in each of them', async () => {
+    const doc = await variant(async zip => {
+      // Every rich value record of the workbook now names the in-cell picture (D7's), so D3, D5 and D7 all show it.
+      const metadata = await zip.file('xl/metadata.xml')!.async('string')
+      const last = [...metadata.matchAll(/<xlrd:rvb i="(\d+)"\/>/g)].at(-1)![1]
+      zip.file('xl/metadata.xml', metadata.replace(/<xlrd:rvb i="\d+"\/>/g, `<xlrd:rvb i="${last}"/>`))
+    })
+    const pictures = (doc.sheets[0]!.drawings ?? []).filter(d => d.source.element === 'pythonCellPicture')
+    expect(pictures.map(p => p.source.treePath).sort()).toEqual(['python/D3', 'python/D5', 'python/D7'])
+    expect(new Set(pictures.map(p => p.image!.data)).size).toBe(1)
+  })
   it('a Python cell past the list limit still shows its saved object', async () => {
     const extra = PYTHON_CELLS_MAX + 2
     const doc = await variant(async zip => {
