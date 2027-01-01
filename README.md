@@ -244,6 +244,7 @@ What follows the region:
 - **Month and weekday names** (`mmmm`, `ddd`): German and Spanish in those regions. The East Asian regions keep
   English names, as Excel does, and gain `aaa` and `aaaa` for their own weekday names.
 - **Built-in currency and accounting formats**, and the format a macro's Currency write gives a cell.
+- **Chart labels** of a workbook's charts: data labels, axis labels and the default date axis format.
 - **Text dates** in formulas: `DATEVALUE("1/2/2027")` is 1 February in the United Kingdom, 2 January in the United
   States, and an error in Taiwan, where Excel reads only a year-first date.
 
@@ -258,6 +259,9 @@ Good to know:
 - A tag near one of these works too: `ja` is Japan, `zh-Hant` Taiwan, `de` Germany. A country without a row, such as
   `de-AT` or `es-MX`, is not folded into its neighbour, because its separators or currency differ. It gives `en-US`
   and one console warning.
+- A streamed document is drawn by the server, so its region is the server's setting (`OV_REGION`, see
+  [server/README.md](server/README.md)), not this prop.
+- Charts inside Word and PowerPoint files, and formulas inside conditional formatting rules, are read as `en-US`.
 - Changing `region` opens the file again, because formulas that read text dates are calculated when it opens. A
   source that can be read only once, such as a `Response`, keeps the region it was opened with.
 - `useOfficeFile` and `loadOfficeFile` take `region` in their options, and `parseXlsx` in its own.

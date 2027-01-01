@@ -5,6 +5,7 @@ const NO_FORECAST: DisplayForecast = { lead: 0, trail: 0 }
 import { dateUnitIndex } from './dates'
 import { prepareDataLabels, labelPreparationBound, labelBytes, type PreparedLabel } from './labels'
 import { createChartFormatter, axisFormat } from './format'
+import { regionOf } from '../xlsx/region'
 import { valueAt, stringBytes, POINT_UNAVAILABLE } from './points'
 import type { ChartModel, ChartDiagnostic } from './model'
 import { ChartRefusal, onChartModelRelease } from './own'
@@ -92,7 +93,7 @@ export function prepareChartAxes(model: ChartModel, owner?: { workspace: ChartWo
     const hierarchy = deriveChartHierarchy(model, bytes => { if (!workspace.reserve(bytes, tag)) throw new ChartRefusal() })
     if (hierarchy && 'refused' in hierarchy) return { ...model, preparedAxes: undefined, unsupported: hierarchy.refused, refused: true }
     // Trendlines first (A6a, spec 5.6): their forecast adds category slots and their extent joins the automatic scales.
-    const formatter = createChartFormatter(workspace)
+    const formatter = createChartFormatter(workspace, model.region)
     if (hierarchy) formatHierarchyValues(model, hierarchy.tree, (v, code) => formatter.format(v, code, chartEpoch(model.epoch, model.workbookEpoch)), bytes => { if (!workspace.reserve(bytes, tag)) throw new ChartRefusal() })
     const trendDiagnostics: ChartDiagnostic[] = []
     const trendlines = model.groups.some(g => g.series.some(s => s.trendlines)) ? prepareTrendlines(model, formatter, chartEpoch(model.epoch, model.workbookEpoch), trendDiagnostics, workspace) : []
@@ -112,7 +113,7 @@ export function prepareChartAxes(model: ChartModel, owner?: { workspace: ChartWo
     if(model.groups.some(g=>g.series.some(s=>[s.values,s.xValues,s.bubbleSizes].some(p=>p?.states.includes(POINT_UNAVAILABLE)))) && !graph.diagnostics.some(d=>d.code==='chart-point-unavailable'))graph.diagnostics.push({code:'chart-point-unavailable',reason:'A required saved chart point is unavailable'})
     const axes = [...graph.axes.values()].map(a => {
       const inputs = graph.groups.flatMap((g,i) => !g ? [] : g.category === a ? model.categoryValues ? [model.categoryValues] : [] : g.x === a ? model.groups[i].series.flatMap(s=>s.xValues?[s.xValues]:[]) : g.value === a ? model.groups[i].series.map(s=>s.values) : [])
-      const code = axisFormat(a.axis,inputs) ?? (a.percent ? '0%' : a.role==='date' ? a.dateBase==='years'?'yyyy':a.dateBase==='months'?'mmm yyyy':'m/d/yyyy' : undefined)
+      const code = axisFormat(a.axis,inputs) ?? (a.percent ? '0%' : a.role==='date' ? a.dateBase==='years'?'yyyy':a.dateBase==='months'?'mmm yyyy':regionOf(model.region)?.shortDate ?? 'm/d/yyyy' : undefined)
       const { labelValue, plottable: _plottable, ...data } = a
       const bw = graph.groups.find(g => g?.category === a)?.group
       const labels = a.role === 'value' ? a.ticks.map(t => formatter.format(labelValue(t), code, graph.epoch)) : a.role === 'date' ? a.ticks.map(t => formatter.format(t, code, graph.epoch)) : a.role === 'series' ? seriesLabels(graph, view, a) : bw?.family === 'boxWhisker' ? boxWhiskerCategoryLabels(model.categories, bw) : Array.from({ length: Math.min(a.slots, view.slots, (displayFamily(model) ? view.slots : model.categories.length) + (forecast?.lead ?? 0)) }, (_, i) => view.category(i) ?? '')

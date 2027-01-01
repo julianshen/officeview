@@ -10,6 +10,9 @@ import { buildXlsx } from '../src/testdata/ooxml-builders'
 import { parseXlsx } from '../src/xlsx/parse'
 import { cellDisplayText, formatValue } from '../src/xlsx/render'
 import { REGION_TAGS, regionOf, resolveRegion } from '../src/xlsx/region'
+import { createChartFormatter, sourceFormat } from '../src/charts/format'
+import { stampWorkbookEpoch } from '../src/charts/fill'
+import { createChartWorkspace } from '../src/charts/workspace'
 import { dateTextParse } from '../src/xlsx/formula/functions/datetime'
 import { evaluateFormula } from '../src/xlsx/formula/evaluator'
 import { writtenCurrencyFormat, WRITTEN_CURRENCY_FORMAT } from '../src/xlsx/vba/overlay'
@@ -239,5 +242,40 @@ describe('the region option of the parser', () => {
     expect(await texts('zh-Hant-TW')).toEqual({ locale: 'zh-TW', cells: ['2027/1/1', '-$37.91', '#VALUE!', '1234.5'] })
     expect(await texts('de')).toEqual({ locale: 'de-DE', cells: ['01.01.2027', '-37,91 €', '46431', '1234,5'] })
     expect(await texts('en-GB')).toEqual({ locale: 'en-GB', cells: ['01/01/2027', '-£37.91', '46431', '1234.5'] })
+  })
+})
+
+describe('chart labels follow the workbook region', () => {
+  it('formats label codes with the region names and separators', () => {
+    const us = createChartFormatter(createChartWorkspace('mobile')), de = createChartFormatter(createChartWorkspace('mobile'), 'de-DE'), tw = createChartFormatter(createChartWorkspace('mobile'), 'zh-TW')
+    expect(us.format(1234.5, '#,##0.00', '1900')).toBe('1,234.50')
+    expect(de.format(1234.5, '#,##0.00', '1900')).toBe('1.234,50')
+    expect(de.format(1234.5, undefined, '1900')).toBe('1234,5')
+    expect(de.format(46388, 'mmmm', '1900')).toBe('Januar')
+    expect(de.format(46388, 'm/d/yyyy', '1900')).toBe('1.1.2027')
+    expect(tw.format(46388, 'aaaa', '1900')).toBe('星期五')
+    expect(tw.format(1234.5, undefined, '1900')).toBe('1234.5')
+  })
+  it('reads a built-in format id as the region code', () => {
+    expect(sourceFormat({ numFmtId: 14 })).toBe('m/d/yyyy')
+    expect(sourceFormat({ numFmtId: 14 }, 'zh-TW')).toBe('yyyy/m/d')
+    expect(sourceFormat({ numFmtId: 22 }, 'zh-TW')).toBe('yyyy/m/d hh:mm')
+    expect(sourceFormat({ numFmtId: 14 }, 'de-DE')).toBe('dd/mm/yyyy')
+    expect(sourceFormat({ numFmtId: 2 }, 'de-DE')).toBe('0.00')
+    expect(sourceFormat({ numFmtId: 14, formatCode: 'yyyy' }, 'de-DE')).toBe('yyyy')
+  })
+  it('stamps the region on chart models, and nothing for en-US', () => {
+    const drawings = (): Parameters<typeof stampWorkbookEpoch>[0] => [{ content: { kind: 'xlsxChart', chart: { groups: [], axes: [], categories: [] } } }] as never
+    const chartOf = (list: ReturnType<typeof drawings>) => (list![0].content as { chart: { region?: string; workbookEpoch?: string } }).chart
+    const us = drawings(), before = chartOf(us)
+    stampWorkbookEpoch(us, '1900', 'en-US')
+    expect(chartOf(us)).toBe(before)
+    const tw = drawings()
+    stampWorkbookEpoch(tw, '1904', 'zh-TW')
+    expect(chartOf(tw)).toMatchObject({ region: 'zh-TW', workbookEpoch: '1904' })
+    const de = drawings()
+    stampWorkbookEpoch(de, '1900', 'de-DE')
+    expect(chartOf(de).region).toBe('de-DE')
+    expect(chartOf(de).workbookEpoch).toBeUndefined()
   })
 })

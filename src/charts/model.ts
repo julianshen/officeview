@@ -413,6 +413,11 @@ export interface ChartModel {
    * realm resolves the same chart epoch. Stamped by the XLSX fills for a 1904 workbook; absent means 1900.
    */
   workbookEpoch?: '1904'
+  /**
+   * The containing workbook's region (a canonical tag of `src/xlsx/region`), carried like `workbookEpoch` so every
+   * paint realm formats labels the same way. Stamped by the XLSX fills for a region other than en-US.
+   */
+  region?: string
   /** Display points dropped by the per-chart bound. */
   truncated?: boolean
   /** The ChartEx family a stage-1 derived model draws (histogram and Pareto become plain column and line groups; B3). */

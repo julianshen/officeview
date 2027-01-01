@@ -22,6 +22,8 @@ export type WorkerRequest =
     media?: { info: FfmpegInfo; dir: string; prefix?: string }
     /** Equations drawn as math (`HostOptions.officeMath`); absent = off. Set before the worker's first open. */
     officeMath?: boolean
+    /** The region sheets are read with (`HostOptions.region`); absent = `en-US`. Set before the worker's first open. */
+    region?: string
     /** TEST-ONLY (the pool sends it only with `testHooks`): each probe's hold. */ mediaHoldMs?: number
     /** TEST-ONLY (the pool sends it only with `testHooks`): `mediaPart` never returns once it wrote its file. */
     testWedge?: 'after-part'
@@ -122,7 +124,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (host.replaysForTests) host.jobForTests = m.type
     if (m.type === 'init') {
       host.configureMedia(m.media, m.media ? poolProbe : undefined)
-      host.configure({ ...(m.officeMath ? { officeMath: true } : {}) })
+      host.configure({ ...(m.officeMath ? { officeMath: true } : {}), ...(m.region ? { region: m.region } : {}) })
       if (m.countReplays) host.replaysForTests = {}
       if (m.mediaHoldMs) host.mediaSeams = { hangMs: m.mediaHoldMs }
       if (m.engineParseHangMs) host.engineParseHangMsForTests = m.engineParseHangMs

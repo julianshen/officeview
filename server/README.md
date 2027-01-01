@@ -901,6 +901,17 @@ Per stage, in `docs/validation/`: `streaming.md` (overview),
 - **Drops.** An abnormal drop (1001/1006) resumes the same session for up to 30 s (`detachGraceMs`, capped by the token's `exp`); the scroll position is untouched and pending units are re-requested. A terminal close (revoked, expired, oversized frame, …) shows "Viewing session ended (<code>)" and calls `onStreamNotice` with that code; recovery is a host re-open.
 - **Test harness.** `bun run test:browser:stream` runs `tests/browser/stream-viewer.spec.ts` against `server/test/app.ts`, which adds test-only controls (drop / revoke / oversize) on a separate port.
 
+## Region (`OV_REGION`)
+
+`OV_REGION` sets the regional settings every workbook is read with: its
+built-in date, time and currency formats, separators, month and weekday names
+and text dates, as the viewer's `region` option does for a local file. It
+takes one of `en-US` (default), `en-GB`, `zh-TW`, `zh-CN`, `zh-HK`, `ja-JP`,
+`ko-KR`, `de-DE`, `es-ES`, or a tag near one (`ja`, `zh-Hant`); any other value
+is a startup error. The setting is server-wide and part of every document's
+layout fingerprint, so changing it never serves a page cached under another
+region.
+
 ## Office equations (`OV_OFFICE_MATH`)
 
 `OV_OFFICE_MATH` (`0` or `1`, default `0`; any other value is a startup

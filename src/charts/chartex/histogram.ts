@@ -251,7 +251,7 @@ function bin(model: ChartModel, group: ChartExGroup, authored: ChartExBinning | 
     return counts
   })
   // Labels (map §5.1 step 8), edges formatted with the category axis format, else the source format, else General.
-  const formatter = createChartFormatter(workspace)
+  const formatter = createChartFormatter(workspace, model.region)
   const code = labelFormat(model, group, visible)
   const epoch = chartEpoch(model.epoch, model.workbookEpoch)
   const fmt = (v: number) => formatter.format(v, code, epoch)

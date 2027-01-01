@@ -1278,7 +1278,7 @@ export class PagedXlsxSheetAdapter implements SourceStore {
    * failed sheet turns its charts into placeholders and is never cached. */
   private async fillCharts(drawings: XlsxDrawing[], owner: string, signal: AbortSignal, names: readonly { name: string; source: string; localSheetIndex?: number }[] = [], admit: (bytes: number) => boolean = () => true, workspace?: ChartWorkspace): Promise<{ pendingSheets: string[]; uncacheable?: boolean; refused?: boolean; diagnostics?: WorkerDiagnostic[] }> {
     const charts = await loadChartModule()
-    charts.stampWorkbookEpoch(drawings, this.workbook.formatting.dateSystem)
+    charts.stampWorkbookEpoch(drawings, this.workbook.formatting.dateSystem, this.workbook.formatting.region)
     charts.resolveDrawingNames(drawings, owner, charts.chartNameResolver(names, this.workbook.sheets))
     // An over-limit analytic chart is refused with its point-limit reason before any memory admission.
     charts.refuseAnalyticOverLimit(drawings)
@@ -1438,7 +1438,7 @@ export class PagedXlsxSheetAdapter implements SourceStore {
           if (index < 0) continue
           if (this.isUnavailable(p, index)) { state[cell.slot] = 4; continue }
           const kind = p.kinds[index], style = styles[p.styles[index]]
-          formatCodes[cell.slot] = charts.sourceFormat(style)
+          formatCodes[cell.slot] = charts.sourceFormat(style, this.workbook.formatting.region)
           if (kind === K_SST) { deferred.push({ slot: cell.slot, kind, source: 'sst', id: p.nums[index], style }); continue }
           if (kind === K_TEXT || kind === K_ERROR) {
             if ((p.flags[index] & F_BLOB) !== 0) { deferred.push({ slot: cell.slot, kind, source: 'blob', id: p.nums[index], style }); continue }
