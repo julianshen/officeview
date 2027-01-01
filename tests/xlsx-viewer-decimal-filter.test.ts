@@ -17,7 +17,7 @@ import { FilterEngine, type ColumnClassification, type PreparedValue } from '../
 import type { ColumnRule, FilterSpec, NumberOp, SheetView, WorkbookFormatting } from '../src/xlsx/view/contracts'
 import type { XlsxCellStyle, XlsxDocument } from '../src/xlsx/types'
 
-const styles: XlsxCellStyle[] = [{ numFmtId: 0 }, { numFmtId: 0, formatCode: '0.0' }, { numFmtId: 2 }]
+const styles: XlsxCellStyle[] = [{ numFmtId: 0 }, { numFmtId: 0, formatCode: '0.0' }, { numFmtId: 2 }, { numFmtId: 0, formatCode: '0.0000000' }, { numFmtId: 0, formatCode: '0E+00' }, { numFmtId: 0, formatCode: '0.0"  "' }, { numFmtId: 14 }, { numFmtId: 1 }]
 const formatting: WorkbookFormatting = { dateSystem: '1900', styles }
 /** The column measured in Excel for the web, plus 0.36 and 0.3 shown as 0.30. */
 const body: [number | string, number][] = [
@@ -81,11 +81,29 @@ describe('number conditions follow Excel on decimals', () => {
     } finally { controls.dispose() }
   })
 
-  it('a text cell that reads 0.3 still fails a number condition', async () => {
+  // Inputs from the outside reviews of PR 378, through both evaluators' shared
+  // lane and engine: [value, style] cells after the measured column.
+  const extras: [string, [number | string, number][], ColumnRule, number[]][] = [
+    ['a text cell that reads 0.3 still fails a number condition', [['0.3', 0]], number('eq', 0.3), []],
+    ['a General cell shows 11 characters, so 0.3000000000001 shows 0.3', [[0.3000000000001, 0]], number('eq', 0.3), [1]],
+    ['and it is still greater than 0.3 by its stored number', [[0.3000000000001, 0]], number('gt', 0.3), [1]],
+    ['a tiny operand is compared as a number, not as the text 1e-7', [[1.0000000000001e-7, 3]], number('eq', 0.0000001), [1]],
+    ['so is a huge one', [[1.04e21, 4]], number('eq', 1e21), [1]],
+    ['a cell that shows -0 shows zero', [[-0.4, 7]], number('eq', 0), [1]],
+    ['an operand with a rounding error reads as the number it rounds to', [[0.34, 1], [0.3, 0], [0.36, 1]], number('eq', 0.1 + 0.2), [1, 2]],
+    ['Between accepts bounds that differ only by a rounding error', [[0.3, 0], [0.34, 1]], number('between', 0.1 + 0.2, 0.3), [1]],
+    ['the fifteenth digit still counts', [[0.300000000000001, 0]], number('gt', 0.3), [1]],
+    ['padding in a format is ignored', [[0.34, 5], [0.34, 5]], number('eq', 0.3), [1, 2]],
+    ['Does Not Equal hides a cell that shows the number', [[0.34, 5], [7, 0]], number('neq', 0.3), [2]],
+    ['a date cell matches by its serial, and by its text only if that is the number', [[46089, 6], [0.34, 1]], number('eq', 0.3), [2]],
+    ['a date cell that shows a date does not show its serial', [[46089.5, 6]], number('eq', 46089), []],
+  ]
+  it.each(extras)('worker: %s', async (_name, cells, rule, expected) => {
     const evaluate = createWorkerFilterEvaluator(() => new Map(), formatting, 'en-US')
-    const filter = spec(number('eq', 0.3), N + 1)
-    const store = createObjectWorkbookSource(makeDoc([['0.3', 0]]), 'doc-1').store('1')
-    expect(rowsOf(await evaluate({ store, spec: filter, nowMs: 0, signal: new AbortController().signal }), filter)).toEqual([1, 2, 3, 7, 8])
+    const filter = spec(rule, N + cells.length)
+    const store = createObjectWorkbookSource(makeDoc(cells), 'doc-1').store('1')
+    // Only the extra cells are compared: 1 is the first of them.
+    expect(rowsOf(await evaluate({ store, spec: filter, nowMs: 0, signal: new AbortController().signal }), filter).filter(row => row > N).map(row => row - N)).toEqual(expected.filter(row => row > 0))
   })
 
   it('the lane of an Equals condition keeps only the texts it looks for', async () => {
@@ -100,36 +118,59 @@ describe('number conditions follow Excel on decimals', () => {
     expect(lanes.builds).toBe(1)
     await run(number('eq', 0.4))
     expect(lanes.builds).toBe(2)
+    // One restricted lane is kept at a time.
+    expect(lanes.size).toBe(1)
+    expect(lanes.bytes).toBe(PREPARED_COLUMN_OVERHEAD + N * DISPLAY_LANE_SLOT_BYTES + '0.4'.length * 2 + PREPARED_STRING_OVERHEAD)
     for (const op of ['gt', 'gte', 'lt', 'lte'] as const) await run(number(op, 0.3))
     await run(number('between', 0.3, 2))
     expect(lanes.builds).toBe(2)
   })
 
-  it('shownNumberTexts: Equals and Does Not Equal on number and mixed columns only', () => {
+  it('a restricted lane stores one spelling however the cells pad the number', async () => {
+    const lanes = new DisplayTextLaneCache()
+    const evaluate = createWorkerFilterEvaluator(() => new Map(), { dateSystem: '1900', styles: [...styles, ...Array.from({ length: 20 }, (_, i) => ({ numFmtId: 0, formatCode: `0.0"${' '.repeat(i + 1)}"` }))] }, 'en-US', { lanes })
+    const cells = Array.from({ length: 20 }, (_, i): [number, number] => [0.34, styles.length + i])
+    const doc = makeDoc(cells)
+    for (const row of doc.sheets[0].rows) for (const cell of row.cells) if (cell.styleIndex! >= styles.length) cell.style = { numFmtId: 0, formatCode: `0.0"${' '.repeat(cell.styleIndex! - styles.length + 1)}"` }
+    const filter = spec(number('eq', 0.3), N + 20)
+    expect(rowsOf(await evaluate({ store: createObjectWorkbookSource(doc, 'doc-1').store('1'), spec: filter, nowMs: 0, signal: new AbortController().signal }), filter)).toHaveLength(5 + 20)
+    expect(lanes.bytes).toBe(PREPARED_COLUMN_OVERHEAD + (N + 20) * DISPLAY_LANE_SLOT_BYTES + '0.3'.length * 2 + PREPARED_STRING_OVERHEAD)
+  })
+
+  it('shownNumberTexts and displayDemand', () => {
     const numeric: ColumnClassification = { kind: 'number', hasNumeric: true }, mixed: ColumnClassification = { kind: 'text', hasNumeric: true }
     expect(shownNumberTexts(number('eq', 0.3), numeric)).toEqual(['0.3'])
+    expect(shownNumberTexts(number('eq', 0.1 + 0.2), numeric)).toEqual(['0.3'])
     expect(shownNumberTexts(number('neq', -0), mixed)).toEqual(['0'])
     expect(shownNumberTexts({ kind: 'compound', connective: 'and', first: number('neq', 2), second: number('eq', 10) } as ColumnRule, numeric)).toEqual(['10', '2'])
     expect(shownNumberTexts(number('gt', 0.3), numeric)).toEqual([])
-    expect(shownNumberTexts(number('eq', 45000), { kind: 'date', hasNumeric: true })).toEqual([])
+    expect(shownNumberTexts(number('eq', 45000), { kind: 'date', hasNumeric: true })).toEqual(['45000'])
+    expect(shownNumberTexts(number('eq', 1), { kind: 'loading', hasNumeric: false })).toEqual([])
     expect(shownNumberTexts({ kind: 'text', op: 'eq', first: '0.3', wildcards: false }, mixed)).toEqual([])
     const whole = displayDemand({ kind: 'compound', connective: 'or', first: number('eq', 0.3), second: { kind: 'text', op: 'eq', first: 'a', wildcards: false } } as ColumnRule, mixed)
     expect(whole.only).toBeUndefined()
-    expect(whole.keeps('anything')).toBe(true)
-    expect(displayDemand(number('eq', 0.3), numeric).keeps(' 0.3 ')).toBe(true)
-    expect(displayDemand(number('eq', 0.3), numeric).keeps('0.30')).toBe(false)
+    expect(whole.pick(' anything ')).toBe(' anything ')
+    const restricted = displayDemand(number('eq', 0.3), numeric)
+    for (const text of [' 0.3 ', '0.30', '.3', '3E-01', '+0.3']) expect(restricted.pick(text), text).toBe('0.3')
+    for (const text of ['0.4', '30%', '$0.3', '0,3', '0.3 kg', '', 'Infinity', '0x1']) expect(restricted.pick(text), text).toBeUndefined()
+    expect(displayDemand(number('gt', 0.3), numeric).fill).toBe(false)
   })
 
   it('compares at 15 significant digits and not more loosely', () => {
     const engine = new FilterEngine({ locale: 'en-US', dateSystem: '1900', timeZone: 'UTC', nowMs: 0 })
     const numeric: ColumnClassification = { kind: 'number', hasNumeric: true }
     const n = (value: number, displayText?: string): PreparedValue => ({ kind: 'number', value, displayText })
+    // Without a display lane, equality is by stored number alone.
     expect(engine.compileRule(number('eq', 0.3), numeric)(n(0.3000000000001))).toBe(false)
-    expect(engine.compileRule(number('gt', 0.3), numeric)(n(0.3000000000001))).toBe(true)
+    expect(engine.compileRule(number('eq', 0.3), numeric)(n(0.300000000000001))).toBe(false)
+    expect(engine.compileRule(number('eq', 0.3), numeric)(n(0.3000000000000001))).toBe(true)
+    expect(engine.compileRule(number('gt', 0.3), numeric)(n(0.300000000000001))).toBe(true)
+    expect(engine.compileRule(number('lt', 0.3), numeric)(n(0.299999999999999))).toBe(true)
+    expect(engine.compileRule(number('eq', 0.1 + 0.2), numeric)(n(0.3))).toBe(true)
     expect(engine.compileRule(number('gt', 1e20), numeric)(n(1e20 + 2 ** 14))).toBe(false)
     expect(engine.compileRule(number('eq', 0), numeric)(n(-0))).toBe(true)
     expect(engine.compileRule(number('gt', 0), numeric)(n(5e-324))).toBe(true)
-    // A date cell shows a date, so only its stored serial can equal a number.
-    expect(engine.compileRule(number('eq', 46089), { kind: 'date', hasNumeric: true })(n(46089.5, '46089'))).toBe(true)
+    expect(() => engine.compileRule(number('between', 0.3, 0.1 + 0.2), numeric)).not.toThrow()
+    expect(() => engine.compileRule(number('between', 0.31, 0.3), numeric)).toThrow(/reversed/i)
   })
 })

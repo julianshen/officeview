@@ -134,7 +134,8 @@ export function createWorkerFilterEvaluator(keysFor: (stamp: SourceStamp) => Rea
               if (signal.aborted) throw new ValueIndexError('cancelled', 'Filter cancelled')
               sink.format(allocation => {
                 const text = display(page, i, allocation)
-                if (text !== undefined && demand.keeps(text)) sink.add(first + i - r0, text)
+                const kept = text === undefined ? undefined : demand.pick(text)
+                if (kept !== undefined) sink.add(first + i - r0, kept)
               })
               if (++units % CHECK_WORK_UNITS === 0) live()
               if (slice.due(1)) { await slice.pause('filter'); live() }

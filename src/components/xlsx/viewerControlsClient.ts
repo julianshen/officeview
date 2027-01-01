@@ -357,7 +357,7 @@ export async function viewerControls(options: ViewerControlsOptions, signal: Abo
               ? await lanes.lease({ docId: owner.docId, sheetId: owner.sheetId, valueGen: owner.valueGen, styleOwner, col, r0, r1, ...(demand.only ? { only: demand.only } : {}) }, sink => pages(owner, filter.range, col, request, async (page, first) => {
                 for (let i = 0; i < page.count; i++) {
                   request.throwIfAborted()
-                  display(page, i, text => { if (demand.keeps(text)) sink.add(first + i - r0, text) })
+                  display(page, i, text => { const kept = demand.pick(text); if (kept !== undefined) sink.add(first + i - r0, kept) })
                   if (++units % CHECK_WORK_UNITS === 0) current(owner, request)
                   if (cooperate?.due(1)) { await cooperate.pause('filter'); current(owner, request) }
                 }

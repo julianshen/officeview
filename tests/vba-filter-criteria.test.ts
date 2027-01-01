@@ -15,10 +15,11 @@ it('compares stored numbers at 15 significant digits without treating blanks as 
 
 // Excel for Mac 16.118.1 and Excel for the web, validation/vba-native/2026-12-31/V60.md.
 it('ignores a rounding error in the stored number, as Excel does', () => {
-  const samples = [0.1 + 0.2, 0.3, 0.3 - 1e-16, 0.3000000000001, 1.255]
+  // The fifteenth digit still counts: 0.300000000000001 and 0.299999999999999 differ from 0.3.
+  const samples = [0.1 + 0.2, 0.3, 0.3 - 1e-16, 0.300000000000001, 1.255, 0.299999999999999]
   for (const [input, mask] of [
-    ['=0.3', '11100'], ['<>0.3', '00011'], ['>0.3', '00011'], ['>=0.3', '11111'],
-    ['<0.3', '00000'], ['<=0.3', '11100'], [0.3, '11100'], ['>1.25', '00001'],
+    ['=0.3', '111000'], ['<>0.3', '000111'], ['>0.3', '000110'], ['>=0.3', '111110'],
+    ['<0.3', '000001'], ['<=0.3', '111001'], [0.3, '111000'], ['>1.25', '000010'], [0.1 + 0.2, '111000'],
   ] as const) {
     const test = filterCriterion(input)!
     expect(samples.map(n => +filterMatches(test, n)).join(''), String(input)).toBe(mask)

@@ -25,9 +25,21 @@ export interface FilterContext extends DateContext {
    * class. Absent, each evaluation canonicalizes the raw text. */
   searchKeyOf?: (text: string, locale: string) => string
 }
-/** The text a number cell shows when it shows `value` plainly. An Equals or
- * Does Not Equal number condition compares it with the cell's display text. */
-export function shownNumberText(value: number): string { return String(value === 0 ? 0 : value) }
+/** The operand an Equals or Does Not Equal number condition compares, at 15
+ * significant digits with -0 as 0, and its text: the key of a restricted
+ * display lane and what that lane stores for a cell that shows the operand. */
+export function shownNumberText(value: number): string { return String(comparisonNumber(value) || 0) }
+/** The number a display text reads as when it is a plain decimal or
+ * exponent numeral (`0.3`, `0.30`, `-0`, `1E+21`), at 15 significant digits.
+ * Grouped, percent, currency, date and any other decorated text reads as no
+ * number: the viewer does not guess a locale. */
+export function shownNumber(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined
+  const trimmed = text.trim()
+  if (trimmed.length > 32 || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return undefined
+  const value = Number(trimmed)
+  return Number.isFinite(value) ? comparisonNumber(value) || 0 : undefined
+}
 export type CompiledRule = (value: PreparedValue, limits?: FilterLimits) => boolean
 function resolved(value: PreparedValue): void {
   if (value.kind === 'unknown' || value.kind === 'unavailable') throw new FilterDiagnostic('incomplete', 'Filter incomplete: authoritative value is unresolved')
@@ -138,21 +150,23 @@ export class FilterEngine {
     if (rule.kind === 'number') {
       if (!['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'].includes(rule.op)
         || !Number.isFinite(rule.first) || (rule.second !== undefined && !Number.isFinite(rule.second))) throw new RangeError('Invalid numeric condition')
-      if (rule.op === 'between' && (rule.second === undefined || rule.first > rule.second)) throw new RangeError('Missing or reversed numeric bounds')
-      // Measured in Excel (validation/vba-native/2026-12-31/V60.md): ordering
+      if (rule.op === 'between' && rule.second === undefined) throw new RangeError('Missing or reversed numeric bounds')
+      // Measured in Excel (validation/vba-native/2027-01-01/V60.md): ordering
       // compares stored numbers at 15 significant digits, so 0.1 + 0.2 is not
       // greater than 0.3. Equals also keeps a number cell that shows the
-      // number, such as 0.34 formatted to show 0.3.
-      const { op } = rule, first = comparisonNumber(rule.first), second = rule.second === undefined ? undefined : comparisonNumber(rule.second)
-      const shown = shownNumberText(rule.first)
+      // number, such as 0.34 formatted to show 0.3. Display text reaches a
+      // number condition only from an evaluator that leases a lane for it
+      // (displayDemand); without one, equality is by stored number alone.
+      const { op } = rule, first = comparisonNumber(rule.first) || 0, second = rule.second === undefined ? undefined : comparisonNumber(rule.second) || 0
+      if (second !== undefined && first > second) throw new RangeError('Missing or reversed numeric bounds')
       return (value, budget) => {
         budget.charge(0)
         resolved(value)
         if (value.kind !== 'number') return false
         const stored = comparisonNumber(value.value)
         switch (op) {
-          case 'eq': return stored === first || value.displayText?.trim() === shown
-          case 'neq': return stored !== first && value.displayText?.trim() !== shown
+          case 'eq': return stored === first || shownNumber(value.displayText) === first
+          case 'neq': return stored !== first && shownNumber(value.displayText) !== first
           case 'gt': return stored > first
           case 'gte': return stored >= first
           case 'lt': return stored < first

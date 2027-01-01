@@ -29,7 +29,7 @@
  * never evicted for room.
  */
 import type { ColumnRule } from '../xlsx/view/contracts'
-import { shownNumberText, type ColumnClassification } from '../xlsx/view/filter'
+import { shownNumber, shownNumberText, type ColumnClassification } from '../xlsx/view/filter'
 import { ValueIndexError } from '../xlsx/view/valueRuns'
 import { PREPARED_BUDGETS, PREPARED_COLUMN_OVERHEAD, PREPARED_STRING_OVERHEAD } from './viewerSession'
 import type { FormatAllocation } from '../xlsx/formula/format'
@@ -82,24 +82,27 @@ function readsText(rule: ColumnRule): boolean {
   return rule.kind === 'text' || (rule.kind === 'compound' && (readsText(rule.first) || readsText(rule.second)))
 }
 
-/** The display texts an Equals or Does Not Equal number condition looks for
- * among the number cells of a number or text/mixed column, sorted; empty when
- * the rule has no such condition. A date column shows dates, never the number.
- * The caller fills a lane with `only` these texts, trimmed, unless
- * `needsDisplayText` already asks for the whole lane. */
+/** The operands, as `shownNumberText`, that the Equals and Does Not Equal
+ * number conditions of a rule look for among the number cells of its column,
+ * sorted; empty when the rule has no such condition or the column is loading
+ * or empty. */
 export function shownNumberTexts(rule: ColumnRule, classification: ColumnClassification): string[] {
-  if (classification.kind !== 'number' && classification.kind !== 'text') return []
+  if (classification.kind === 'loading' || classification.kind === 'empty') return []
   const texts = new Set<string>()
   for (const part of rule.kind === 'compound' ? [rule.first, rule.second] : [rule])
     if (part.kind === 'number' && (part.op === 'eq' || part.op === 'neq') && Number.isFinite(part.first)) texts.add(shownNumberText(part.first))
   return [...texts].sort()
 }
-/** The lane a rule reads: `fill` says whether to build one, and `keeps` which
- * formatted texts go into it. */
-export function displayDemand(rule: ColumnRule, classification: ColumnClassification): { fill: boolean; only?: readonly string[]; keeps(text: string): boolean } {
-  if (needsDisplayText(rule, classification)) return { fill: true, keeps: () => true }
+/** The lane a rule reads. `fill` says whether to build one. `pick` maps a
+ * cell's formatted text to what the lane stores: the whole text for a text
+ * rule, or for a number-only rule the operand the text reads as, in its one
+ * canonical spelling, so that such a lane holds at most two strings. */
+export function displayDemand(rule: ColumnRule, classification: ColumnClassification): { fill: boolean; only?: readonly string[]; pick(text: string): string | undefined } {
+  if (needsDisplayText(rule, classification)) return { fill: true, pick: text => text }
   const only = shownNumberTexts(rule, classification)
-  return only.length ? { fill: true, only, keeps: text => only.includes(text.trim()) } : { fill: false, keeps: () => false }
+  if (!only.length) return { fill: false, pick: () => undefined }
+  const operands = new Map(only.map(text => [Number(text), text]))
+  return { fill: true, only, pick: text => { const shown = shownNumber(text); return shown === undefined ? undefined : operands.get(shown) } }
 }
 
 interface Entry {
@@ -160,6 +163,10 @@ export class DisplayTextLaneCache {
     // Lanes of a dead value generation or style owner are unreachable.
     this.invalidate(other => other.docId === key.docId && other.sheetId === key.sheetId && (other.valueGen !== key.valueGen || other.styleOwner !== key.styleOwner))
     const id = this.keyOf(key)
+    // One restricted lane at a time: a number condition's lane serves only its
+    // own operands, so an older one is dead weight that a formatter's scratch
+    // reservation could not evict.
+    if (key.only) for (const [other, entry] of [...this.entries]) if (entry.key.only && other !== id) this.drop(other)
     const hit = this.entries.get(id)
     if (hit) {
       this.entries.delete(id)
