@@ -134,7 +134,7 @@ const messages: ViewerMessages = {
   'python.saved': ({ name }) => `Gespeichertes Ergebnis: ${name}`,
   'python.preview': 'Gespeicherte Vorschau',
   'python.picture': 'Gespeichertes Bild',
-  'python.more': ({ count }, f) => `${f.num(count)} weitere Python-Zellen sind nicht aufgeführt.`,
+  'python.more': ({ count }, f) => count === 1 ? `${f.num(count)} weitere Python-Zelle ist nicht aufgeführt.` : `${f.num(count)} weitere Python-Zellen sind nicht aufgeführt.`,
   'macros.button': 'Makros',
   'macros.loading': 'VBA-Quellcodeansicht wird geladen…',
   'macros.unavailable': 'Die VBA-Quellcodeansicht ist nicht verfügbar.',

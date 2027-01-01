@@ -16,5 +16,5 @@ export const python = {
   'python.saved': ({ name }: { name: string }) => `Saved result: ${name}`,
   'python.preview': 'Saved preview',
   'python.picture': 'Saved picture',
-  'python.more': ({ count }: { count: number }, f: Fmt) => `${f.num(count)} more Python cells are not listed.`,
+  'python.more': ({ count }: { count: number }, f: Fmt) => count === 1 ? `${f.num(count)} more Python cell is not listed.` : `${f.num(count)} more Python cells are not listed.`,
 }

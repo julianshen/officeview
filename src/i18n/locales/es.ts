@@ -134,7 +134,7 @@ const messages: ViewerMessages = {
   'python.saved': ({ name }) => `Resultado guardado: ${name}`,
   'python.preview': 'Vista previa guardada',
   'python.picture': 'Imagen guardada',
-  'python.more': ({ count }, f) => `Hay ${f.num(count)} celdas de Python más que no se muestran.`,
+  'python.more': ({ count }, f) => count === 1 ? `Hay ${f.num(count)} celda de Python más que no se muestra.` : `Hay ${f.num(count)} celdas de Python más que no se muestran.`,
   'macros.button': 'Macros',
   'macros.loading': 'Cargando el visor de código fuente VBA…',
   'macros.unavailable': 'El visor de código fuente VBA no está disponible.',
