@@ -71,7 +71,8 @@ for (const { label, name, query } of [
       await page.setViewportSize(size)
       await expect.poll(async () => (await covered(page)).atRest, { message: `${size.width}: a control is where the button rests` }).not.toEqual([])
       await expect.poll(async () => (await covered(page)).now, { message: `${size.width}: controls under the button` }).toEqual([])
-      expect(await reachable(page), `${size.width}: the button can be clicked`).toBe(true)
+      // Polled like the two checks above: the button is placed by observers, a frame or more after the viewer's own layout.
+      await expect.poll(() => reachable(page), { message: `${size.width}: the button can be clicked` }).toBe(true)
     }
   })
 }
