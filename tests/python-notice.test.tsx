@@ -34,7 +34,27 @@ it('the interactive spreadsheet viewer shows the line exactly once, in the viewe
   const ui = render(<OfficeFile data={new Uint8Array([1])} interactiveSheets />)
   await waitFor(() => expect(count(ui.container)).toBe(1), { timeout: 15000 })
   expect(de['core.python']).not.toBe(PYTHON_NOTICE)
-}, 20000)
+  cleanup()
+  const german = render(<OfficeFile data={new Uint8Array([1])} interactiveSheets locale="de" />)
+  await waitFor(() => expect(count(german.container, de['core.python'])).toBe(1), { timeout: 15000 })
+  expect(count(german.container)).toBe(0)
+}, 30000)
+
+it('allowPrint={false} keeps the panel out of print output, with a guard that names this panel only', async () => {
+  vi.spyOn(loader, 'loadOfficeSource').mockResolvedValue(pythonWorkbook())
+  const guards = () => [...document.head.querySelectorAll('style[data-officeview-print-guard]')].map(n => n.textContent ?? '').filter(text => text.includes('data-officeview-python-panel'))
+  const ui = render(<OfficeFile data={new Uint8Array([1])} allowPrint={false} />)
+  await waitFor(() => expect(guards()).toHaveLength(1), { timeout: 15000 })
+  const id = ui.container.querySelector('[data-officeview-python-panel]')!.getAttribute('data-officeview-python-panel')!
+  expect(guards()[0]).toContain('@media print')
+  expect(document.querySelector(guards()[0]!.slice(guards()[0]!.indexOf('{') + 1, guards()[0]!.indexOf('{display')))).toBe(ui.container.querySelector('[data-officeview-python-panel]'))
+  expect(id).not.toBe('')
+  cleanup()
+  expect(guards()).toHaveLength(0)
+  const allowed = render(<OfficeFile data={new Uint8Array([1])} />)
+  await waitFor(() => expect(allowed.container.querySelector('[data-officeview-python-panel]')).toBeTruthy(), { timeout: 15000 })
+  expect(guards()).toHaveLength(0)
+}, 30000)
 
 it('pythonNotice={false} hides it there too, and a workbook without Python shows none', async () => {
   vi.spyOn(loader, 'loadOfficeSource').mockResolvedValue(pythonWorkbook())

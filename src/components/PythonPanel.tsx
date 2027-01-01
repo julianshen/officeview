@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useContext, useEffect, useId, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { python as messages } from '../i18n/en/python'
 import { TextContext, useText } from '../i18n/react'
 import type { PythonCell, PythonInfo, PythonResult } from '../xlsx/python'
@@ -59,7 +59,7 @@ function Cell({ cell, code }: { cell: PythonCell; code: string | undefined }): R
 }
 
 /** The button that shows a workbook's Python code and saved results, and the list itself. Nothing here runs code. */
-export default function PythonPanel({ python, copy }: { python: PythonInfo; copy: boolean }): ReactElement {
+export default function PythonPanel({ python, copy, print = true }: { python: PythonInfo; copy: boolean; /** False where the host denies printing: the panel then stays out of print output. */ print?: boolean }): ReactElement {
   // A new document never shows a previous document's code, even for one commit.
   const [active, setActive] = useState<PythonInfo>()
   const open = active === python
@@ -67,7 +67,19 @@ export default function PythonPanel({ python, copy }: { python: PythonInfo; copy
   const t = useText(messages), said = useContext(TextContext)
   const prevent = copy ? undefined : (event: SyntheticEvent) => event.preventDefault()
   const start = python.initialization
-  return <div lang={said?.tag} data-officeview-python-panel="">
+  // Print guard while the panel is mounted and printing is denied: it hides this panel and no other. The panel sits
+  // beside the viewer, outside the viewers' own guards.
+  const instance = useId()
+  useEffect(() => {
+    if (print) return
+    const host = globalThis.document
+    const guard = host.createElement('style')
+    guard.setAttribute('data-officeview-print-guard', '')
+    guard.textContent = `@media print{[data-officeview-python-panel="${instance}"]{display:none!important}}`
+    host.head.appendChild(guard)
+    return () => guard.remove()
+  }, [print, instance])
+  return <div lang={said?.tag} data-officeview-python-panel={instance}>
     <button type="button" aria-expanded={open} style={said ? undefined : { visibility: 'hidden' }} onClick={() => setActive(() => open ? undefined : python)}>{t('python.button') || 'P'}</button>
     {open && <section aria-label={t('python.panel')} onCopyCapture={prevent} onCutCapture={prevent} onContextMenu={prevent} onDragStart={prevent}
       style={{ userSelect: copy ? 'text' : 'none', WebkitUserSelect: copy ? 'text' : 'none', maxHeight: '60vh', overflow: 'auto' }}>

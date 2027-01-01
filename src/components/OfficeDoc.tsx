@@ -1152,7 +1152,7 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
     {macros && !sheet && <div role="status" data-officeview-notice="" data-officeview-macro-notice="" lang={text?.tag}>{say(text, core)('core.macros') || '\xa0'}</div>}
     {python && !sheet && <div role="status" data-officeview-notice="" data-officeview-python-notice="" lang={text?.tag}>{say(text, core)('core.python') || '\xa0'}</div>}
     {read && <Suspense fallback={macroPlace}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
-    {python && <Suspense fallback={pythonPlace}><PythonPanel python={document.python!} copy={rest.allowCopy !== false} /></Suspense>}
+    {python && <Suspense fallback={pythonPlace}><PythonPanel python={document.python!} copy={rest.allowCopy !== false} print={rest.allowPrint !== false} /></Suspense>}
     {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
       : sheet ? <Suspense fallback={loading}>
         <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} pythonNotice={pythonNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
