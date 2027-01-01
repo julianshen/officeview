@@ -884,6 +884,13 @@ export function placeCellPicture(sheet: XlsxSheet, row: number, col: number, ref
   if (!(width > 0 && height > 0)) return false
   const scale = Math.min(width / size.width, height / size.height)
   const w = size.width * scale, h = size.height * scale
+  // The picture belongs to its cell, and is recorded as anchored there: the viewer's sort and filter guards read
+  // these records, not the drawings, to know which rows and columns an operation may not move.
+  sheet.drawingAnchors ??= { records: [], unresolved: 0 }
+  sheet.drawingAnchors.records.push({ id: `python/${ref}`, kind: 'twoCell', from: { col, row, colOffEmu: 0, rowOffEmu: 0 }, to: { col: lastCol + 1, row: lastRow + 1, colOffEmu: 0, rowOffEmu: 0 } })
+  sheet.drawingMarkers ??= { maxCol: 0, maxRow: 0 }
+  sheet.drawingMarkers.maxCol = Math.max(sheet.drawingMarkers.maxCol, lastCol + 1)
+  sheet.drawingMarkers.maxRow = Math.max(sheet.drawingMarkers.maxRow, lastRow + 1)
   ;(sheet.drawings ??= []).push({
     source: { partPath: image.part, treePath: `python/${ref}`, element: 'pythonCellPicture', representation: 'native' },
     xEmu: (x + (width - w) / 2) * EMU, yEmu: (y + (height - h) / 2) * EMU, widthEmu: w * EMU, heightEmu: h * EMU, transformValid: true,

@@ -269,6 +269,8 @@ describe('a picture saved inside a cell', () => {
     const picture = pictures[0]!
     expect(picture.source).toMatchObject({ partPath: 'xl/media/image2.png', treePath: 'python/D7', representation: 'native' })
     expect(picture.image?.mime).toBe('image/png')
+    // Recorded as anchored to its cell, which is what the viewer's sort and filter guards read.
+    expect(sheet.drawingAnchors!.records).toContainEqual({ id: 'python/D7', kind: 'twoCell', from: { col: 3, row: 6, colOffEmu: 0, rowOffEmu: 0 }, to: { col: 4, row: 7, colOffEmu: 0, rowOffEmu: 0 } })
     // Indexed with the workbook's other pictures, which is what gets it decoded and painted.
     expect(picture.imageIndex).toBeDefined()
     expect(doc.images?.[picture.imageIndex!]?.partPath).toBe('xl/media/image2.png')
