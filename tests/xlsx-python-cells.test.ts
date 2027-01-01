@@ -157,6 +157,35 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
   })
 })
 
+describe('a picture saved inside a cell', () => {
+  it('is placed as a picture drawing, fitted inside its cell with the picture\'s own proportions', async () => {
+    const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')))))
+    const sheet = doc.sheets[0]!
+    const pictures = (sheet.drawings ?? []).filter(d => d.source.element === 'pythonCellPicture')
+    expect(pictures).toHaveLength(1)
+    const picture = pictures[0]!
+    expect(picture.source).toMatchObject({ partPath: 'xl/media/image2.png', treePath: 'python/D7', representation: 'native' })
+    expect(picture.image?.mime).toBe('image/png')
+    // Indexed with the workbook's other pictures, which is what gets it decoded and painted.
+    expect(picture.imageIndex).toBeDefined()
+    expect(doc.images?.[picture.imageIndex!]?.partPath).toBe('xl/media/image2.png')
+    // D7: default column width and row height, so the box is known. The picture keeps its shape and stays inside.
+    const EMU = 9525, x = picture.xEmu / EMU, y = picture.yEmu / EMU, w = picture.widthEmu / EMU, h = picture.heightEmu / EMU
+    const bytes = picture.image!.data!, view = new DataView(bytes.buffer, bytes.byteOffset)
+    expect(w / h).toBeCloseTo(view.getUint32(16) / view.getUint32(20), 2)
+    const row = sheet.rows.find(r => r.index === 6)
+    const rowHeight = row?.heightPt !== undefined ? Math.round(row.heightPt * 96 / 72) : 20
+    expect(y).toBeGreaterThanOrEqual(6 * 20 - 0.01)
+    expect(h).toBeLessThanOrEqual(rowHeight + 0.01)
+    expect(x).toBeGreaterThan(0)
+    expect(w).toBeGreaterThan(0)
+  })
+  it('a picture object in a cell (a card, not a picture) adds no drawing', async () => {
+    const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')))))
+    expect((doc.sheets[0]!.drawings ?? []).filter(d => d.source.treePath === 'python/D5')).toHaveLength(0)
+  })
+})
+
 describe('saved pictures', () => {
   it('loads a plot\'s bytes as PNG, and refuses bytes that are not a picture', async () => {
     const path = join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')

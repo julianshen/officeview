@@ -18,7 +18,7 @@ import type {
 import { parseDefinedNames } from './formula/names'
 import { parseTableMetadata, isTablePartSource } from './formula/tables'
 import { collectDeclaredTable, createDeclaredBudget, declaredSheetBuilder, hasDeclaredFiltering, parseDeclaredContainer, type DeclaredSheetFilters } from './view/declaredFilters'
-import { parseWorksheetDrawings, collectXlsxImages, settleChartFallbacks } from './drawing'
+import { parseWorksheetDrawings, placeCellPicture, collectXlsxImages, settleChartFallbacks } from './drawing'
 import { hasXlsxCharts, loadChartModule } from './chartLoader'
 import { ensureCfParser, hasConditionalFormatting } from './cfLoader'
 import { frozenPaneFrom, sheetViewRightToLeft } from './frozenPane'
@@ -611,7 +611,18 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   for (const [id, type] of relTypes) { const target = relMap.get(id); if (target !== undefined) workbookRelTypes.set(type, resolvePartTarget('xl/workbook.xml', target)) }
   // The rich values are opened by a module-level function: a closure here would pin `pkg` in this scope's context.
   const python = await readPython(pkg, pythonPath, sheets, unsavedPython, openRichValues, metadataPath, workbookRelTypes)
-  if (python) doc.python = python
+  if (python) {
+    doc.python = python
+    // A plot saved as a picture inside its cell is drawn there, like any worksheet picture.
+    let placed = false
+    for (const cell of python.cells) {
+      const image = cell.result?.kind === 'image' ? cell.result.image : undefined
+      const sheet = image?.data && image.mime ? sheets.find(candidate => candidate.name === cell.sheet) : undefined
+      if (sheet) { const [row, col] = parseRef(cell.ref); placed = placeCellPicture(sheet, row, col, cell.ref, { part: image!.part, data: image!.data!, mime: image!.mime! }) || placed }
+    }
+    // The pictures are indexed for decoding once more, now that these are among them.
+    if (placed) doc.images = collectXlsxImages(sheets)
+  }
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) {
     doc.macros = macros

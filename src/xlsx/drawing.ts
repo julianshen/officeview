@@ -839,4 +839,48 @@ async function parseSheetDrawings(pkg: OfficePackage, sheet: XlsxSheet, workshee
   sheet.drawingTheme = theme
 }
 
+/** A raster's pixel size from its header (PNG, GIF or JPEG), or undefined when it cannot be read. */
+function rasterSize(bytes: Uint8Array): { width: number; height: number } | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const ok = (width: number, height: number) => width > 0 && height > 0 ? { width, height } : undefined
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50) return ok(view.getUint32(16), view.getUint32(20))
+  if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49) return ok(view.getUint16(6, true), view.getUint16(8, true))
+  if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+    for (let at = 2; at + 9 <= bytes.length;) {
+      if (bytes[at] !== 0xff) return undefined
+      const kind = bytes[at + 1]!, length = view.getUint16(at + 2)
+      if (kind >= 0xc0 && kind <= 0xcf && kind !== 0xc4 && kind !== 0xc8 && kind !== 0xcc) return ok(view.getUint16(at + 7), view.getUint16(at + 5))
+      if (length < 2) return undefined
+      at += 2 + length
+    }
+  }
+  return undefined
+}
+
+/**
+ * A picture saved inside a cell (a Python plot returned as an Excel value), as a picture drawing over that cell: the
+ * whole picture, in its own proportions, centred in the cell's box (the merge's box when the cell starts one). It goes
+ * through the same decode and paint path as any worksheet picture. Nothing is added when the box is empty or the
+ * picture's size cannot be read.
+ */
+export function placeCellPicture(sheet: XlsxSheet, row: number, col: number, ref: string, image: { part: string; data: Uint8Array; mime: string }): boolean {
+  if (!Number.isSafeInteger(row) || !Number.isSafeInteger(col) || row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS) return false
+  const size = rasterSize(image.data)
+  if (!size) return false
+  const merge = sheet.mergeRanges.find(range => range.minRow === row && range.minCol === col)
+  const lastRow = Math.min(MAX_ROWS - 1, merge?.maxRow ?? row), lastCol = Math.min(MAX_COLS - 1, merge?.maxCol ?? col)
+  const xs = prefixes(sheet, 'col', lastCol + 1), ys = prefixes(sheet, 'row', lastRow + 1)
+  // One pixel in from each edge, so the cell's grid lines stay visible.
+  const x = xs[col]! + 1, y = ys[row]! + 1, width = (xs[lastCol + 1] ?? x) - x - 1, height = (ys[lastRow + 1] ?? y) - y - 1
+  if (!(width > 0 && height > 0)) return false
+  const scale = Math.min(width / size.width, height / size.height)
+  const w = size.width * scale, h = size.height * scale
+  ;(sheet.drawings ??= []).push({
+    source: { partPath: image.part, treePath: `python/${ref}`, element: 'pythonCellPicture', representation: 'native' },
+    xEmu: (x + (width - w) / 2) * EMU, yEmu: (y + (height - h) / 2) * EMU, widthEmu: w * EMU, heightEmu: h * EMU, transformValid: true,
+    image: { data: image.data, mime: image.mime, partPath: image.part, pathHint: image.part, hasRaster: true },
+  })
+  return true
+}
+
 export { collectXlsxImages } from './drawingImages'
