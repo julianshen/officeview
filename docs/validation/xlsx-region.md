@@ -7,10 +7,10 @@ What `region` (src/xlsx/region.ts) is checked against, and what is not checked.
 | Source | What it is | Used for |
 | --- | --- | --- |
 | **Excel reading** | Excel 16.0 build 20430, 64-bit, for Windows, UI language 1028, Windows region Taiwan (`zh-TW`, no user overrides that differ from the defaults). A separate hidden instance through COM, 2027-01-01. No Windows or Excel setting was changed. | `zh-TW` |
-| **Windows regional data** | `New-Object System.Globalization.CultureInfo(name, $false)` in Windows PowerShell 5.1.26100 on Windows 10.0.26300, which reads NLS. `$false` gives Windows' defaults, not the user's overrides. | every other region |
+| **Excel reading, other regions** | The same Excel and PC, 2027-01-01, with the Windows regional format switched in turn to `en-US`, `en-GB`, `zh-CN`, `zh-HK`, `ja-JP`, `ko-KR`, `de-DE` and `es-ES` (each region's defaults, no overrides), a fresh hidden instance per region, and the Taiwan settings restored and compared afterwards. Excel's own language stayed Traditional Chinese. | every other region |
 
-The other regions are **not** Excel measurements. They apply Windows' data with the rules the Taiwan reading shows.
-Measuring one means running the same script with the Windows region switched, which was not done.
+Every region is an Excel reading. One thing is not the region's but the language Excel is installed in, which here
+was Traditional Chinese in all nine readings: see "What follows Excel's language" below.
 
 ## Rules the Taiwan reading shows
 
@@ -103,9 +103,8 @@ which is id 7's local code.
 
 - **Fill and padding in accounting formats.** Excel spreads the symbol and the number across the cell and pads a
   zero's `??` with two spaces. The viewer drops both, as it does under `en-US`.
-- **Text dates with month names or `年月日`**, which Excel reads, are a capability gate (`#NAME?`), not a date.
-  `DATEVALUE("1/2")` depends on the current year and is also gated. `"1-2-2027"` and `"2.1.2027"` are gated where Excel
-  gives `#VALUE!`.
+- **Text dates with month names**, which Excel reads, are a capability gate (`#NAME?`), not a date.
+  `DATEVALUE("1/2")` depends on the current year and is `#VALUE!`.
 - **`TIMEVALUE` with `下午`** is `#VALUE!`; Excel reads it after the time.
 - **Macros' own text functions** (`Format`, `CStr` of a date) were not read: the PC does not allow scripted access
   to VBA projects, and the setting was left alone.
@@ -115,28 +114,114 @@ and `46388 5/9` in the viewer.
 
 ## The other regions
 
-From Windows' regional data, with rules 2 to 4 and 7:
+133 readings per region: built-in ids 0 to 58 on nine values, twenty formats set on a cell, and 54 formulas. The
+tables give what differs from `en-US`; the tests in `tests/xlsx-region.test.ts` hold them.
 
-| Region | Short date | Long time | Decimal, group, date separator | Currency (positive, negative pattern) |
+Built-in dates and clocks, on 2026-01-01 00:05 (ids 14 to 17 show the date, 18 to 21 the time):
+
+| Region | 14 | 15 | 16 | 17 | 18 | 20 | 22 | `[$-F800]` on 2027-01-01 | `[$-F400]` on 13:30 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `en-US` | `1/1/2026` | `1-Jan-26` | `1-Jan` | `Jan-26` | `12:05 AM` | `0:05` | `1/1/2026 0:05` | `Friday, January 1, 2027` | `1:30:00 PM` |
+| `en-GB` | `01/01/2026` | `01-Jan-26` | `01-Jan` | `Jan-26` | `12:05 AM` | `00:05` | `01/01/2026 00:05` | `01 January 2027` | `13:30:00` |
+| `zh-CN` | `2026/1/1` | `1-Jan-26` | `1-Jan` | `Jan-26` | `12:05 上午` | `0:05` | `2026/1/1 0:05` | `2027年1月1日` | `13:30:00` |
+| `zh-HK` | `1/1/2026` | `1-Jan-26` | `1-Jan` | `Jan-26` | `12:05 上午` | `0:05` | `1/1/2026 0:05` | `2027年1月1日` | `13:30:00` |
+| `ja-JP` | `2026/01/01` | `01-Jan-26` | `01-Jan` | `Jan-26` | `12:05 午前` | `0:05` | `2026/01/01 0:05` | `2027年1月1日` | `13:30:00` |
+| `ko-KR` | `2026-01-01` | `01-Jan-26` | `01-Jan` | `Jan-26` | `12:05 오전` | `0:05` | `2026-01-01 0:05` | `2027년 1월 1일 금요일` | `오후 1:30:00` |
+| `de-DE` | `01.01.2026` | `01. Jan 26` | `01. Jan` | `Jan 26` | `12:05 AM` | `00:05` | `01.01.2026 00:05` | `Freitag, 1. Januar 2027` | `13:30:00` |
+| `es-ES` | `01/01/2026` | `01-Jan-26` | `01-Jan` | `Jan-26` | `12:05 AM` | `0:05` | `01/01/2026 0:05` | `viernes, 1 de enero de 2027` | `13:30:00` |
+
+What these add to the Taiwan rules:
+
+- **A region whose short date pads the day pads ids 15 and 16 too** (`dd-mmm-yy`). Germany has its own forms,
+  `TT. MMM JJ`, `TT. MMM` and `MMM JJ`.
+- **A padded 24-hour clock (`HH`) pads ids 20 to 22 only.** Ids 18 and 19 are padded only under Taiwan, whose 12-hour
+  clock is padded.
+- **`AM/PM` shows the region's words under China, Hong Kong, Japan and Korea**, in the built-in ids and in a saved
+  `h:mm AM/PM`. It stays `AM`/`PM` under Taiwan, the United Kingdom, Germany and Spain.
+- **A bare `/` is the region's date separator in a saved format too**: `yyyy/m/d` shows `2027-1-1` under Korea and
+  `2027.1.1` under Germany.
+
+Currency and accounting (`NumberFormatLocal`, then -1,234,568 under ids 5 and 42):
+
+| Region | Id 5 | Id 42 | -1234567.891 under 5 | under 42 |
 | --- | --- | --- | --- | --- |
-| `en-US` | `M/d/yyyy` | `h:mm:ss tt` | `.` `,` `/` | `$`, 0, 0 |
-| `en-GB` | `dd/MM/yyyy` | `HH:mm:ss` | `.` `,` `/` | `£`, 0, 1 |
-| `zh-CN` | `yyyy/M/d` | `H:mm:ss` | `.` `,` `/` | `¥`, 0, 2 |
-| `zh-HK` | `d/M/yyyy` | `H:mm:ss` | `.` `,` `/` | `HK$`, 0, 0 |
-| `ja-JP` | `yyyy/MM/dd` | `H:mm:ss` | `.` `,` `/` | `¥`, 0, 1 |
-| `ko-KR` | `yyyy-MM-dd` | `tt h:mm:ss` | `.` `,` `-` | `₩`, 0, 1 |
-| `de-DE` | `dd.MM.yyyy` | `HH:mm:ss` | `,` `.` `.` | `€`, 3, 8 |
-| `es-ES` | `dd/MM/yyyy` | `H:mm:ss` | `,` `.` `/` | `€`, 3, 8 |
+| `en-GB` | `£#,##0;-£#,##0` | `_-£* #,##0_-;-£* #,##0_-;_-£* "-"_-;_-@_-` | `-£1,234,568` | `-£`, fill, `1,234,568 ` |
+| `zh-CN` | `¥#,##0;¥-#,##0` | `_ ¥* #,##0_ ;_ ¥* -#,##0_ ;_ ¥* "-"_ ;_ @_ ` | `¥-1,234,568` | ` ¥`, fill, `-1,234,568 ` |
+| `zh-HK` | `HK$#,##0_);(HK$#,##0)` | `_(HK$* #,##0_);_(HK$* (#,##0);_(HK$* "-"_);_(@_)` | `(HK$1,234,568)` | ` HK$`, fill, `(1,234,568)` |
+| `ja-JP` | `¥#,##0;-¥#,##0` | `_-¥* #,##0_-;-¥* #,##0_-;_-¥* "-"_-;_-@_-` | `-¥1,234,568` | `-¥`, fill, `1,234,568 ` |
+| `ko-KR` | `₩#,##0;-₩#,##0` | `_-₩* #,##0_-;-₩* #,##0_-;_-₩* "-"_-;_-@_-` | `-₩1,234,568` | `-₩`, fill, `1,234,568 ` |
+| `de-DE`, `es-ES` | `#.##0 €;-#.##0 €` | `_-* #.##0 €_-;-* #.##0 €_-;_-* "-" €_-;_-@_-` | `-1.234.568 €` | `-`, fill, `1.234.568 € ` |
 
-Month and weekday names for `de-DE` and `es-ES` are Windows' (`Mrz`, `ene.`, `do.`). The East Asian regions use
-English names by rule 6 and Windows' weekday names for `aaa` and `aaaa`.
+Ids 37 to 40 are `#,##0;-#,##0` everywhere but the United States and Hong Kong, which keep the parentheses. Every
+space is U+0020, including the one before `€`. Hong Kong's symbol is `HK$` (Taiwan's is `$`).
 
-Known departures from this table, both unmeasured:
+Text dates, `DATEVALUE` (`X` is `#VALUE!`):
 
-- **Japan** uses `yyyy/m/d` and `¥-1`: Excel's Japanese format list shows `2012/3/14` and `¥#,##0;¥-#,##0`, which are
-  not Windows' `yyyy/MM/dd` and `-¥1`.
-- **Hong Kong** keeps Windows' `HK$`. Rule 5 suggests Excel may show `$` there as it does for Taiwan.
+| Text | en-US | en-GB | zh-CN | zh-HK | ja-JP | ko-KR | de-DE | es-ES |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `1/2/2027` | 46389 | 46419 | X | 46419 | X | X | 46419 | 46419 |
+| `2027/1/2`, `2027-01-02` | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 |
+| `13/2/2027` | X | 46431 | X | 46431 | X | X | 46431 | 46431 |
+| `2/13/2027` | 46431 | X | X | X | X | X | X | X |
+| `1.2.2027` | X | X | X | X | X | X | 46419 | X |
+| `1-2-2027` | 46389 | 46419 | X | 46419 | X | X | 46419 | 46419 |
+| `27/1/2` | X | 37283 | 46389 | 37283 | 46389 | 46389 | 37283 | 37283 |
+| `1/2/27` | 46389 | 46419 | 36949 | 46419 | 36949 | 36949 | 46419 | 46419 |
+| `2027年1月2日` | X | X | 46389 | X | 46389 | 46389 | X | X |
+| `2 Jan 2027` | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 | 46389 |
+| `January 2, 2027` | 46389 | X | 46389 | 46389 | 46389 | 46389 | X | X |
+| `2. Januar 2027` | X | X | X | X | X | X | 46389 | X |
+| `2 de enero de 2027` | X | X | X | X | X | X | X | X |
 
-Not applied for any region: currency decimal digits (Japan and Korea have none in Windows; the built-in ids 7 and 8
-always have two), and TEXT format strings in a region's own letters (`TT.MM.JJJJ`), which are refused under `de-DE`
-and `es-ES`.
+`TEXT` format strings. The string is read in the region's notation, so the same string gives different results:
+
+| Format string | en-US | de-DE | es-ES |
+| --- | --- | --- | --- |
+| `#,##0.00` on 1234567.891 | `1,234,567.89` | `1234567,89100` | `1234567,89100` |
+| `#.##0,00` | `1234567.89100` | `1.234.567,89` | `1.234.567,89` |
+| `0.00` on 1234.5 | `1234.50` | `1.235` | `1.235` |
+| `0,00` | `1,235` | `1234,50` | `1234,50` |
+| `yyyy-mm-dd` on 46388.5625 | `2027-01-01` | `yyyy-30-dd` | `yyyy-01-01` |
+| `mmmm`, `dddd` | `January`, `Friday` | `30`, `dddd` | `January`, `Friday` |
+| `TT.MM.JJJJ` | `#VALUE!` | `01.01.2027` | `TT.01.JJJJ` |
+| `JJJJ-MM-TT hh:mm:ss` | `JJJJ-01-TT 13:30:00` | `2027-01-01 13:30:00` | `JJJJ-01-TT 13:30:00` |
+| `TTTT, T. MMMM JJJJ` | `#VALUE!` | `Friday, 1. January 2027` | `#VALUE!` |
+| `hh:MM`, `mm`, `MM` | `13:30`, `01`, `01` | `13:30`, `30`, `01` | `13:30`, `01`, `01` |
+| `dd/mm/aaaa` | `01/01/星期五` | `#VALUE!` | `01/01/2027` |
+| `aaaa` | `星期五` | `星期五` | `2027` |
+| `General` | `46388.5625` | `#VALUE!` | `#VALUE!` |
+| `Standard`, `Estándar` | `#VALUE!`, `#VALUE!` | `46388,5625`, `#VALUE!` | `#VALUE!`, `46388,5625` |
+
+`TEXT(x,"General")` is also `#VALUE!` under China, Japan and Korea, where Excel names the format `G/通用格式`, `G/標準`
+and `G/표준`. Also read: `VALUE("1.234,5")` and `VALUE("1.234,50 €")` are 1234.5 under Germany and Spain, where
+`VALUE("1,234.5")` is `#VALUE!`; `DOLLAR(1234.567)` is `¥1,235` under Japan and `₩1,235` under Korea (no decimals).
+
+### What follows Excel's language, not the region
+
+Excel's own language was Traditional Chinese in every reading, and these did not change with the region:
+
+- **Untagged month and weekday names are English in all nine regions**, Germany and Spain included:
+  `TEXT(x,"TTTT, T. MMMM JJJJ")` under Germany is `Friday, 1. January 2027`. Only the system long date (`[$-F800]`)
+  and an explicit tag (`[$-407]`) give German or Spanish names. `region` follows this: it sets the region, not the
+  language Excel is installed in. A German-language Excel is expected to show `Januar` for `mmmm`; that was not read.
+- **`aaa` and `aaaa` are `週五` and `星期五` everywhere.** The viewer gives each East Asian region its own weekday names
+  (`金曜日` under Japan, `금요일` under Korea), as that language's Excel is expected to, and none outside East Asia.
+- **Ids 27 to 36 and 50 to 58** keep the Taiwan patterns in every region, with the region's order, separator and
+  padding. The viewer shows them only under Taiwan; other regions show the file format's own table.
+- **`e` and `ggge` give the Republic of China year** in every region. The viewer reads `e` as that under Taiwan and
+  under a `[$-404]` tag.
+
+### What OfficeView does with these readings
+
+It matches them, with these differences:
+
+- **TEXT strings Excel misreads are refused**, not reproduced: `yyyy-mm-dd` under Germany or Spain, a lower-case
+  `m` that is not beside an hour or a second under Germany, a colour or a condition in brackets, and any letter not
+  in the tables above. They show `#NAME?` with a `format-unsupported` diagnostic. A string that mixes notations
+  (`#,##0.00` under Germany) is formatted by the same swap Excel applies, but its result there is not compared.
+- **Text dates with a month name** are a capability gate in every region. Under `en-US` only `m/d/yyyy` and the ISO form are read, as before; its other forms are a gate. Digits with `/`, `-` or `.` that are not a
+  date of the region are `#VALUE!`, as in Excel.
+- **`VALUE`, `DOLLAR` and `FIXED`** are not functions the viewer calculates; a workbook's saved results are shown.
+- **Currency decimals**: ids 7 and 8 have two decimals in every region, as Excel shows.
+- **Charts inside Word and PowerPoint files, and formulas inside conditional formatting rules**, are read as `en-US`.
+- **Accounting fill and `??` padding**, as under Taiwan.

@@ -458,7 +458,7 @@ function renderDateTime(
     if (tk.t === 'comma') { out = appendOut(out, ',', allocation); continue } // literal separator in date sections
     if (tk.t === 'dot') { out = appendOut(out, '.', allocation); continue }
     if (tk.t === 'am') {
-      out = appendOut(out, tk.words ? tk.words[tod.hour >= 12 ? 1 : 0] : (tod.hour >= 12 ? 'PM' : 'AM'), allocation)
+      out = appendOut(out, (tk.words ?? region.ampm ?? AM_PM)[tod.hour >= 12 ? 1 : 0], allocation)
       continue
     }
     if (tk.t !== 'dt') return { kind: 'unsupported', reason: 'non-date token in a date/time section' }
@@ -698,21 +698,99 @@ export { isEvaluationError }
 /** Re-exported for the cell-format layer. */
 export { taggedLocale }
 
+const AM_PM = ['AM', 'PM'] as const
+
+/** A number as the General format shows it without a column to fit: at most ten significant digits, an exponent for a magnitude General writes so. */
+export function generalNumberText(value: number, semantics: ResolvedSemantics): string {
+  const decimal = regionOf(semantics.locale)?.decimal ?? '.'
+  const magnitude = Math.abs(value)
+  let text: string
+  if (magnitude !== 0 && (magnitude >= 1e11 || magnitude < 1e-4)) {
+    const [mantissa, exponent] = value.toExponential(5).split('e')
+    const power = Number(exponent)
+    text = `${String(Number(mantissa))}E${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`
+  } else {
+    const whole = Math.max(1, Math.floor(Math.log10(Math.max(magnitude, 1))) + 1)
+    text = String(Number(value.toFixed(Math.max(0, 10 - whole))))
+  }
+  return decimal === '.' ? text : text.replace('.', decimal)
+}
+
 /**
- * TEXT() reads its format string in the region's own notation: German Excel
- * writes "TT.MM.JJJJ" and "0,00". Those notations are not implemented, so under
- * such a region a format string with a separator or a letter is refused
- * instead of being read as a US code. Digits-only codes ("0", "000", "0%")
- * mean the same everywhere.
+ * TEXT() reads its format string in the region's own notation (measured in
+ * Excel 16.0 for Windows, docs/validation/xlsx-region.md): under Germany and
+ * Spain `,` is the decimal mark and `.` the thousands mark, German writes
+ * "TT.MM.JJJJ" (upper-case M the month, lower-case m always minutes) and
+ * Spanish "dd/mm/aaaa", and the General format answers to its local name
+ * ("Standard", "Estándar", "G/標準") while "General" is #VALUE!. Returns the
+ * invariant code to format with, `error` for a measured #VALUE!, or `gate`
+ * for a notation that was not measured (never read as a US code).
  */
-export function textFormatGate(format: string, semantics: ResolvedSemantics): string | undefined {
+export function textFormatOf(format: string, semantics: ResolvedSemantics): { format: string } | { general: true } | { error: true } | { gate: string } {
   const region = regionOf(semantics.locale)
-  if (!region?.localizedCodes) return undefined
+  if (!region) return { format }
+  const whole = format.trim().toLowerCase()
+  if (region.generalName !== undefined) {
+    if (whole === region.generalName.toLowerCase()) return { general: true }
+    if (whole === 'general') return { error: true }
+  } else if (whole === 'general') return { general: true }
+  if (!region.localizedCodes) return { format }
+  const gate = { gate: `this TEXT format code of region ${region.tag} was not measured` }
+  const letters = region.textLetters
+  // Pass 1: the runs of letters outside quotes, escapes and brackets.
+  type Piece = { text: string; kind: 'raw' | 'letter' | 'dot' | 'comma' }
+  const pieces: Piece[] = []
   for (let i = 0; i < format.length; i++) {
     const ch = format[i]
-    if (ch === '"') { const end = format.indexOf('"', i + 1); if (end < 0) return undefined; i = end; continue }
-    if (ch === '\\') { i++; continue }
-    if (ch === '.' || ch === ',' || /[A-Za-z]/.test(ch)) return `TEXT format codes of region ${region.tag} use its own letters and separators`
+    if (ch === '"') { const end = format.indexOf('"', i + 1); if (end < 0) return gate; pieces.push({ text: format.slice(i, end + 1), kind: 'raw' }); i = end; continue }
+    if (ch === '\\' || ch === '_' || ch === '*') { pieces.push({ text: format.slice(i, i + 2), kind: 'raw' }); i++; continue }
+    if (ch === '[') {
+      const end = format.indexOf(']', i)
+      // Only a language or currency tag is the same in every notation; colours and conditions were not measured.
+      if (end < 0 || format[i + 1] !== '$') return gate
+      pieces.push({ text: format.slice(i, end + 1), kind: 'raw' }); i = end; continue
+    }
+    if (ch === '.') { pieces.push({ text: ch, kind: 'dot' }); continue }
+    if (ch === ',') { pieces.push({ text: ch, kind: 'comma' }); continue }
+    if (/[A-Za-z]/.test(ch)) {
+      let end = i
+      while (end + 1 < format.length && format[end + 1] === ch) end++
+      if (ch === 'E' && end === i && /[+-]/.test(format[i + 1] ?? '')) { pieces.push({ text: ch, kind: 'raw' }); continue }
+      pieces.push({ text: format.slice(i, end + 1), kind: 'letter' }); i = end; continue
+    }
+    if (ch.charCodeAt(0) > 127) return gate
+    pieces.push({ text: ch, kind: 'raw' })
   }
-  return undefined
+  const runs = pieces.filter(piece => piece.kind === 'letter')
+  // Pass 2: each run as its invariant letter.
+  for (let k = 0; k < runs.length; k++) {
+    const run = runs[k], ch = run.text[0]
+    const to = (letter: string) => { run.text = letter.repeat(run.text.length) }
+    if (ch === 'h' || ch === 's') continue
+    if (letters?.upperMonth) {
+      if (ch === letters.year) to('y')
+      else if (ch === letters.day) to('d')
+      else if (ch === 'M') to('m')
+      else if (ch === 'm') {
+        // Lower-case m is minutes wherever it stands; the invariant grammar reads it so only beside an hour or a second.
+        if (runs[k - 1]?.text[0] !== 'h' && runs[k + 1]?.text[0] !== 's') return gate
+      } else return gate
+    } else if (letters) {
+      if (ch === letters.year) to('y')
+      else if (ch === 'd' || ch === 'm' || ch === 'M') continue
+      else return gate
+    } else return gate
+  }
+  const dated = runs.length > 0
+  let out = ''
+  for (let k = 0; k < pieces.length; k++) {
+    const piece = pieces[k]
+    if (piece.kind === 'raw' || piece.kind === 'letter') { out += piece.text; continue }
+    if (!dated) { out += piece.kind === 'dot' ? ',' : '.'; continue }
+    // In a date code the region's decimal mark follows seconds (ss,0); a dot is text.
+    if (piece.kind === 'comma') { if (pieces[k - 1]?.text[0] === 's' && pieces[k + 1]?.text === '0') out += '.'; else out += ','; continue }
+    if (pieces[k - 1]?.text[0] === 's' && pieces[k + 1]?.text === '0') return gate
+    out += '.'
+  }
+  return { format: out }
 }

@@ -11,11 +11,11 @@ const ids = [14, 15, 16, 17, 18, 19, 20, 21, 22]
 // fr-FR has no region profile: its expectations are Intl-derived presentation
 // controls, not desktop Excel measurements. en-US retains the accepted Excel
 // built-in forms. zh-TW is the Excel for Windows reading under the Taiwan region
-// and de-DE is Windows' regional data (docs/validation/xlsx-region.md).
+// and de-DE is an Excel for Windows reading under the German region (docs/validation/xlsx-region.md).
 const cases = [
   ['en-US', ['6/2/2023', '2-Jun-23', '2-Jun', 'Jun-23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '6/2/2023 13:30']],
   ['fr-FR', ['02/06/2023', '2 juin 23', '2 juin', 'juin 23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '02/06/2023 13:30']],
-  ['de-DE', ['02.06.2023', '2-Jun-23', '2-Jun', 'Jun-23', '01:30 PM', '01:30:00 PM', '13:30', '13:30:00', '02.06.2023 13:30']],
+  ['de-DE', ['02.06.2023', '02. Jun 23', '02. Jun', 'Jun 23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '02.06.2023 13:30']],
   ['zh-TW', ['2023/6/2', '2-Jun-23', '2-Jun', 'Jun-23', '01:30 PM', '01:30:00 PM', '13:30', '13:30:00', '2023/6/2 13:30']],
 ] as const
 // Full localized strings mirror the runtime's CLDR data: skip them where the

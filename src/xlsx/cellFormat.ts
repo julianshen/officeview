@@ -204,7 +204,7 @@ export function formatExtended(value: ElementValue, code: string, semantics: Res
     if (shape.includes('/') && !/[ymdhs]/i.test(shape.replace(/E/gi, ''))) { const t = fraction(magnitude, shape); return t === undefined ? undefined : sign + t }
     // Plain numeric/date body: '?' pads like '#'. The selected section alone
     // goes to the finite grammar (its sign already decided above).
-    const result = formatCommon(signed ? value : magnitude, body.replace(/\?/g, (m, at: number) => shape[at] === '?' ? '#' : m), semantics, allocation, picked.names)
+    const result = formatCommon(signed ? value : magnitude, body.replace(/\?/g, (m, at: number) => shape[at] === '?' ? '#' : m), semantics, allocation, picked.system === 'date' && region.longDateNames ? { names: region.longDateNames } : picked.names)
     return result.kind === 'text' ? result.text : undefined
   }
   // Text values (and numbers whose section is absent) use the cleaned code.

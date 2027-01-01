@@ -8,7 +8,7 @@
 import type { FunctionHandler } from '../functions'
 import type { EvaluationContext, EvaluationError } from '../types'
 import { formulaError, isEvaluationError, isMatrixValue, markUnsupported } from '../evaluator'
-import { formatCommon, textFormatGate } from '../format'
+import { formatCommon, generalNumberText, textFormatOf } from '../format'
 import { resolveSemantics } from './datetime'
 
 /**
@@ -40,8 +40,10 @@ export const textHandler: FunctionHandler = (args, ctx, evalNode) => {
   if (isMatrixValue(formatValue)) return textMatrixGate(ctx)
   if (typeof formatValue !== 'string') return formulaError('#VALUE!')
   const semantics = resolveSemantics(ctx)
-  const gate = typeof value === 'number' ? textFormatGate(formatValue, semantics) : undefined
-  const result = gate ? { kind: 'unsupported' as const, reason: gate } : formatCommon(value, formatValue, semantics)
+  const read = typeof value === 'number' ? textFormatOf(formatValue, semantics) : { format: formatValue }
+  if ('error' in read) return formulaError('#VALUE!')
+  if ('general' in read) return generalNumberText(value as number, semantics)
+  const result = 'gate' in read ? { kind: 'unsupported' as const, reason: read.gate } : formatCommon(value, read.format, semantics)
   if (result.kind === 'text') return result.text
   if (isEvaluationError(result)) return result
   markUnsupported(ctx, 'format-unsupported')

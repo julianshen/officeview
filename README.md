@@ -216,23 +216,20 @@ dates. The default is `en-US`, and only spreadsheets use it.
 <OfficeFile data={url} locale="en-US" region="zh-TW" />
 ```
 
-| `region` | Short date | Number | Currency | Checked against |
-| --- | --- | --- | --- | --- |
-| `en-US` (default) | `1/31/2027` | `1,234.56` | `$1,234.56`, `($1,234.56)` | Excel |
-| `en-GB` | `31/01/2027` | `1,234.56` | `£1,234.56`, `-£1,234.56` | Windows regional data |
-| `zh-TW` | `2027/1/31` | `1,234.56` | `$1,234.56`, `-$1,234.56` | Excel for Windows, Taiwan region |
-| `zh-CN` | `2027/1/31` | `1,234.56` | `¥1,234.56`, `¥-1,234.56` | Windows regional data |
-| `zh-HK` | `31/1/2027` | `1,234.56` | `HK$1,234.56`, `(HK$1,234.56)` | Windows regional data |
-| `ja-JP` | `2027/1/31` | `1,234.56` | `¥1,234.56`, `¥-1,234.56` | Windows regional data |
-| `ko-KR` | `2027-01-31` | `1,234.56` | `₩1,234.56`, `-₩1,234.56` | Windows regional data |
-| `de-DE` | `31.01.2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` | Windows regional data |
-| `es-ES` | `31/01/2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` | Windows regional data |
+| `region` | Short date | Number | Currency |
+| --- | --- | --- | --- |
+| `en-US` (default) | `1/31/2027` | `1,234.56` | `$1,234.56`, `($1,234.56)` |
+| `en-GB` | `31/01/2027` | `1,234.56` | `£1,234.56`, `-£1,234.56` |
+| `zh-TW` | `2027/1/31` | `1,234.56` | `$1,234.56`, `-$1,234.56` |
+| `zh-CN` | `2027/1/31` | `1,234.56` | `¥1,234.56`, `¥-1,234.56` |
+| `zh-HK` | `31/1/2027` | `1,234.56` | `HK$1,234.56`, `(HK$1,234.56)` |
+| `ja-JP` | `2027/01/31` | `1,234.56` | `¥1,234.56`, `-¥1,234.56` |
+| `ko-KR` | `2027-01-31` | `1,234.56` | `₩1,234.56`, `-₩1,234.56` |
+| `de-DE` | `31.01.2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` |
+| `es-ES` | `31/01/2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` |
 
-Only Taiwan has been compared with Excel itself ([the readings](docs/validation/xlsx-region.md)). The other regions
-use the settings Windows ships for that region, applied with the rules the Taiwan reading shows. Excel keeps a table
-of its own for some regions, so a detail may differ until that region is measured. Two rows already depart from
-Windows' settings for that reason: Taiwan's currency symbol is `$`, not `NT$` (measured), and Japan's short date has no
-leading zeros and its negative amount is `¥-1` (Excel's Japanese format list, not measured).
+Every region was compared with Excel for Windows running under that region
+([the readings](docs/validation/xlsx-region.md)).
 
 What follows the region:
 
@@ -241,17 +238,23 @@ What follows the region:
   formats (`116/1/31`).
 - **Separators** of every number format, and of General: the decimal mark, the thousands mark, and the date separator
   a `/` stands for (`dd/mm/yyyy` shows `31.01.2027` in Germany).
-- **Month and weekday names** (`mmmm`, `ddd`): German and Spanish in those regions. The East Asian regions keep
-  English names, as Excel does, and gain `aaa` and `aaaa` for their own weekday names.
+- **The system long date and time** (`[$-F800]`, `[$-F400]`), in the region's language: `Freitag, 1. Januar 2027`.
+- **The words for AM and PM** under China, Hong Kong, Japan and Korea (`1:30 下午`).
+- **`aaa` and `aaaa`**, the local weekday names of the East Asian regions.
 - **Built-in currency and accounting formats**, and the format a macro's Currency write gives a cell.
 - **Chart labels** of a workbook's charts: data labels, axis labels and the default date axis format.
 - **Text dates** in formulas: `DATEVALUE("1/2/2027")` is 1 February in the United Kingdom, 2 January in the United
   States, and an error in Taiwan, where Excel reads only a year-first date.
+- **`TEXT` format strings**, which Excel reads in the region's notation: `TEXT(x,"TT.MM.JJJJ")` and `TEXT(x,"0,00")`
+  under Germany, `TEXT(x,"dd/mm/aaaa")` under Spain. A string in another notation, which Excel would misread there
+  (`yyyy-mm-dd` under Germany shows `yyyy-30-dd`), is refused and shows `#NAME?`.
 
 What does not change:
 
 - A format saved in the workbook. A cell formatted `"NT$"#,##0.00` or `[$-409]mmmm d, yyyy` looks the same everywhere,
   and a format with an explicit language (`[$-407]`) uses that language's names in any region.
+- Month and weekday names of a plain `mmmm` or `dddd`. They follow the language Excel is installed in, not the region,
+  and are English here in every region.
 - The values. Only how they are shown.
 
 Good to know:

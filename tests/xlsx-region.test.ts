@@ -144,25 +144,57 @@ describe('Taiwan, as Excel for Windows shows it', () => {
   })
 })
 
-describe('the other regions, from Windows regional data', () => {
+// Readings from Excel 16.0 (build 20430) for Windows with the Windows regional format set to each region.
+describe('the other regions, measured in Excel', () => {
   it.each([
     ['en-US', '1/1/2027', '1/1/2027 13:30', '1:30 PM', '13:30'],
-    ['en-GB', '01/01/2027', '01/01/2027 13:30', '01:30 PM', '13:30'],
-    ['zh-CN', '2027/1/1', '2027/1/1 13:30', '1:30 PM', '13:30'],
-    ['zh-HK', '1/1/2027', '1/1/2027 13:30', '1:30 PM', '13:30'],
-    ['ja-JP', '2027/1/1', '2027/1/1 13:30', '1:30 PM', '13:30'],
-    ['ko-KR', '2027-01-01', '2027-01-01 13:30', '1:30 PM', '13:30'],
-    ['de-DE', '01.01.2027', '01.01.2027 13:30', '01:30 PM', '13:30'],
+    ['en-GB', '01/01/2027', '01/01/2027 13:30', '1:30 PM', '13:30'],
+    ['zh-CN', '2027/1/1', '2027/1/1 13:30', '1:30 下午', '13:30'],
+    ['zh-HK', '1/1/2027', '1/1/2027 13:30', '1:30 下午', '13:30'],
+    ['ja-JP', '2027/01/01', '2027/01/01 13:30', '1:30 午後', '13:30'],
+    ['ko-KR', '2027-01-01', '2027-01-01 13:30', '1:30 오후', '13:30'],
+    ['de-DE', '01.01.2027', '01.01.2027 13:30', '1:30 PM', '13:30'],
     ['es-ES', '01/01/2027', '01/01/2027 13:30', '1:30 PM', '13:30'],
   ])('%s built-in dates and times', (region, date, dateTime, twelve, twentyFour) => {
     expect([14, 22, 18, 20].map(id => formatValue(46388.5625, id, semantics(region)))).toEqual([date, dateTime, twelve, twentyFour])
+  })
+  // 2026-01-01 00:05 under ids 15, 16, 17, 20, 21, 22 and 30: what pads, and Germany's own day-month forms.
+  it.each([
+    ['en-US', ['1-Jan-26', '1-Jan', 'Jan-26', '0:05', '0:05:00', '1/1/2026 0:05']],
+    ['en-GB', ['01-Jan-26', '01-Jan', 'Jan-26', '00:05', '00:05:00', '01/01/2026 00:05', '01/01/26']],
+    ['zh-CN', ['1-Jan-26', '1-Jan', 'Jan-26', '0:05', '0:05:00', '2026/1/1 0:05']],
+    ['zh-HK', ['1-Jan-26', '1-Jan', 'Jan-26', '0:05', '0:05:00', '1/1/2026 0:05']],
+    ['ja-JP', ['01-Jan-26', '01-Jan', 'Jan-26', '0:05', '0:05:00', '2026/01/01 0:05', '01/01/26']],
+    ['ko-KR', ['01-Jan-26', '01-Jan', 'Jan-26', '0:05', '0:05:00', '2026-01-01 0:05', '01-01-26']],
+    ['de-DE', ['01. Jan 26', '01. Jan', 'Jan 26', '00:05', '00:05:00', '01.01.2026 00:05', '01.01.26']],
+    ['es-ES', ['01-Jan-26', '01-Jan', 'Jan-26', '0:05', '0:05:00', '01/01/2026 0:05', '01/01/26']],
+  ] as const)('%s pads the built-in dates and clocks as Excel does', (region, texts) => {
+    expect([15, 16, 17, 20, 21, 22, 30].slice(0, texts.length).map(id => formatValue(46023.003472222, id, semantics(region)))).toEqual(texts)
+  })
+  it.each([
+    ['en-GB', ['01 January 2027', '13:30:00']], ['zh-CN', ['2027年1月1日', '13:30:00']], ['zh-HK', ['2027年1月1日', '13:30:00']], ['ja-JP', ['2027年1月1日', '13:30:00']],
+    ['ko-KR', ['2027년 1월 1일 금요일', '오후 1:30:00']], ['de-DE', ['Freitag, 1. Januar 2027', '13:30:00']], ['es-ES', ['viernes, 1 de enero de 2027', '13:30:00']],
+  ] as const)('%s system long date and time', (region, texts) => {
+    expect(['[$-F800]dddd, mmmm dd, yyyy', '[$-F400]h:mm:ss AM/PM'].map(formatCode => shown(region, { formatCode }, DATES.slice(0, 1))[0])).toEqual(texts)
+  })
+  it.each([
+    ['en-GB', [' 1,234,568 ', '-1,234,568 ', ' £1,234,568 ', '-£1,234,568 ']],
+    ['zh-CN', [' 1,234,568 ', ' -1,234,568 ', ' ¥1,234,568 ', ' ¥-1,234,568 ']],
+    ['zh-HK', [' 1,234,568 ', ' (1,234,568)', ' HK$1,234,568 ', ' HK$(1,234,568)']],
+    ['ja-JP', [' 1,234,568 ', '-1,234,568 ', ' ¥1,234,568 ', '-¥1,234,568 ']],
+    ['ko-KR', [' 1,234,568 ', '-1,234,568 ', ' ₩1,234,568 ', '-₩1,234,568 ']],
+    ['de-DE', [' 1.234.568 ', '-1.234.568 ', ' 1.234.568 € ', '-1.234.568 € ']],
+    ['es-ES', [' 1.234.568 ', '-1.234.568 ', ' 1.234.568 € ', '-1.234.568 € ']],
+  ] as const)('%s accounting formats (Excel fills the gap a * leaves to the column width; the viewer shows none)', (region, texts) => {
+    const sem = semantics(region)
+    expect([formatValue(1234567.891, 41, sem), formatValue(-1234567.891, 41, sem), formatValue(1234567.891, 42, sem), formatValue(-1234567.891, 42, sem)]).toEqual(texts)
   })
   it.each([
     ['en-US', '1,234,567.89', '$1,234,567.89 ', '($37.91)', '-37.905'],
     ['en-GB', '1,234,567.89', '£1,234,567.89', '-£37.91', '-37.905'],
     ['zh-CN', '1,234,567.89', '¥1,234,567.89', '¥-37.91', '-37.905'],
     ['zh-HK', '1,234,567.89', 'HK$1,234,567.89 ', '(HK$37.91)', '-37.905'],
-    ['ja-JP', '1,234,567.89', '¥1,234,567.89', '¥-37.91', '-37.905'],
+    ['ja-JP', '1,234,567.89', '¥1,234,567.89', '-¥37.91', '-37.905'],
     ['ko-KR', '1,234,567.89', '₩1,234,567.89', '-₩37.91', '-37.905'],
     ['de-DE', '1.234.567,89', '1.234.567,89 €', '-37,91 €', '-37,905'],
     ['es-ES', '1.234.567,89', '1.234.567,89 €', '-37,91 €', '-37,905'],
@@ -170,9 +202,11 @@ describe('the other regions, from Windows regional data', () => {
     const sem = semantics(region)
     expect([formatValue(1234567.891, 4, sem), formatValue(1234567.891, 7, sem), formatValue(-37.905, 7, sem), formatValue(-37.905, 0, sem)]).toEqual([grouped, money, negative, general])
   })
-  it('Germany: names, the date separator of a bare slash, and decimal commas in every number format', () => {
-    expect(shown('de-DE', { formatCode: 'dddd, d. mmmm yyyy' }, DATES.slice(0, 1))).toEqual(['Freitag, 1. Januar 2027'])
-    expect(shown('de-DE', { formatCode: 'ddd d mmm' }, DATES.slice(0, 1))).toEqual(['Fr 1 Jan'])
+  it('Germany: the date separator of a bare slash, decimal commas in every number format, and English names outside the long date', () => {
+    // Measured on an Excel whose own language is not German: untagged names stay English; the system long date and a [$-407] tag are German.
+    expect(shown('de-DE', { formatCode: 'dddd, d. mmmm yyyy' }, DATES.slice(0, 1))).toEqual(['Friday, 1. January 2027'])
+    expect(shown('de-DE', { formatCode: '[$-407]dddd, d. mmmm yyyy' }, DATES.slice(0, 1))).toEqual(['Freitag, 1. Januar 2027'])
+    expect(shown('de-DE', { formatCode: 'yyyy/m/d' }, DATES.slice(0, 1))).toEqual(['2027.1.1'])
     expect(shown('de-DE', { formatCode: 'dd/mm/yyyy' }, DATES.slice(0, 1))).toEqual(['01.01.2027'])
     expect(shown('de-DE', { formatCode: 'dd"/"mm"/"yyyy' }, DATES.slice(0, 1))).toEqual(['01/01/2027'])
     expect(shown('de-DE', { formatCode: '[$-F800]dddd, mmmm dd, yyyy' }, DATES.slice(0, 1))).toEqual(['Freitag, 1. Januar 2027'])
@@ -199,21 +233,67 @@ describe('the other regions, from Windows regional data', () => {
   ] as const)('%s reads the text date %s', (region, text, serial) => {
     expect(dateTextParse(text, '1900', region)).toEqual({ status: 'parsed', serial })
   })
-  it('a text date the region grammar does not cover stays a capability gate, not an invented date', () => {
+  // [text, then the serial or '#VALUE!' per region] as Excel's DATEVALUE answered.
+  const ORDER = ['en-GB', 'zh-CN', 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'es-ES'] as const
+  it.each([
+    ['1/2/2027', [46419, 'X', 46419, 'X', 'X', 46419, 46419]],
+    ['2027/1/2', [46389, 46389, 46389, 46389, 46389, 46389, 46389]],
+    ['2027-01-02', [46389, 46389, 46389, 46389, 46389, 46389, 46389]],
+    ['13/2/2027', [46431, 'X', 46431, 'X', 'X', 46431, 46431]],
+    ['2/13/2027', ['X', 'X', 'X', 'X', 'X', 'X', 'X']],
+    ['1.2.2027', ['X', 'X', 'X', 'X', 'X', 46419, 'X']],
+    ['1-2-2027', [46419, 'X', 46419, 'X', 'X', 46419, 46419]],
+    ['27/1/2', [37283, 46389, 37283, 46389, 46389, 37283, 37283]],
+    ['1/2/27', [46419, 36949, 46419, 36949, 36949, 46419, 46419]],
+    ['2027年1月2日', [undefined, 46389, undefined, 46389, 46389, undefined, undefined]],
+  ] as const)('DATEVALUE("%s") in each region', (text, answers) => {
+    ORDER.forEach((region, index) => {
+      const answer = answers[index]
+      if (answer === undefined) return // #VALUE! in Excel; the viewer refuses text with letters it does not read (a gate, also #VALUE!)
+      const parsed = dateTextParse(text, '1900', region)
+      expect([region, parsed.status === 'parsed' ? parsed.serial : parsed.status]).toEqual([region, answer === 'X' ? 'invalid-date' : answer])
+    })
+  })
+  it('a text date with a month name stays a capability gate, not an invented date', () => {
     expect(dateTextParse('2 Jan 2027', '1900', 'en-GB').status).toBe('unsupported-locale')
-    expect(dateTextParse('1/2/27', '1900', 'de-DE').status).toBe('unsupported-locale')
+    expect(dateTextParse('2. Januar 2027', '1900', 'de-DE').status).toBe('unsupported-locale')
     expect(dateTextParse('31/2/2027', '1900', 'en-GB').status).toBe('invalid-date')
   })
-  it('TEXT under a region with its own code letters: digit codes work, the rest is refused', () => {
-    const ctx = () => ({ semantics: semantics('de-DE') }) as never
-    expect(evaluateFormula('TEXT(7,"000")', ctx())).toBe('007')
-    expect(evaluateFormula('TEXT(0.5,"0%")', ctx())).toBe('50%')
-    expect(evaluateFormula('TEXT("abc","0.00")', ctx())).toBe('abc')
-    for (const formula of ['TEXT(1234.5,"0.00")', 'TEXT(1234.5,"#,##0")', 'TEXT(46388,"dd.mm.yyyy")', 'TEXT(46388,"TT.MM.JJJJ")']) {
-      const c = ctx() as { unsupportedFeatures?: Set<string> }
-      expect(evaluateFormula(formula, c as never)).toBe('#NAME?')
+  it('TEXT reads German and Spanish format strings in their own notation', () => {
+    const text = (region: string, value: number, code: string) => evaluateFormula(`TEXT(${value},"${code.replace(/"/g, '""')}")`, { semantics: semantics(region) } as never)
+    for (const region of ['de-DE', 'es-ES']) {
+      expect([region, text(region, 1234567.891, '#.##0,00'), text(region, 1234.5, '0,00'), text(region, 1234.5, '0.00'), text(region, 0.5, '0%'), text(region, 7, '000')])
+        .toEqual([region, '1.234.567,89', '1234,50', '1.235', '50%', '007'])
+      expect(text(region, 46388.5625, 'General')).toBe('#VALUE!')
+      expect(text(region, 46388.5625, 'hh:MM')).toBe('13:30')
+    }
+    expect(text('de-DE', 46388.5625, 'TT.MM.JJJJ')).toBe('01.01.2027')
+    expect(text('de-DE', 46388.5625, 'JJJJ-MM-TT hh:mm:ss')).toBe('2027-01-01 13:30:00')
+    expect(text('de-DE', 46388.5625, 'TTTT, T. MMMM JJJJ')).toBe('Friday, 1. January 2027')
+    expect(text('de-DE', 46388.5625, 'MM')).toBe('01')
+    expect(text('de-DE', 46388.5625, 'Standard')).toBe('46388,5625')
+    expect(text('es-ES', 46388.5625, 'dd/mm/aaaa')).toBe('01/01/2027')
+    expect(text('es-ES', 46388.5625, 'aaaa-mm-dd hh:mm:ss')).toBe('2027-01-01 13:30:00')
+    expect(text('es-ES', 46388.5625, 'dddd, d "de" mmmm "de" aaaa')).toBe('Friday, 1 de January de 2027')
+    expect(text('es-ES', 46388.5625, 'aaaa')).toBe('2027')
+    expect(text('es-ES', 46388.5625, 'Estándar')).toBe('46388,5625')
+    expect(evaluateFormula('TEXT("abc","0.00")', { semantics: semantics('de-DE') } as never)).toBe('abc')
+  })
+  it('TEXT refuses the letters Excel reads as something else there, and never reads them as a US code', () => {
+    // Excel shows "yyyy-30-dd" for the first under Germany and "yyyy-01-01" under Spain; the viewer refuses these.
+    for (const [region, code] of [['de-DE', 'yyyy-mm-dd'], ['de-DE', 'mmmm'], ['de-DE', 'dddd'], ['de-DE', 'mm'], ['es-ES', 'yyyy-mm-dd'], ['es-ES', 'TT.MM.JJJJ'], ['de-DE', '[Red]0,00']] as const) {
+      const c = { semantics: semantics(region) } as { unsupportedFeatures?: Set<string> }
+      expect([region, code, evaluateFormula(`TEXT(46388.5625,"${code}")`, c as never)]).toEqual([region, code, '#NAME?'])
       expect(c.unsupportedFeatures?.has('format-unsupported')).toBe(true)
     }
+  })
+  it('TEXT knows General by its name in the region', () => {
+    const general = (region: string, name: string) => evaluateFormula(`TEXT(46388.5625,"${name}")`, { semantics: semantics(region) } as never)
+    expect(['en-US', 'en-GB', 'zh-TW', 'zh-HK'].map(region => general(region, 'General'))).toEqual(['46388.5625', '46388.5625', '46388.5625', '46388.5625'])
+    expect(['zh-CN', 'ja-JP', 'ko-KR'].map(region => general(region, 'General'))).toEqual(['#VALUE!', '#VALUE!', '#VALUE!'])
+    expect([general('zh-CN', 'G/通用格式'), general('ja-JP', 'G/標準'), general('ko-KR', 'G/표준')]).toEqual(['46388.5625', '46388.5625', '46388.5625'])
+    expect(evaluateFormula('TEXT(1E+20,"General")', { semantics: semantics('en-US') } as never)).toBe('1E+20')
+    expect(evaluateFormula('TEXT(0.1,"General")', { semantics: semantics('de-DE') } as never)).toBe('#VALUE!')
   })
 })
 
@@ -251,7 +331,7 @@ describe('chart labels follow the workbook region', () => {
     expect(us.format(1234.5, '#,##0.00', '1900')).toBe('1,234.50')
     expect(de.format(1234.5, '#,##0.00', '1900')).toBe('1.234,50')
     expect(de.format(1234.5, undefined, '1900')).toBe('1234,5')
-    expect(de.format(46388, 'mmmm', '1900')).toBe('Januar')
+    expect(de.format(46388, 'mmmm', '1900')).toBe('January')
     expect(de.format(46388, 'm/d/yyyy', '1900')).toBe('1.1.2027')
     expect(tw.format(46388, 'aaaa', '1900')).toBe('星期五')
     expect(tw.format(1234.5, undefined, '1900')).toBe('1234.5')
