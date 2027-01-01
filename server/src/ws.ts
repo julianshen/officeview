@@ -715,6 +715,7 @@ export function createStreamServer(o: StreamServerOptions) {
     try {
       const unit = await o.pool.render(sid, { docRef: sd.doc.docRef, contentPolicy: p.contentPolicy, unitIndex, scale, mark, projection, ...(projection === 'commands' && missing ? { missingFaces: missing } : {}) }, estimate, signal)
       renderCache.put(key, unit, unit.kind === 'raster' ? unit.png.length : unit.ops.length + unit.assets.reduce((n, a) => n + (a.type === 'bitmap' ? a.rgba.length : 256), 0))
+      if (unit.kind === 'raster') cacheKeyOf.set(unit.png, key)
       return unit
     } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' }
   }
@@ -1081,6 +1082,7 @@ export function createStreamServer(o: StreamServerOptions) {
       // Fail closed: only the tile asked for (F24: its palette too) is cached or sent.
       if (tile.w !== TILE_PX || tile.h !== TILE_PX || tile.palette !== a.palette) return 'policy-refused'
       renderCache.put(key, tile, tile.png.length)
+      cacheKeyOf.set(tile.png, key)
     }
     if (!alive()) return undefined
     const canonical = tile.png
@@ -2244,8 +2246,19 @@ export function createStreamServer(o: StreamServerOptions) {
 
   /** Canonical PNG → its lossless WebP, kept for as long as the render cache keeps the PNG (the key is the cached
    * bytes themselves), so sessions that share a canonical raster share its transcode. Completed results only: two
-   * sessions that miss together each encode once. */
+   * sessions that miss together each encode once. A kept transcode is charged to its PNG's render-cache entry
+   * (`keepWebp`), so both forms count against the §14 ceiling; one that cannot be charged is sent and not kept. */
   const webpOf = new WeakMap<Uint8Array, Uint8Array>()
+  /** A cached canonical PNG → its render-cache key (set where the entry is put). */
+  const cacheKeyOf = new WeakMap<Uint8Array, string>()
+  function keepWebp(png: Uint8Array, webp: Uint8Array): void {
+    if (webpOf.has(png)) return
+    const key = cacheKeyOf.get(png)
+    const entry = key === undefined ? undefined : renderCache.get(key)
+    if (key === undefined || !entry || !('png' in entry) || entry.png !== png) return
+    if (renderCache.put(key, entry, renderCache.bytesOf(key) + webp.length)) webpOf.set(png, webp)
+    else renderCache.delete(key)
+  }
   /** A canonical raster as lossless WebP for a `raster-webp@1` session without the forensic mark: the pool's
    * transcode under the session's scratch lease, as `markUnit` runs its encode. */
   async function transcoded(sid: string, unit: { png: Uint8Array; w: number; h: number }, signal?: AbortSignal): Promise<Uint8Array | RefusalCode> {
@@ -2255,7 +2268,7 @@ export function createStreamServer(o: StreamServerOptions) {
     try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
     try {
       const out = await o.pool.transcode(sid, { png: unit.png, w: unit.w, h: unit.h }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
-      webpOf.set(unit.png, out)
+      keepWebp(unit.png, out)
       return out
     } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
   }

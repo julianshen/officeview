@@ -101,8 +101,10 @@ describe('a session that asks for WebP', () => {
   }
   test('without the forensic mark: the same pixels as the PNG session, in fewer bytes', async () => {
     const h = await start({ policy: { forensicMark: false } })
-    const png = await unitOf(h.url), webp = await unitOf(h.url, WEBP)
+    const png = await unitOf(h.url), held = h.stream.stats().cache.bytes, webp = await unitOf(h.url, WEBP)
     const p = decodeRasterBody(png.unit.body), w = decodeRasterBody(webp.unit.body, { webp: true })
+    // The kept transcode is charged to the render cache beside its PNG.
+    expect(h.stream.stats().cache.bytes).toBe(held + w.png.length)
     expect([rasterMime(p.png), rasterMime(w.png)]).toEqual(['image/png', 'image/webp'])
     expect([w.w, w.h]).toEqual([p.w, p.h])
     expect(Buffer.from((await pixels(w.png)).rgba).equals(Buffer.from(decodePng(p.png).rgba))).toBe(true)
@@ -110,6 +112,7 @@ describe('a session that asks for WebP', () => {
     // A second WebP session is served the shared transcode.
     const again = await unitOf(h.url, WEBP)
     expect(Buffer.from(decodeRasterBody(again.unit.body, { webp: true }).png).equals(Buffer.from(w.png))).toBe(true)
+    expect(h.stream.stats().cache.bytes).toBe(held + w.png.length)
     for (const x of [png, webp, again]) x.c.close()
     await h.stop()
   }, 60_000)
