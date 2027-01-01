@@ -1,0 +1,163 @@
+/**
+ * Python cells ([MS-XLSX] 2.1.23, 2.3.10). A workbook keeps each Python cell
+ * as an ordinary formula `_xlfn._xlws.PY(script, returnType, …references)` and
+ * the code itself in one part, reached from the workbook by the Python
+ * relationship. This module reads that part and ties each cell to its script.
+ *
+ * Nothing here runs Python, and reporting a Python cell never triggers a run:
+ * the cells keep the results the file saved.
+ */
+import type { OfficePackage } from '../core/zip'
+import { attrs, getChild, getChildren, textOf, xmlRoot, type XmlNode } from '../core/xml'
+import { decodeXlsxString } from './strings'
+import type { XlsxCell, XlsxSheet } from './types'
+
+export const PYTHON_RELATIONSHIP = 'http://schemas.microsoft.com/office/2023/09/relationships/Python'
+export const PYTHON_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2023/python'
+
+/** The line the viewer shows for a workbook that carries Python cells. */
+export const PYTHON_NOTICE = 'This workbook contains Python. Saved results are shown.'
+/** The stream manifest's notice code for a workbook whose Python cells were not run. */
+export const PYTHON_NOTICE_CODE = 'python-not-run'
+
+/** The Python part is read only up to this declared size; a larger one is reported without its code. */
+export const PYTHON_PART_MAX_BYTES = 8 * 1024 * 1024
+/** At most this many cells are listed; `cellCount` still counts them all. */
+export const PYTHON_CELLS_MAX = 4096
+
+export interface PythonCell {
+  /** The sheet's name. */
+  sheet: string
+  /** The cell's A1 address. */
+  ref: string
+  /** 0-based index into `PythonInfo.scripts`. */
+  script: number
+  /** What the cell returns: an Excel value (0 in the file) or a Python object (1). */
+  returns: 'value' | 'object'
+  /** The formula's further arguments as written; the script names argument x as `%Px%`, so `%P2%` is `args[0]`. */
+  args: string[]
+  /** The file carries a saved result for the cell. */
+  hasSavedResult: boolean
+  /** The formula names a script the part does not hold. */
+  missingScript?: true
+}
+
+export interface PythonInfo {
+  /** The part that holds the code, e.g. `xl/python.xml`. */
+  part: string
+  /** The part's uncompressed size as the package declares it (0 when it declares none). */
+  bytes: number
+  /** The code was not read: the part is missing, over `PYTHON_PART_MAX_BYTES`, or not a Python part. */
+  unread?: 'missing' | 'too-large' | 'invalid'
+  /** The Python environment's id, a GUID, when the file names one. */
+  environmentId?: string
+  /** The workbook's start-up code, when the file carries any. */
+  initialization?: { code: string; userModified: boolean }
+  /** Each script's code as stored, by index. Cell references stay encoded as `%Px%`. */
+  scripts: string[]
+  /** The Python cells in calculation order (sheets in tab order, then row by row), up to `PYTHON_CELLS_MAX`. */
+  cells: PythonCell[]
+  /** How many Python cells the workbook has. */
+  cellCount: number
+}
+
+const PY_CALL = /^=?\s*(?:_xlfn\.)?(?:_xlws\.)?PY\s*\(/i
+
+/** Splits a call's argument text on its top-level commas. Quoted sheet names, strings, brackets and nested calls stay whole. */
+function splitArguments(text: string): string[] | undefined {
+  const out: string[] = []
+  let depth = 0, square = 0, start = 0
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '"' || ch === "'") {
+      // A doubled quote inside a quoted run is an escaped quote.
+      for (i++; i < text.length; i++) {
+        if (text[i] !== ch) continue
+        if (text[i + 1] === ch) { i++; continue }
+        break
+      }
+      if (i >= text.length) return undefined
+    } else if (ch === '[') square++
+    else if (ch === ']') { if (square > 0) square-- }
+    else if (square > 0) continue
+    else if (ch === '(') depth++
+    else if (ch === ')') { if (--depth < 0) return undefined }
+    else if (ch === ',' && depth === 0) { out.push(text.slice(start, i).trim()); start = i + 1 }
+  }
+  if (depth !== 0) return undefined
+  out.push(text.slice(start).trim())
+  return out
+}
+
+/** Reads a Python cell's formula. Undefined when the formula is not exactly one well-formed `PY(script, 0|1, …)` call. */
+export function parsePythonFormula(formula: string): { script: number; returns: 'value' | 'object'; args: string[] } | undefined {
+  const open = PY_CALL.exec(formula)
+  if (!open) return undefined
+  const body = formula.slice(open[0].length).trimEnd()
+  if (!body.endsWith(')')) return undefined
+  const parts = splitArguments(body.slice(0, -1))
+  if (!parts || parts.length < 2) return undefined
+  if (!/^\d{1,9}$/.test(parts[0]) || (parts[1] !== '0' && parts[1] !== '1')) return undefined
+  return { script: Number(parts[0]), returns: parts[1] === '1' ? 'object' : 'value', args: parts.slice(2) }
+}
+
+function pythonRoot(node: XmlNode | undefined): XmlNode | undefined {
+  // parseXml returns the document element itself; its name and namespace are kept as root evidence.
+  const root = node && xmlRoot(node)
+  return root && !root.collision && root.name.split(':').at(-1) === 'python' && root.uri === PYTHON_NAMESPACE ? node : undefined
+}
+
+function codeOf(node: XmlNode | undefined): string {
+  const code = getChildren(node, 'code')[0]
+  return code === undefined ? '' : decodeXlsxString(textOf(code))
+}
+
+/** The Python cells that reached the load without a saved result. Taken before formulas are evaluated. */
+export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> {
+  const out = new Set<XlsxCell>()
+  for (const sheet of sheets) for (const row of sheet.rows) for (const cell of row.cells) {
+    if (cell.formula !== undefined && cell.hasCachedValue !== true && PY_CALL.test(cell.formula) && parsePythonFormula(cell.formula)) out.add(cell)
+  }
+  return out
+}
+
+/**
+ * Reports the workbook's Python cells, or undefined when it has none: no
+ * Python relationship and no `PY` formula. `pythonPath` is the part the
+ * workbook's Python relationship names, when there is one. `unsaved` is
+ * `unsavedPythonCells` from before the formulas were evaluated: the formula
+ * engine cannot compute `PY`, so such a cell is left empty instead of showing
+ * the engine's `#NAME?`.
+ */
+export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set()): Promise<PythonInfo | undefined> {
+  const cells: PythonCell[] = []
+  let cellCount = 0
+  for (const sheet of sheets) for (const row of sheet.rows) for (const cell of row.cells) {
+    if (cell.formula === undefined || !PY_CALL.test(cell.formula)) continue
+    const call = parsePythonFormula(cell.formula)
+    if (!call) continue
+    cellCount++
+    const saved = !unsaved.has(cell) && cell.hasCachedValue === true
+    if (unsaved.has(cell)) { cell.value = null; cell.hasCachedValue = false; cell.valueIsError = false }
+    if (cells.length < PYTHON_CELLS_MAX) cells.push({ sheet: sheet.name, ref: cell.ref, ...call, hasSavedResult: saved })
+  }
+  if (pythonPath === undefined && cellCount === 0) return undefined
+  const info: PythonInfo = { part: pythonPath ?? '', bytes: (pythonPath !== undefined && pkg.declaredSize(pythonPath)) || 0, scripts: [], cells, cellCount }
+  if (pythonPath === undefined || !pkg.has(pythonPath)) info.unread = 'missing'
+  else if (info.bytes > PYTHON_PART_MAX_BYTES) info.unread = 'too-large'
+  else {
+    let root: XmlNode | undefined
+    try { root = pythonRoot(await pkg.xml(pythonPath)) } catch { root = undefined }
+    if (!root) info.unread = 'invalid'
+    else {
+      const environment = getChild(root, 'environmentDefinition')
+      const id = attrs(environment).id
+      if (id) info.environmentId = id
+      const initialization = getChild(environment, 'initialization')
+      if (initialization) info.initialization = { code: codeOf(initialization), userModified: ['1', 'true'].includes(attrs(initialization).userModified ?? '') }
+      info.scripts = getChildren(getChild(root, 'pythonScripts'), 'pythonScript').map(codeOf)
+    }
+  }
+  if (!info.unread) for (const cell of cells) if (cell.script >= info.scripts.length) cell.missingScript = true
+  return info
+}

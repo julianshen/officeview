@@ -1294,6 +1294,12 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 **Page viewer (default)** — stacked per-page canvases, DPR-aware and hi-dpi when zoomed, pinch/drag/wheel/double-tap zoom with clamped panning, in-document text search with match navigation and highlighting, and text selection (drag, double-click for a word, triple-click for a line) with copy via `Cmd/Ctrl+C` or an on-screen button. Opt-in interactive spreadsheets use the grid behavior described above. When page tracking is slow, a navigation event for the target of a pending `goTo` still reports `source: "controller"`.
 
+### Python cells
+
+A workbook with Python in Excel cells opens like any other, and no Python runs. Its document has `python`, a `PythonInfo`: the part that holds the code (`xl/python.xml`), the workbook's start-up code, each script as stored, and each Python cell with its script index, whether it returns an Excel value or a Python object, and the references it passes (the script names them `%P2%`, `%P3%` and so on). Cells are listed in Excel's calculation order: sheets in tab order, then row by row. Up to 4,096 cells are listed and `cellCount` counts them all.
+
+Each Python cell shows the result the file saved. A Python cell with no saved result stays empty. A cell that returns a Python object or a plot shows the plain fallback value the file carries, usually `#VALUE!`: the object card and the image are not drawn yet. Large workbooks opened by the worker do not report `python` yet.
+
 ### VBA source and execution policy
 
 **Inspecting VBA source.** Choose **Macros** beside the local viewer to read a module as plain text. The reader loads on demand and labels likely automatic procedures. It withholds locked projects and projects whose protection state cannot be verified. Copying follows `allowCopy`. Hiding the notice also hides the panel. A streamed document, a detached model without its local package handle, or an ambiguous multi-project file has no source panel. Compiled code, form layouts and signature verification are outside this viewer. The panel accepts an unused zero flag at the end of a compressed chunk, including before the next chunk. Execution checks still reject projects with this padding.

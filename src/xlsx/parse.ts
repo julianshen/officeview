@@ -29,6 +29,7 @@ import { computeDocumentClockTaint, evaluateWorkbookFormulas, markSavedValuesOnl
 import { recordDocumentLoadClock } from './formula/loadClock'
 import { initializeSavedSpills } from './formula/saved-spills'
 import { dynamicMetadataIndices } from './metadata'
+import { PYTHON_RELATIONSHIP, readPython, unsavedPythonCells } from './python'
 import { decodeXlsxString } from './strings'
 import { resolveSheetColor, type SheetColorContext } from './sheetColors'
 import { defaultColumnWidthPx, defaultRowPtOf, maxDigitWidthPx, sheetFormat } from './columnWidth'
@@ -281,6 +282,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // inventory only (never inferred from a producer or a missing part).
   let calcChainPresent = false
   let metadataPath: string | undefined
+  let pythonPath: string | undefined
   if (rels) {
     for (const rel of getChildren(rels, 'Relationship')) {
       const a = attrs(rel)
@@ -289,6 +291,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
       if (a.Type?.endsWith('/theme') && a.TargetMode !== 'External' && a.Target) themePath = resolvePartTarget('xl/workbook.xml', a.Target)
       if (a.Type?.endsWith('/calcChain') && a.TargetMode !== 'External' && a.Target) calcChainPresent = true
       if (a.Type === 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata' && a.TargetMode !== 'External' && a.Target) metadataPath = resolvePartTarget('xl/workbook.xml',a.Target)
+      if (a.Type === PYTHON_RELATIONSHIP && a.TargetMode !== 'External' && a.Target) pythonPath = resolvePartTarget('xl/workbook.xml', a.Target)
     }
   }
   const strings = await sharedStrings(pkg)
@@ -577,6 +580,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // validation run pins, shared by the load-time evaluation and the recorded load clock (`formula/loadClock.ts`).
   const loadNow = options.evaluation?.now ?? Date.now
   const loadEpochMs = loadNow()
+  const unsavedPython = unsavedPythonCells(sheets)
   if (options.valuePolicy === 'cached') markSavedValuesOnly(doc)
   else evaluateWorkbookFormulas(doc, { fullCalcOnLoad, ...options.evaluation, now: () => loadEpochMs })
   recordDocumentLoadClock(doc, { epochMs: loadEpochMs, timeZone: options.evaluation?.timeZone ?? doc.semantics?.timeZone ?? timeZone, dateSystem: doc.semantics?.dateSystem ?? semantics.dateSystem, taint: computeDocumentClockTaint(doc) })
@@ -601,6 +605,9 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   }
   // Sparkline points are read from the final cell values (same policy as the grid and the chart fill above).
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
+  // Python cells are reported, never run: each keeps the result the file saved.
+  const python = await readPython(pkg, pythonPath, sheets, unsavedPython)
+  if (python) doc.python = python
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) {
     doc.macros = macros

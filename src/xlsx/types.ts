@@ -1,5 +1,6 @@
 import type { XlsxFrozenPane } from './frozenPane'
 import type { MacroInfo } from '../core/macros'
+import type { PythonInfo } from './python'
 /** XLSX document model. */
 import type { MathAlternate, SceneImage, SceneNode } from '../drawing/scene'
 import type { DrawingContent } from '../drawing/content'
@@ -237,6 +238,8 @@ export interface XlsxDocument {
   embeddedFonts?: EmbeddedFontFace[]
   /** The macros the file carries (a VBA project, Excel 4.0 macro sheets) and what refers to them. Absent when it carries none. They are never run. */
   macros?: MacroInfo[]
+  /** The workbook's Python cells and their code ([MS-XLSX] 2.1.23). Absent when it has none. They are never run: each cell shows the result the file saved. */
+  python?: PythonInfo
   fontDiagnostics?: FontDiagnostic[]
   /** Formula-evaluation diagnostics (unsupported constructs reached while a
    * recalculation ran; cached values retained). Deduped by feature+message. `text` names a load notice's message. */

@@ -10,6 +10,10 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Python cells are recognised.** A workbook with Python in Excel cells reports them as `python` on its document: the part, the start-up code, each script, and each cell with its script, return kind and references, in calculation order. No Python runs. A cell shows the result the file saved, and a Python cell with no saved result stays empty instead of showing `#NAME?`. `PYTHON_NOTICE`, `PythonInfo` and `PythonCell` are exported. Python object cards and plot images are not drawn yet, and large workbooks opened by the worker do not report `python` yet.
+
 ## [0.15.0] - 2027-01-01
 
 ### Upgrading from 0.14.0

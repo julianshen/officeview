@@ -21,6 +21,8 @@ export type { ViewerCells, ViewerController, ViewerEvent, ViewerError, ViewerKin
 export { OfficePackage } from './core/zip'
 export { detectMacros, MACRO_NOTICE } from './core/macros'
 export type { MacroInfo, MacroBinding } from './core/macros'
+export { PYTHON_NOTICE } from './xlsx/python'
+export type { PythonInfo, PythonCell } from './xlsx/python'
 // Streaming byte ingestion (used by <OfficeFile> for fetch/Response/Blob/streams)
 export { readByteStream, readSource, protectionFromHeaders, PROTECTION_HEADER } from './core/stream'
 export type { ByteSource, HttpSource, Progress, ProgressListener, ProtectionPolicy, ProtectionListener, WatermarkListener } from './core/stream'
