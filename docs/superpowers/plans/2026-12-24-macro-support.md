@@ -78,6 +78,7 @@ Four date analogues are reported separately.
 [V60](../../../validation/vba-native/2027-01-01/V60.md) makes decimal filters follow two measurements from Excel.
 [V61](../../../validation/vba-native/2027-01-01/V61.md) reads macros saved by Traditional Chinese Excel for Mac, code page 10002, against the Mac's own table.
 [V62](../../../validation/vba-native/2027-01-01/V62.md) does the same for Japanese, Korean and Simplified Chinese, code pages 10001, 10003 and 10008.
+[V63](../../../validation/vba-native/2027-01-01/V63.md) records Excel for Windows' own VBA results for all 300 business inputs, including the 96 Excel for Mac could not run.
 
 The slideshow catalogue permanently excludes automatic execution. “Where the code stands” is historical.
 
