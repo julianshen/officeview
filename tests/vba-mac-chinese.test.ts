@@ -7,7 +7,7 @@ import { fixture, metadata } from './helpers/vba-fixture'
 
 // What macOS 27.2.1 itself decodes for every one- and two-byte sequence of its
 // Traditional Chinese encoding, captured with scripts/mac-codepage-table.jxa.js.
-const capture = readFileSync('validation/vba-native/2027-01-01/mac-chinese-traditional.txt', 'utf8').trim().split('\n')
+const capture = readFileSync('validation/vba-native/2027-01-01/mac-chinese-traditional.txt', 'utf8').trim().split(/\r?\n/)
 // The Mac marks a glyph variant with a private character after the real one, and
 // gives the two unassigned single bytes private characters. Neither is text.
 function expected(cell: string) {
