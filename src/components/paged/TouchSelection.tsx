@@ -142,6 +142,11 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
     setLoupe(undefined)
   }
   useEffect(() => () => { drag.current = null; stopScroll() }, [])
+  // A selection cleared under the finger (Escape on a keyboard) ends the drag: its next frame at an edge would
+  // otherwise restore the selection, and the handle that would end it is gone.
+  const cleared = !selection
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cleared && drag.current) endDrag() }, [cleared])
 
   // ---- press and hold ----
   useEffect(() => {

@@ -172,6 +172,25 @@ describe('<OfficeDoc> text selection by touch', () => {
     } finally { beside.remove() }
   })
 
+  test('Escape during a handle drag clears the selection and ends the drag: a later move does not bring it back', async () => {
+    const { container, canvas } = await mount()
+    const region = container.querySelector('[data-officeview-root]') as HTMLElement
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(handles(container)).toHaveLength(2))
+    const end = container.querySelector('[data-officeview-ui="selection-handle"][data-side="end"]') as HTMLElement
+    fireEvent.pointerDown(end, touch(3, 200, 130))
+    fireEvent.pointerMove(end, touch(3, 300, 130))
+    expect(loupe(container)).toBeTruthy()
+    fireEvent.keyDown(region, { key: 'Escape' })
+    await waitFor(() => expect(handles(container)).toHaveLength(0))
+    expect(loupe(container)).toBeNull()
+    // The drag is over: the held touchmove is no longer cancelled, so the page scrolls again.
+    const swipe = new Event('touchmove', { bubbles: true, cancelable: true })
+    canvas.dispatchEvent(swipe)
+    expect(swipe.defaultPrevented).toBe(false)
+  })
+
   test('overlapping handles of a short word: a press takes the handle whose knob it is nearer, not the one on top', async () => {
     const { container, canvas } = await mount()
     await holdBeta(canvas, container)
