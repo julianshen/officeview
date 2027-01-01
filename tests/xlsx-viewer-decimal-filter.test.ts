@@ -1,6 +1,6 @@
 /**
  * Number conditions against Excel's measured behaviour
- * (validation/vba-native/2026-12-31/V60.md): Equals keeps a number cell that
+ * (validation/vba-native/2027-01-01/V60.md): Equals keeps a number cell that
  * shows the number, and ordering compares at 15 significant digits.
  */
 import { describe, expect, it } from 'vitest'
@@ -17,7 +17,7 @@ import { FilterEngine, type ColumnClassification, type PreparedValue } from '../
 import type { ColumnRule, FilterSpec, NumberOp, SheetView, WorkbookFormatting } from '../src/xlsx/view/contracts'
 import type { XlsxCellStyle, XlsxDocument } from '../src/xlsx/types'
 
-const styles: XlsxCellStyle[] = [{ numFmtId: 0 }, { numFmtId: 0, formatCode: '0.0' }, { numFmtId: 2 }, { numFmtId: 0, formatCode: '0.0000000' }, { numFmtId: 0, formatCode: '0E+00' }, { numFmtId: 0, formatCode: '0.0"  "' }, { numFmtId: 14 }, { numFmtId: 1 }]
+const styles: XlsxCellStyle[] = [{ numFmtId: 0 }, { numFmtId: 0, formatCode: '0.0' }, { numFmtId: 2 }, { numFmtId: 0, formatCode: '0.0000000' }, { numFmtId: 0, formatCode: '0E+00' }, { numFmtId: 0, formatCode: '0.0"  "' }, { numFmtId: 14 }, { numFmtId: 1 }, { numFmtId: 0, formatCode: '0'.repeat(40) + '.0' }]
 const formatting: WorkbookFormatting = { dateSystem: '1900', styles }
 /** The column measured in Excel for the web, plus 0.36 and 0.3 shown as 0.30. */
 const body: [number | string, number][] = [
@@ -97,6 +97,13 @@ describe('number conditions follow Excel on decimals', () => {
     ['Does Not Equal hides a cell that shows the number', [[0.34, 5], [7, 0]], number('neq', 0.3), [2]],
     ['a date cell matches by its serial, and by its text only if that is the number', [[46089, 6], [0.34, 1]], number('eq', 0.3), [2]],
     ['a date cell that shows a date does not show its serial', [[46089.5, 6]], number('eq', 46089), []],
+    ['a date cell matches Equals by its stored serial', [[46089, 6], [46089.5, 6]], number('eq', 46089), [1]],
+    ['a numeral of any length reads as a number', [[0.34, 8]], number('eq', 0.3), [1]],
+    ['a cell that stores the number but shows another is kept by Equals', [[0.3, 7]], number('eq', 0.3), [1]],
+    ['and hidden by Does Not Equal for both numbers', [[0.3, 7], [5, 0]], number('neq', 0), [2]],
+    ['Does Not Equal keeps no text, blank or boolean', [['x', 0], [true as never, 0], ['', 0], [5, 0]], number('neq', 0.3), [4]],
+    ['a number condition joined to an ordering one', [[0.34, 1], [0.36, 1], [9, 0]], { kind: 'compound', connective: 'or', first: number('eq', 0.3), second: number('gt', 5) } as ColumnRule, [1, 3]],
+    ['two Does Not Equal conditions', [[0.34, 1], [0.36, 1], [9, 0]], { kind: 'compound', connective: 'and', first: number('neq', 0.3), second: number('neq', 0.4) } as ColumnRule, [3]],
   ]
   it.each(extras)('worker: %s', async (_name, cells, rule, expected) => {
     const evaluate = createWorkerFilterEvaluator(() => new Map(), formatting, 'en-US')
@@ -118,12 +125,29 @@ describe('number conditions follow Excel on decimals', () => {
     expect(lanes.builds).toBe(1)
     await run(number('eq', 0.4))
     expect(lanes.builds).toBe(2)
-    // One restricted lane is kept at a time.
+    // An idle restricted lane goes when another is asked for.
     expect(lanes.size).toBe(1)
     expect(lanes.bytes).toBe(PREPARED_COLUMN_OVERHEAD + N * DISPLAY_LANE_SLOT_BYTES + '0.4'.length * 2 + PREPARED_STRING_OVERHEAD)
     for (const op of ['gt', 'gte', 'lt', 'lte'] as const) await run(number(op, 0.3))
     await run(number('between', 0.3, 2))
     expect(lanes.builds).toBe(2)
+  })
+
+  it('a leased restricted lane is not dropped by a request for another', async () => {
+    const lanes = new DisplayTextLaneCache()
+    const key = (only: string[]) => ({ docId: 'd', sheetId: '1', valueGen: 0, styleOwner: styles, col: 0, r0: 1, r1: 4, only })
+    const first = await lanes.lease(key(['0.3']), async sink => sink.add(0, '0.3'))
+    const second = await lanes.lease(key(['0.4']), async sink => sink.add(1, '0.4'))
+    expect(lanes.size).toBe(2)
+    expect(first.lane.text(0)).toBe('0.3')
+    const again = await lanes.lease(key(['0.3']), async () => { throw new Error('rebuilt a leased lane') })
+    expect(again.lane).toBe(first.lane)
+    for (const lease of [first, second, again]) lease.release()
+    const third = await lanes.lease(key(['0.5']), async () => {})
+    expect(lanes.size).toBe(1)
+    third.release()
+    lanes.close()
+    expect(lanes.bytes).toBe(0)
   })
 
   it('a restricted lane stores one spelling however the cells pad the number', async () => {
@@ -146,13 +170,16 @@ describe('number conditions follow Excel on decimals', () => {
     expect(shownNumberTexts(number('gt', 0.3), numeric)).toEqual([])
     expect(shownNumberTexts(number('eq', 45000), { kind: 'date', hasNumeric: true })).toEqual(['45000'])
     expect(shownNumberTexts(number('eq', 1), { kind: 'loading', hasNumeric: false })).toEqual([])
+    expect(displayDemand(number('eq', 0.3), { kind: 'text', hasNumeric: false }).fill).toBe(false)
     expect(shownNumberTexts({ kind: 'text', op: 'eq', first: '0.3', wildcards: false }, mixed)).toEqual([])
     const whole = displayDemand({ kind: 'compound', connective: 'or', first: number('eq', 0.3), second: { kind: 'text', op: 'eq', first: 'a', wildcards: false } } as ColumnRule, mixed)
     expect(whole.only).toBeUndefined()
     expect(whole.pick(' anything ')).toBe(' anything ')
     const restricted = displayDemand(number('eq', 0.3), numeric)
     for (const text of [' 0.3 ', '0.30', '.3', '3E-01', '+0.3']) expect(restricted.pick(text), text).toBe('0.3')
-    for (const text of ['0.4', '30%', '$0.3', '0,3', '0.3 kg', '', 'Infinity', '0x1']) expect(restricted.pick(text), text).toBeUndefined()
+    expect(displayDemand(number('eq', 0), numeric).pick('-0.000')).toBe('0')
+    expect(displayDemand(number('eq', 0), numeric).pick('1E-400')).toBeUndefined()
+    for (const text of ['0.4', '30%', '$0.3', '0,3', '0.3 kg', '', 'Infinity', '0x1', '1E+400', '.', 'e3']) expect(restricted.pick(text), text).toBeUndefined()
     expect(displayDemand(number('gt', 0.3), numeric).fill).toBe(false)
   })
 
@@ -172,5 +199,6 @@ describe('number conditions follow Excel on decimals', () => {
     expect(engine.compileRule(number('gt', 0), numeric)(n(5e-324))).toBe(true)
     expect(() => engine.compileRule(number('between', 0.3, 0.1 + 0.2), numeric)).not.toThrow()
     expect(() => engine.compileRule(number('between', 0.31, 0.3), numeric)).toThrow(/reversed/i)
+    expect(engine.compileRule(number('eq', 10, 5), numeric)(n(10))).toBe(true)
   })
 })

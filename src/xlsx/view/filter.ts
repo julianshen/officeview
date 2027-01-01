@@ -36,9 +36,12 @@ export function shownNumberText(value: number): string { return String(compariso
 export function shownNumber(text: string | undefined): number | undefined {
   if (text === undefined) return undefined
   const trimmed = text.trim()
-  if (trimmed.length > 32 || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return undefined
+  const parts = trimmed.length > 512 ? null : /^[+-]?(\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.exec(trimmed)
+  if (!parts) return undefined
   const value = Number(trimmed)
-  return Number.isFinite(value) ? comparisonNumber(value) || 0 : undefined
+  // A numeral too large is no finite number, and one too small is not zero.
+  if (!Number.isFinite(value) || (value === 0 && /[1-9]/.test(parts[1]))) return undefined
+  return comparisonNumber(value) || 0
 }
 export type CompiledRule = (value: PreparedValue, limits?: FilterLimits) => boolean
 function resolved(value: PreparedValue): void {
@@ -158,7 +161,7 @@ export class FilterEngine {
       // number condition only from an evaluator that leases a lane for it
       // (displayDemand); without one, equality is by stored number alone.
       const { op } = rule, first = comparisonNumber(rule.first) || 0, second = rule.second === undefined ? undefined : comparisonNumber(rule.second) || 0
-      if (second !== undefined && first > second) throw new RangeError('Missing or reversed numeric bounds')
+      if (op === 'between' && first > second!) throw new RangeError('Missing or reversed numeric bounds')
       return (value, budget) => {
         budget.charge(0)
         resolved(value)

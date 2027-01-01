@@ -84,10 +84,10 @@ function readsText(rule: ColumnRule): boolean {
 
 /** The operands, as `shownNumberText`, that the Equals and Does Not Equal
  * number conditions of a rule look for among the number cells of its column,
- * sorted; empty when the rule has no such condition or the column is loading
- * or empty. */
+ * sorted; empty when the rule has no such condition or the column has no
+ * number cell. */
 export function shownNumberTexts(rule: ColumnRule, classification: ColumnClassification): string[] {
-  if (classification.kind === 'loading' || classification.kind === 'empty') return []
+  if (classification.kind === 'loading' || classification.kind === 'empty' || !classification.hasNumeric) return []
   const texts = new Set<string>()
   for (const part of rule.kind === 'compound' ? [rule.first, rule.second] : [rule])
     if (part.kind === 'number' && (part.op === 'eq' || part.op === 'neq') && Number.isFinite(part.first)) texts.add(shownNumberText(part.first))
@@ -163,10 +163,11 @@ export class DisplayTextLaneCache {
     // Lanes of a dead value generation or style owner are unreachable.
     this.invalidate(other => other.docId === key.docId && other.sheetId === key.sheetId && (other.valueGen !== key.valueGen || other.styleOwner !== key.styleOwner))
     const id = this.keyOf(key)
-    // One restricted lane at a time: a number condition's lane serves only its
-    // own operands, so an older one is dead weight that a formatter's scratch
-    // reservation could not evict.
-    if (key.only) for (const [other, entry] of [...this.entries]) if (entry.key.only && other !== id) this.drop(other)
+    // An idle restricted lane serves only its own operands, and a formatter's
+    // scratch reservation cannot evict it, so it goes when another is asked
+    // for. A leased lane stays, and so does one a session pool retains: the
+    // session evicts those itself.
+    if (key.only) for (const [other, entry] of [...this.entries]) if (entry.key.only && other !== id && entry.pins === 0 && !entry.pooled) this.drop(other)
     const hit = this.entries.get(id)
     if (hit) {
       this.entries.delete(id)
