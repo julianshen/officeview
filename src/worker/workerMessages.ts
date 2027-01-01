@@ -41,7 +41,7 @@ type Post = (message: unknown, transfer: Transferable[]) => void
 /** Thin message router shared by the worker scope and tests. */
 export function createWorkerMessageHandler(
   post: Post,
-  kernel: ViewerKernel = new ViewerKernel({ parse: async bytes => parseXlsx(await OfficePackage.load(bytes)) }),
+  kernel: ViewerKernel = new ViewerKernel({ parse: async (bytes, region) => parseXlsx(await OfficePackage.load(bytes), region ? { region } : {}) }),
   legacyEnv: Parameters<typeof handleWorkerRequest>[1] = productionEnv,
 ): (ev: { data: unknown }) => void {
   return ev => {

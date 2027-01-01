@@ -69,6 +69,8 @@ export async function loadOfficeFile(
     onProgress?: (p: Progress) => void
     onProtection?: ProtectionListener
     onWatermark?: WatermarkListener
+    /** The region of a spreadsheet's contents, as `<OfficeFile region>`. Default en-US. */
+    region?: string
   } = {},
 ): Promise<AnyDoc> {
   // Spreadsheets go through admission (object / paged / refuse); every
@@ -100,6 +102,15 @@ export function useOfficeFile(
     locale?: string
     /** The host's own text for some messages, as `<OfficeDoc messages>`. */
     messages?: Partial<ViewerMessages>
+    /**
+     * The region of a spreadsheet's contents, as a BCP 47 tag: what Excel takes from the computer's regional settings
+     * instead of the file. It sets the built-in date, time and currency formats, the decimal and thousands separators,
+     * month and weekday names, and the order of a typed text date. One of 'en-US' (default), 'en-GB', 'zh-TW', 'zh-CN',
+     * 'zh-HK', 'ja-JP', 'ko-KR', 'de-DE', 'es-ES', or a tag near one of them; any other tag uses en-US, with one console
+     * warning. It is separate from `locale`, the language of the viewer's own text. A change opens the file again,
+     * except for a source that can be read only once. Streamed documents do not take it.
+     */
+    region?: string
   } = {},
 ): OfficeFileState {
   const [state, setState] = useState<OfficeFileState>({ status: 'loading' })
@@ -113,6 +124,7 @@ export function useOfficeFile(
   const latest = useRef(options)
   latest.current = options
   const routeKey = source && oneShot(source) ? null : pagedRoute
+  const regionKey = source && oneShot(source) ? null : options.region
   // An error or notices whose text is still loading. The next file's may be here before this one's text arrives.
   const [show, hold] = useState<(text?: Loaded | null) => void>()
   useLanguage(show, show, options.locale, (x) => { show?.(x); if (x !== undefined) hold((now: typeof show) => now === show ? undefined : now) })
@@ -147,6 +159,7 @@ export function useOfficeFile(
       onProtection: (p) => { if (!cancelled) latest.current.onProtection?.(p) },
       onWatermark: (m) => { if (!cancelled) latest.current.onWatermark?.(m) },
       onHeaders: (h, url) => { if (!cancelled) latest.current.onHeaders?.(h, url) },
+      region: latest.current.region,
       ...(latest.current.interactiveSheets && latest.current.viewerWorker ? {
         paged: async (blob, ctx, release) => {
           const factory = latest.current.viewerWorker
@@ -156,7 +169,7 @@ export function useOfficeFile(
           let port: ViewerWorkerPort
           try { port = factory() } catch { return undefined }
           const { openPagedWorkbook } = await import('./xlsx/pagedWorkbook')
-          return openPagedWorkbook(blob, { port, profile: ctx.profile, signal: ctx.signal, ...(release ? { release } : {}) })
+          return openPagedWorkbook(blob, { port, profile: ctx.profile, signal: ctx.signal, ...(ctx.region ? { region: ctx.region } : {}), ...(release ? { release } : {}) })
         },
       } : {}),
     })
@@ -185,7 +198,7 @@ export function useOfficeFile(
       controller.abort()
       release(loaded)
     }
-  }, [source, routeKey])
+  }, [source, routeKey, regionKey])
   return state
 }
 
@@ -220,6 +233,15 @@ export interface OfficeFileProps extends Omit<OfficeDocProps, 'document'>, Strea
    * large document gets its own worker, terminated when the document closes.
    */
   viewerWorker?: () => ViewerWorkerPort
+  /**
+   * The region of a spreadsheet's contents, as a BCP 47 tag: 'en-US' (default), 'en-GB', 'zh-TW', 'zh-CN', 'zh-HK',
+   * 'ja-JP', 'ko-KR', 'de-DE' or 'es-ES'. It stands for the computer's regional settings in Excel: the built-in date,
+   * time and currency formats, the decimal and thousands separators, month and weekday names, and the order of a typed
+   * text date. Formats saved in the workbook still win. It is separate from `locale`, so English menus can show Taiwan
+   * dates. A nearby tag uses the closest of these; any other uses en-US, with one console warning. A change opens the
+   * file again. Streamed documents do not take it.
+   */
+  region?: string
   /** Called once a file that carries macros is ready, with what it carries (`document.macros`). Not called for a file without macros. */
   onMacros?: (macros: readonly MacroInfo[]) => void
 }
@@ -238,6 +260,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
   streamSheets,
   macroNotice = true,
   onMacros,
+  region,
   ...rest
 }: OfficeFileProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const [progress, setProgress] = useState<Progress | undefined>(undefined)
@@ -273,6 +296,7 @@ export const OfficeFile = forwardRef(function OfficeFile({
     onWatermark: (mark) => setHeaderMark({ source: data, mark }),
     onHeaders: (h, url) => name({ url }, h.get('content-disposition')),
     viewerWorker,
+    ...(region !== undefined ? { region } : {}),
     ...(streamClient ? { streamClient } : {}),
     ...(streamFonts ? { streamFonts } : {}),
     ...(onStreamNotice ? { onStreamNotice } : {}),

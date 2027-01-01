@@ -1,9 +1,11 @@
 /** Renderer-only localized built-ins. Formula TEXT keeps its finite grammar.
- * Locale patterns are Intl-derived, not a desktop Excel measurement. */
+ * A region with a profile uses its format codes (region.ts). Any other locale
+ * tag keeps Intl-derived patterns, which are not a desktop Excel measurement. */
 import { formatCommon, type FormatAllocation } from './formula/format'
 import { decodeSerial, timeOfDayParts } from './formula/serial'
 import { isEvaluationError } from './formula/evaluator'
 import type { FormatResult, ResolvedSemantics } from './formula/types'
+import { regionOf } from './region'
 
 export const BUILTIN_DATE_FORMATS = ['m/d/yyyy', 'd-mmm-yy', 'd-mmm', 'mmm-yy', 'h:mm AM/PM', 'h:mm:ss AM/PM', 'h:mm', 'h:mm:ss', 'm/d/yyyy h:mm']
 /** Admission estimate for one native Intl step a cache cannot answer: locale
@@ -75,6 +77,10 @@ export function formatBuiltinDate(value: number, id: number, semantics: Resolved
   if (code === undefined) return { kind: 'unsupported', reason: 'not a built-in date/time format' }
   if (value < 0 && semantics.dateSystem === '1900') return { kind: 'text', text: '#' }
   if (semantics.locale === 'en-US') return formatCommon(value, code, semantics, allocation)
+  // A region with a profile (region.ts) shows its own short date for ids 14
+  // and 22; the other built-in date and time codes are the same everywhere.
+  const region = regionOf(semantics.locale)
+  if (region) return formatCommon(value, region.builtin[id] ?? (id === 14 ? region.shortDate : id === 22 ? `${region.shortDate} h:mm` : code), semantics, allocation)
   if (typeof semantics.locale !== 'string' || semantics.locale.length > 128) return unsupported()
   // Admission precedes any native Intl step; a cache hit enters none.
   allocation?.allocate(BUILTIN_DATE_BUILDER_BYTES)

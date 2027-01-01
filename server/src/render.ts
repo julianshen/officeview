@@ -160,6 +160,8 @@ function mathFontAt(path: string): MathFontOutcome {
 export interface HostOptions {
   /** Draw Word equations as math, in the bundled STIX Two Math read from disk (default false: equations stay linear text). */
   officeMath?: boolean
+  /** The regional settings sheets are read with (`OV_REGION`): a canonical tag of `src/xlsx/region`, default `en-US`. Part of the layout fingerprint. */
+  region?: string
   /** @internal TEST-ONLY: where the math font is read from (default: the bundled file). */
   mathFontPath?: string
 }
@@ -176,7 +178,7 @@ export function layoutFingerprint(contentPolicyId: string, options: HostOptions 
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/2\n`)
   h.update(`cjk=${CJK_TABLE_VERSION};lang=${serverTag()}\n`)
-  h.update(`locale=en-US\npolicy=${contentPolicyId}\n`)
+  h.update(`locale=${options.region ?? 'en-US'}\npolicy=${contentPolicyId}\n`)
   if (options.officeMath) h.update(`omml:${(math ?? mathFontAt(options.mathFontPath ?? bundledMathFontPath())).id}\n`)
   return h.digest('hex')
 }
@@ -329,6 +331,10 @@ export class DocumentHost {
     this.paintOptions = options.officeMath ? { registerFont, officeMath: true } : { registerFont }
   }
 
+  /** The host's region as a parse option (none for the default). */
+  private regionOption(): { region?: string } { return this.hostOptions.region ? { region: this.hostOptions.region } : {} }
+  private readonly regionParser = (pkg: OfficePackage): Promise<XlsxDocument> => parseXlsx(pkg, this.regionOption())
+
   /** This host's math font outcome (read once per path), or none with `officeMath` off. */
   private mathFont(): MathFontOutcome | undefined {
     return this.hostOptions.officeMath ? mathFontAt(this.hostOptions.mathFontPath ?? bundledMathFontPath()) : undefined
@@ -377,7 +383,8 @@ export class DocumentHost {
       const projected = await projectPackage(original, admitted.format, contentPolicy, { seedXml: lazy })
       // A2: a tiles open parses once, under 'cached' (F1: tiles paint saved values, S4 §6.2 step 7); the engine-values
       // parse waits for the first units use. The routing is the same, so a content-type dispatch to another parser still refuses here.
-      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true }) : undefined)
+      const region = this.regionOption()
+      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true, ...region }) : (p) => parseXlsx(p, region))
       if (!lazy) this.engineParses++
       const savedParse = lazy ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
@@ -473,7 +480,7 @@ export class DocumentHost {
     if (!doc.projectedPkg) return Promise.reject(new RenderRefusal('unknown-doc'))
     const hang = this.engineParseHangMsForTests
     const pkg = doc.projectedPkg
-    doc.parsedBuild ??= (hang ? new Promise<void>((r) => setTimeout(r, hang)).then(() => detectAndParse(pkg)) : detectAndParse(pkg)).then((built) => {
+    doc.parsedBuild ??= (hang ? new Promise<void>((r) => setTimeout(r, hang)).then(() => detectAndParse(pkg, this.regionParser)) : detectAndParse(pkg, this.regionParser)).then((built) => {
       this.engineParses++
       doc.parsedBuild = undefined
       if (this.docs.get(doc.key) !== doc) throw new RenderRefusal('unknown-doc')
@@ -491,7 +498,7 @@ export class DocumentHost {
     doc.savedParseBuild ??= (async () => {
       const original = await OfficePackage.load(bytes)
       const projected = await projectPackage(original, 'xlsx', contentPolicy)
-      return parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true })
+      return parseXlsx(projected.pkg, { valuePolicy: 'cached', shareCellStyles: true, ...this.regionOption() })
     })().then((saved) => {
       doc.savedParseBuild = undefined
       if (this.docs.get(doc.key) !== doc) throw new RenderRefusal('unknown-doc')

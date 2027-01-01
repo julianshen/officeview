@@ -23,6 +23,8 @@ let serial = 0
 export interface PagedOpenOptions {
   port: ViewerPort & { terminate?(): void }
   profile: ProfileId
+  /** Region of the workbook's contents (canonical tag); absent: en-US. */
+  region?: string
   signal: AbortSignal
   /** Releases the caller's spooled copy of the source, once the worker is done with it. */
   release?: () => Promise<void>
@@ -52,7 +54,7 @@ export async function openPagedWorkbook(blob: Blob, options: PagedOpenOptions): 
     ;(options.port as { addEventListener?(type: 'error', listener: () => void): void }).addEventListener?.('error', () => resolve('failed'))
   })
   const outcome = await Promise.race([
-    openRemoteWorkbook(client, docId, blob, options.profile).then(value => ({ value }), (error: unknown) => ({ error })),
+    openRemoteWorkbook(client, docId, blob, options.profile, options.region).then(value => ({ value }), (error: unknown) => ({ error })),
     stop,
   ])
   if (outcome === 'aborted' || outcome === 'failed') {
@@ -76,7 +78,7 @@ export async function openPagedWorkbook(blob: Blob, options: PagedOpenOptions): 
   const doc: XlsxDocument = {
     ...(remote.macros ? { macros: remote.macros } : {}),
     ...(opened.hasFormulaCellsOutsidePivots !== undefined ? { hasFormulaCellsOutsidePivots: opened.hasFormulaCellsOutsidePivots } : {}),
-    sheets: opened.sheets.map((sheet, index) => ({ name: sheet.name, sheetId: sheet.sheetId, workbookIndex: index, rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(opened.formatting?.dateSystem ?? '1900'),
+    sheets: opened.sheets.map((sheet, index) => ({ name: sheet.name, sheetId: sheet.sheetId, workbookIndex: index, rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(opened.formatting?.dateSystem ?? '1900', opened.formatting?.region),
       // The indent unit of the main-thread layout host (render.ts layoutCellBody).
       ...(opened.formatting?.maxDigitWidthPx !== undefined ? { maxDigitWidthPx: opened.formatting.maxDigitWidthPx } : {}) })),
     ...(opened.valuePolicy === 'cached' ? { valuePolicy: 'cached' as const } : {}),

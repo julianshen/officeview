@@ -44,6 +44,7 @@ import { StopWalk, walkAdmission, walkPayload } from './replyMeasure'
 import { CheckpointBudget } from '../xlsx/view/scheduler'
 import { smallTreeBytes } from '../xlsx/view/payloadBytes'
 import type { PoolCharge } from '../xlsx/view/tileCache'
+import { regionOption } from '../xlsx/region'
 
 export type { CancelReason } from './viewerProtocol'
 
@@ -66,7 +67,7 @@ const OPEN_FAILURE_CODES: ReadonlySet<string> = new Set(['resource-limit', 'unsu
 export type ReplySink = (reply: WorkerReply, transfer: ArrayBuffer[]) => void
 export interface ViewerKernelEnv {
   /** Parses package bytes once per open; the only parse entry point. */
-  parse(bytes: Uint8Array): Promise<XlsxDocument>
+  parse(bytes: Uint8Array, region?: string): Promise<XlsxDocument>
   /** Optional source override (S1 paged adapters, instrumented tests). */
   openSource?(handle: SourceHandle, docId: string, signal: AbortSignal): Promise<WorkbookSource>
   /** Instrumentation seam between dispatch and emission (tests pin the final
@@ -716,7 +717,8 @@ export class ViewerKernel {
     this.opening.add(command.docId)
     let source: WorkbookSource
     try {
-      source = await this.openSource(command.source, command.docId, signal, command.profile)
+      const region = typeof command.region === 'string' ? regionOption(command.region) : 'en-US'
+      source = await this.openSource(command.source, command.docId, signal, command.profile, region === 'en-US' ? undefined : region)
     } catch (cause) {
       if (signal.aborted) return reply(command, owner, { kind: 'cancelled' })
       // Typed refusals (admission limits, storage, quota) reply with their code;
@@ -755,7 +757,7 @@ export class ViewerKernel {
   }
   /** Open is the only place source bytes are read or parsed. A blob is copied
    * into worker memory exactly once (accounted), parsed, then dropped. */
-  private async openSource(handle: SourceHandle, docId: string, signal: AbortSignal, profile: ProfileId = 'D'): Promise<WorkbookSource> {
+  private async openSource(handle: SourceHandle, docId: string, signal: AbortSignal, profile: ProfileId = 'D', region?: string): Promise<WorkbookSource> {
     if (this.env.openSource) return this.env.openSource(handle, docId, signal)
     switch (handle.kind) {
       case 'object': return createObjectWorkbookSource(handle.document, docId)
@@ -768,7 +770,7 @@ export class ViewerKernel {
           const { openLargeBlob } = await import('./viewerLargeSource')
           // The progressive import is background work: it parks at its source
           // reads while foreground commands run, a bounded wait each time (§10.2).
-          const routed = await openLargeBlob(handle.blob, docId, { profile, signal, limits: this.env.importLimits, storage: this.env.pageStorage, beforeRead: importSignal => this.waitForForeground(importSignal) })
+          const routed = await openLargeBlob(handle.blob, docId, { profile, ...(region ? { region } : {}), signal, limits: this.env.importLimits, storage: this.env.pageStorage, beforeRead: importSignal => this.waitForForeground(importSignal) })
           if (routed.kind === 'paged') { this.pagedSources.add(routed.source); return routed.source }
           if (routed.kind === 'refuse') throw new OpenRefusal(routed.code, routed.message)
           openDiagnostics = routed.diagnostics
@@ -777,7 +779,7 @@ export class ViewerKernel {
         const bytes = await handle.blob.arrayBuffer()
         this.accounting.copy(bytes.byteLength)
         this.stats.parses++
-        const source = createObjectWorkbookSource(await this.env.parse(new Uint8Array(bytes)), docId)
+        const source = createObjectWorkbookSource(await this.env.parse(new Uint8Array(bytes), region), docId)
         return openDiagnostics.length ? { ...source, openDiagnostics: [...(source.openDiagnostics ?? []), ...openDiagnostics] } : source
       }
       default: throw new RangeError('Paged source handles are delivered by S1.2')

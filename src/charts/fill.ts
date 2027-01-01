@@ -487,7 +487,7 @@ function fillModel(model: ChartModel, ownerSheet: string, lookup: ChartCellLooku
  * after evaluation and semantics. Only the cells on the consumed lines are
  * visited (rows by binary search, cells by binary search), and labels are
  * formatted on demand: the workspace is bounded by the chart point limits. */
-export function fillWorkbookCharts<Cell extends { row: number; col: number; value: ChartCellValue; valueIsError?: boolean; style?: {numFmtId:number;formatCode?:string} }, Sheet extends { name: string; workbookIndex?: number; rows: ReadonlyArray<{ index: number; hidden?: boolean; cells: ReadonlyArray<Cell> }>; cols?: ReadonlyArray<{ min: number; max: number; hidden?: boolean }>; drawings?: XlsxDrawingLike[]; semantics?: { dateSystem?: ChartEpoch } }>(
+export function fillWorkbookCharts<Cell extends { row: number; col: number; value: ChartCellValue; valueIsError?: boolean; style?: {numFmtId:number;formatCode?:string} }, Sheet extends { name: string; workbookIndex?: number; rows: ReadonlyArray<{ index: number; hidden?: boolean; cells: ReadonlyArray<Cell> }>; cols?: ReadonlyArray<{ min: number; max: number; hidden?: boolean }>; drawings?: XlsxDrawingLike[]; semantics?: { dateSystem?: ChartEpoch; locale?: string } }>(
   sheets: readonly Sheet[], options: { names?: readonly ChartDefinedName[]; text?: (sheet: Sheet, cell: Cell, allocation?: ChartTextAllocation) => string; available?: (cell: Cell) => boolean; workspace?: ChartWorkspace } = {},
 ): void {
   const sheetByName = (name: string) => sheets.find(candidate => candidate.name.toLowerCase() === name.toLowerCase())
@@ -511,14 +511,14 @@ export function fillWorkbookCharts<Cell extends { row: number; col: number; valu
     let text: string | undefined
     // A refused formatter allocation refuses the chart (never a silent fallback); other formatter failures read raw.
     if (wantText && options.text) { try { text = options.text(sheet, cell, allocation) } catch (error) { if (error instanceof ChartRefusal) throw error; text = undefined } }
-    return { value: cell.value, formatCode:sourceFormat(cell.style), ...(cell.valueIsError === true ? { error: String(cell.value) } : {}), ...(text !== undefined ? { text } : {}) }
+    return { value: cell.value, formatCode:sourceFormat(cell.style, sheet.semantics?.locale), ...(cell.valueIsError === true ? { error: String(cell.value) } : {}), ...(text !== undefined ? { text } : {}) }
   }
   const hidden: ChartHiddenLookup = (name, rowIndex, col) => {
     const sheet = sheetByName(name)
     return Boolean(sheet && (rowOf(sheet, rowIndex)?.hidden || sheet.cols?.some(spec => spec.hidden && spec.min <= col && col <= spec.max)))
   }
   const resolve = chartNameResolver(options.names ?? [], sheets)
-  for (const sheet of sheets) stampWorkbookEpoch(sheet.drawings, sheet.semantics?.dateSystem)
+  for (const sheet of sheets) stampWorkbookEpoch(sheet.drawings, sheet.semantics?.dateSystem, sheet.semantics?.locale)
   // The workbook's date system (every sheet shares it): filled date roles carry it (spec 5.1).
   const epoch = sheets[0]?.semantics?.dateSystem
   for (const sheet of sheets) {
@@ -531,21 +531,23 @@ export function fillWorkbookCharts<Cell extends { row: number; col: number; valu
  * charts included, so the transferable model resolves its chart epoch the same way in every paint realm. A new
  * model object takes over the old one's charge. A 1900 workbook stamps nothing (absent means 1900).
  */
-export function stampWorkbookEpoch(drawings: XlsxDrawingLike[] | undefined, epoch: ChartEpoch | undefined): void {
-  if (epoch !== '1904') return
+export function stampWorkbookEpoch(drawings: XlsxDrawingLike[] | undefined, epoch: ChartEpoch | undefined, region?: string): void {
+  // The workbook's region rides the same stamp (a region other than en-US; absent means en-US).
+  const stamp = { ...(epoch === '1904' ? { workbookEpoch: epoch } : {}), ...(region !== undefined && region !== 'en-US' ? { region } : {}) }
+  if (stamp.workbookEpoch === undefined && stamp.region === undefined) return
   for (const node of drawings ?? []) {
     const content = node.content as { kind: string; chart?: ChartModel } | undefined
-    if (content?.kind === 'xlsxChart' && content.chart && content.chart.workbookEpoch !== epoch) {
+    if (content?.kind === 'xlsxChart' && content.chart && ((stamp.workbookEpoch !== undefined && content.chart.workbookEpoch !== stamp.workbookEpoch) || (stamp.region !== undefined && content.chart.region !== stamp.region))) {
       let next: ChartModel
-      try { next = prepareChartAxes({ ...content.chart, workbookEpoch: epoch }, chartModelOwner(content.chart)) }
+      try { next = prepareChartAxes({ ...content.chart, ...stamp }, chartModelOwner(content.chart)) }
       catch (error) {
         if (!(error instanceof ChartRefusal)) throw error
-        next = { ...content.chart, preparedAxes: undefined, workbookEpoch: epoch, unsupported: 'This chart needs more memory than is available for charts', refused: true }
+        next = { ...content.chart, preparedAxes: undefined, ...stamp, unsupported: 'This chart needs more memory than is available for charts', refused: true }
       }
       succeedChartModel(content.chart, next)
       content.chart = next
     }
-    if (node.children) stampWorkbookEpoch(node.children, epoch)
+    if (node.children) stampWorkbookEpoch(node.children, epoch, region)
   }
 }
 /** Resolve defined names of a drawing tree in place (paged readers resolve before reading cells). */

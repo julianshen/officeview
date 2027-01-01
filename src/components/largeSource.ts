@@ -62,7 +62,7 @@ async function parseWithCaps(pkg: OfficePackage, evaluation: { maxArrayCells: nu
   let doc: XlsxDocument | undefined
   let capped = false
   if (policy === 'engine') {
-    doc = await parseXlsx(pkg, { evaluation })
+    doc = await parseXlsx(pkg, { evaluation, region: ctx.options.region })
     // Rule 5: an evaluator resource hit is never published; reopen with saved values.
     if (evaluationHitCap(doc)) { await releaseDocumentCharts(doc, pkg); doc = undefined; capped = true }
     throwIfAborted(ctx.signal)
@@ -70,7 +70,7 @@ async function parseWithCaps(pkg: OfficePackage, evaluation: { maxArrayCells: nu
   if (doc === undefined) {
     // Saved values only: the allocation is the element envelope already admitted. One chart
     // workspace per document (D0): the reopen keeps the first parse's, so no charge is orphaned.
-    doc = await parseXlsx(pkg, { valuePolicy: 'cached', chartContext: drawingPartContext(pkg).chart })
+    doc = await parseXlsx(pkg, { valuePolicy: 'cached', chartContext: drawingPartContext(pkg).chart, region: ctx.options.region })
     const n = formulasNotRecalculated ?? countLoadEvaluatedFormulas(doc)
     addDiagnostic(doc, NOTICE_CACHED_VALUES, savedValuesStatus('cached', n, capped ? 'formula evaluation limit' : undefined)!, { id: capped ? 'errors.savedValuesLimit' : 'errors.savedValues', args: { n } })
   }
@@ -112,7 +112,7 @@ export async function parseSpreadsheet(pkg: OfficePackage, bytes: Uint8Array, ct
       // be: without a paged route (interactive viewer + worker, S5.4) it keeps
       // the compatibility parse with its notice (decision A). Seekable and
       // spooled inputs try the route before reading the whole file.
-      const routed = decided ? undefined : await ctx.options.paged?.(new Blob([bytes as BlobPart]), { profile: ctx.profile, signal: ctx.signal })
+      const routed = decided ? undefined : await ctx.options.paged?.(new Blob([bytes as BlobPart]), { profile: ctx.profile, signal: ctx.signal, region: ctx.options.region })
       throwIfAborted(ctx.signal)
       return routed ?? compatibilityParse(pkg, 'large', admission.reason, ctx)
     }
@@ -164,7 +164,7 @@ export async function loadSeekable(blob: Blob, ctx: Ctx, loadBytes: LoadBytes): 
     decided = await admitSpreadsheet(blobRangeSource(blob), ctx.profile, ctx.limits, ctx.signal)
     if (settledEarly(decided)) throw refusalFrom(decided)
     if (decided.mode === 'paged' && ctx.options.paged) {
-      const routed = await ctx.options.paged(blob, { profile: ctx.profile, signal: ctx.signal })
+      const routed = await ctx.options.paged(blob, { profile: ctx.profile, signal: ctx.signal, region: ctx.options.region })
       throwIfAborted(ctx.signal)
       if (routed) return routed
     }
@@ -209,7 +209,7 @@ export async function continueSequential(reader: ByteStreamReader, chunks: Uint8
         handedOver = true
         let routed: XlsxDocument | undefined
         try {
-          routed = await ctx.options.paged(spooled.blob, { profile: ctx.profile, signal: ctx.signal }, () => spooled.release())
+          routed = await ctx.options.paged(spooled.blob, { profile: ctx.profile, signal: ctx.signal, region: ctx.options.region }, () => spooled.release())
         } finally { handedOver = routed !== undefined }
         throwIfAborted(ctx.signal)
         if (routed) return routed

@@ -59,7 +59,8 @@ import {
   timeOfDayParts,
   weekdayOf,
 } from '../serial'
-import { formatCommon } from '../format'
+import { formatCommon, generalNumberText, textFormatOf } from '../format'
+import { regionOf } from '../../region'
 import type { EvaluatorFn, FunctionHandler } from '../functions'
 
 const NUM_ERR = formulaError('#NUM!') as EvaluationError
@@ -232,15 +233,54 @@ export function dateTextParse(
     if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
     return { status: 'parsed', serial: s }
   }
-  if (locale === 'en-US') {
+  const region = regionOf(locale)
+  if (!region) return { status: 'unsupported-locale', locale, error: VALUE_ERR }
+  if (region.tag === 'en-US') {
     const us = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{1,4})\s*$/.exec(text)
     if (us) {
       const s = serialForLiteralCivil(Number(us[3]), Number(us[1]), Number(us[2]), system)
       if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
       return { status: 'parsed', serial: s }
     }
+    // capability gate: the rest of the en-US text-date grammar is not implemented here
+    return { status: 'unsupported-locale', locale, error: VALUE_ERR }
   }
-  // capability gate: this locale's text-date grammar is not implemented here
+  // Other regions: three numbers with a four-digit year, joined by '/', or by
+  // the region's own date separator. A leading year is year-month-day in
+  // every region; otherwise the region's order places day and month.
+  // Measured: a day-first region also reads '-' between the numbers; a year-first region reads it only in ISO form.
+  const marks = new Set(['/', region.dateSeparator, ...(region.dateOrder === 'dmy' ? ['-'] : [])])
+  const sep = `[${[...marks].map(mark => `\\${mark}`).join('')}]`
+  // Measured under Taiwan, China, Japan and Korea: a 年月日 date is read (not under Hong Kong).
+  const cjk = region.dateOrder === 'ymd' ? /^\s*(\d{4})年(\d{1,2})月(\d{1,2})日\s*$/.exec(text) : null
+  if (cjk) {
+    const s = serialForLiteralCivil(Number(cjk[1]), Number(cjk[2]), Number(cjk[3]), system)
+    if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
+    return { status: 'parsed', serial: s }
+  }
+  const parts = new RegExp(`^\\s*(\\d{1,4})(${sep})(\\d{1,2})\\2(\\d{1,4})\\s*$`).exec(text)
+  if (parts) {
+    const a = parts[1], b = Number(parts[3]), c = parts[4]
+    let civil: [number, number, number] | undefined
+    if (a.length === 4 && c.length <= 2) civil = [Number(a), b, Number(c)]
+    else if (region.dateOrder === 'ymd') {
+      // Measured under Taiwan: only year-first text is a date. A short first
+      // number is a two-digit year (00-29 are 2000s); a trailing four-digit
+      // year is #VALUE!.
+      if (a.length <= 2 && c.length <= 2) civil = [Number(a) + (Number(a) < 30 ? 2000 : 1900), b, Number(c)]
+      else return { status: 'invalid-date', error: VALUE_ERR }
+    } else if (c.length === 4 && a.length <= 2) civil = region.dateOrder === 'dmy' ? [Number(c), b, Number(a)] : [Number(c), Number(a), b]
+    // Measured in the day-first regions: a two-digit last number is the year (00-29 are 2000s).
+    else if (region.dateOrder === 'dmy' && a.length <= 2 && c.length <= 2) civil = [Number(c) + (Number(c) < 30 ? 2000 : 1900), b, Number(a)]
+    if (civil) {
+      const s = serialForLiteralCivil(civil[0], civil[1], civil[2], system)
+      if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
+      return { status: 'parsed', serial: s }
+    }
+  }
+  // Measured in every region: digits and marks that are not one of the forms above are #VALUE!.
+  if (/^[\d\s./-]+$/.test(text)) return { status: 'invalid-date', error: VALUE_ERR }
+  // capability gate: month names and era dates are not implemented here
   return { status: 'unsupported-locale', locale, error: VALUE_ERR }
 }
 
@@ -314,7 +354,10 @@ export function textOf(
 ): FormatResult {
   if (isEvaluationError(format)) return format // SPEC F4: tagged format arg passes through
   if (typeof format !== 'string') return VALUE_ERR
-  return formatCommon(value, format, semantics)
+  const read = typeof value === 'number' ? textFormatOf(format, semantics) : { format }
+  if ('error' in read) return VALUE_ERR
+  if ('general' in read) return { kind: 'text', text: generalNumberText(value as number, semantics) }
+  return 'gate' in read ? { kind: 'unsupported', reason: read.gate } : formatCommon(value, read.format, semantics)
 }
 
 /** NOW/TODAY with injected epoch + explicit zone (manual mode never calls them). */

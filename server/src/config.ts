@@ -1,5 +1,6 @@
 /** Server configuration (spec §9.1 `config.ts`): keys and flags, fail-closed. */
 import { loadKeyring, type Keyring } from './keyring'
+import { REGION_TAGS, resolveRegion } from '../../src/xlsx/region'
 
 export class ConfigError extends Error {
   constructor(readonly code: 'missing-key' | 'bad-key' | 'bad-arg' | 'missing-audit', message: string) {
@@ -31,6 +32,8 @@ export interface ServerConfig {
   media: { OV_MEDIA: 'on' | 'off'; OV_FFMPEG?: string; OV_FFPROBE?: string }
   /** Equations drawn as math, in Word, PowerPoint and Excel pages (`OV_OFFICE_MATH`, 0 or 1, default 0): passed to the pool, and part of every document's layout fingerprint. */
   officeMath: boolean
+  /** The regional settings sheets are read with (`OV_REGION`, a BCP 47 tag of a supported region; default United States, left unset). */
+  region?: string
 }
 
 /**
@@ -68,5 +71,7 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   if (env.OV_FFPROBE) media.OV_FFPROBE = env.OV_FFPROBE
   const math = env.OV_OFFICE_MATH
   if (math !== undefined && math !== '0' && math !== '1') throw new ConfigError('bad-arg', 'OV_OFFICE_MATH must be 0 or 1')
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1' }
+  const regionTag = env.OV_REGION, region = regionTag ? resolveRegion(regionTag) : undefined
+  if (regionTag && !region) throw new ConfigError('bad-arg', `OV_REGION must be one of ${REGION_TAGS.join(', ')}`)
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}) }
 }

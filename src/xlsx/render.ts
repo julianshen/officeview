@@ -20,6 +20,7 @@ import { isFormulaError, isEvaluationError } from './formula/evaluator'
 import { formatCommon, numericSectionIsText, type FormatAllocation } from './formula/format'
 import { BUILTIN_DATE_FORMATS, formatBuiltinDate } from './builtinDate'
 import { BUILTIN_EXTENDED_FORMATS, NO_SECTION, formatColor, formatExtended, negativeDateOverflow } from './cellFormat'
+import { regionOf, US_REGION } from './region'
 import type { ResolvedSemantics } from './formula/types'
 import type { WorkerDiagnostic } from './view/contracts'
 import { MAX_COLS, isValidCoordinate } from './view/coordinates'
@@ -617,7 +618,14 @@ function formatFiniteFallback(value: number): string {
  * with twelve integer digits use scientific notation. Cell painting supplies
  * a physical width test so the display can lose precision without changing
  * the stored value. This finite profile does not implement locale General. */
-function formatGeneral(value: number, fits: (text: string) => boolean = () => true, noFit?: () => void, allocation?: FormatAllocation): string {
+function formatGeneral(value: number, fits: (text: string) => boolean = () => true, noFit?: () => void, allocation?: FormatAllocation, decimal = '.'): string {
+  if (decimal === '.') return formatGeneralUS(value, fits, noFit, allocation)
+  // General has one separator: the region's decimal mark, also in the width test.
+  const local = (text: string) => text.replace('.', decimal)
+  allocation?.allocate(64)
+  return local(formatGeneralUS(value, text => fits(local(text)), noFit, allocation))
+}
+function formatGeneralUS(value: number, fits: (text: string) => boolean, noFit?: () => void, allocation?: FormatAllocation): string {
   if (!Number.isFinite(value)) { allocation?.allocate(18); return String(value) }
   if (value === 0) return '0'
   const negative = value < 0, absolute = Math.abs(value)
@@ -674,7 +682,7 @@ export function formatValue(
   const sem = semantics ?? DEFAULT_RENDER_SEMANTICS
   switch (numFmtId) {
     case 0: // General
-      return formatGeneral(value, undefined, undefined, allocation)
+      return formatGeneral(value, undefined, undefined, allocation, regionOf(sem.locale)?.decimal)
     case 2: // 0.00
       return formatText(value, '0.00', sem, allocation)
     case 9: // 0%
@@ -689,6 +697,12 @@ export function formatValue(
       // Built-in dates/times use the resolved locale and the shared serial
       // model, preserving the accepted exact en-US forms.
       if (numFmtId >= 14 && numFmtId <= 22) return builtinDateText(value, numFmtId, sem, allocation)
+      {
+        // Built-in currency and accounting ids take the region's format.
+        const code = (regionOf(sem.locale) ?? US_REGION).builtin[numFmtId] ?? BUILTIN_EXTENDED_FORMATS[numFmtId]
+        const text = code === undefined ? undefined : formatExtended(value, code, sem, n => formatGeneral(n, undefined, undefined, allocation, regionOf(sem.locale)?.decimal), allocation)
+        if (typeof text === 'string') return text
+      }
       allocation?.allocate(256) // bounded fallback Number strings
       return formatFiniteFallback(value)
   }
@@ -732,7 +746,8 @@ function renderCellText(
     if (value < 0 && sem.dateSystem === '1900') generalNoFit?.()
     return builtinDateText(value, style.numFmtId, sem, allocation, sheet)
   }
-  const code = displayFormatCode(style)
+  const decimal = regionOf(semantics?.locale)?.decimal
+  const code = displayFormatCode(style, semantics)
   if (code !== undefined && value !== null) {
     if (typeof value === 'number' && negativeDateOverflow(value, code, semantics ?? DEFAULT_RENDER_SEMANTICS, allocation)) { generalNoFit?.(); return '#' }
     // Conditional codes choose sections by condition, not by sign: the finite
@@ -743,22 +758,22 @@ function renderCellText(
     if (!isEvaluationError(result)) {
       // Cells display colours, scientific, fractions and padding tokens that
       // the finite TEXT grammar diagnoses.
-      const extended = formatExtended(value, code, semantics ?? DEFAULT_RENDER_SEMANTICS, n => formatGeneral(n, fitsGeneral, generalNoFit, allocation), allocation)
+      const extended = formatExtended(value, code, semantics ?? DEFAULT_RENDER_SEMANTICS, n => formatGeneral(n, fitsGeneral, generalNoFit, allocation, decimal), allocation)
       // No conditional section admits the number: Excel fills the cell with '#'.
       if (extended === NO_SECTION) { generalNoFit?.(); return '#' }
       if (extended !== undefined) return extended
       if (style?.formatCode !== undefined) noteFormatUnsupported(sheet, code, result.reason, allocation)
     }
   }
-  if (typeof value === 'number' && (style?.numFmtId ?? 0) === 0) return formatGeneral(value, fitsGeneral, generalNoFit, allocation)
+  if (typeof value === 'number' && (style?.numFmtId ?? 0) === 0) return formatGeneral(value, fitsGeneral, generalNoFit, allocation, decimal)
   if (typeof value === 'string') allocation?.borrowed?.(value)
   return formatValue(value, style?.numFmtId ?? 0, semantics, allocation)
 }
 
 /** The authored format code, or the code of a built-in id the finite
  * default switch does not render (scientific, fractions, red negatives). */
-function displayFormatCode(style: XlsxCellStyle | undefined): string | undefined {
-  return style?.formatCode ?? (style ? BUILTIN_EXTENDED_FORMATS[style.numFmtId] : undefined)
+function displayFormatCode(style: XlsxCellStyle | undefined, semantics?: ResolvedSemantics): string | undefined {
+  return style?.formatCode ?? (style ? (regionOf(semantics?.locale) ?? US_REGION).builtin[style.numFmtId] ?? BUILTIN_EXTENDED_FORMATS[style.numFmtId] : undefined)
 }
 
 /** @internal The canonical display text of a cell (authored/built-in formats and
@@ -1393,7 +1408,7 @@ export function layoutCellBody(
   out.formattedText = text
   if (text !== '' && !suppressText) {
     // A colour section ([Red], [Color n]) overrides the font colour.
-    const code = displayFormatCode(cell.style)
+    const code = displayFormatCode(cell.style, sheet.semantics)
     const color = (code !== undefined && cell.value !== null ? formatColor(cell.value, code, allocation) : undefined) ?? (style?.color ? spreadsheetColor(style.color) : '#000000')
     if (explicit) {
       ctx.fillStyle = color

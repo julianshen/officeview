@@ -104,6 +104,8 @@ export interface PagedWorkbook {
 export interface PagedImportOptions {
   docId: string
   profile: ProfileId
+  /** Canonical region tag (region.ts) of the workbook's contents; absent: en-US. */
+  region?: string
   signal?: AbortSignal
   limits?: ImportLimitOverrides
   onProgress?(p: ImportProgress): void
@@ -417,7 +419,7 @@ export async function openImportSession(source: Extract<SourceHandle, { kind: 'b
       }
       themeTextForPriority = themeText
       const parsedFormatting = await workbookFormattingWithColorContext(workbookRoot, stylesText, themeText)
-      workbook.formatting = parsedFormatting.formatting
+      workbook.formatting = options.region ? { ...parsedFormatting.formatting, region: options.region } : parsedFormatting.formatting
       sparklineColorContext = parsedFormatting.colorContext
       workbook.tableStyleDefs = parsedFormatting.tableStyleDefs
       workbook.tableStyleExtras = parsedFormatting.tableStyleExtras

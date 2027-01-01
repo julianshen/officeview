@@ -8,13 +8,15 @@ import type { XlsxCellStyle, XlsxSheet } from '../src/xlsx/types'
 
 const semantics = (locale: string, dateSystem: '1900' | '1904' = '1900'): ResolvedSemantics => ({ dateSystem, locale, timeZone: 'UTC', epochNowMs: 0, unicode: { version: 2, source: 'explicit' } })
 const ids = [14, 15, 16, 17, 18, 19, 20, 21, 22]
-// Localized expectations are Intl-derived presentation controls, not desktop
-// Excel measurements. en-US retains the accepted Excel built-in forms.
+// fr-FR has no region profile: its expectations are Intl-derived presentation
+// controls, not desktop Excel measurements. en-US retains the accepted Excel
+// built-in forms. zh-TW is the Excel for Windows reading under the Taiwan region
+// and de-DE is an Excel for Windows reading under the German region (docs/validation/xlsx-region.md).
 const cases = [
   ['en-US', ['6/2/2023', '2-Jun-23', '2-Jun', 'Jun-23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '6/2/2023 13:30']],
   ['fr-FR', ['02/06/2023', '2 juin 23', '2 juin', 'juin 23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '02/06/2023 13:30']],
-  ['de-DE', ['2.6.2023', '2. Juni 23', '2. Juni', 'Juni 23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '2.6.2023 13:30']],
-  ['zh-TW', ['2023/6/2', '23年6月2日', '6月2日', '23年6月', '下午1:30', '下午1:30:00', '13:30', '13:30:00', '2023/6/2 13:30']],
+  ['de-DE', ['02.06.2023', '02. Jun 23', '02. Jun', 'Jun 23', '1:30 PM', '1:30:00 PM', '13:30', '13:30:00', '02.06.2023 13:30']],
+  ['zh-TW', ['2023/6/2', '2-Jun-23', '2-Jun', 'Jun-23', '01:30 PM', '01:30:00 PM', '13:30', '13:30:00', '2023/6/2 13:30']],
 ] as const
 // Full localized strings mirror the runtime's CLDR data: skip them where the
 // runtime lacks the locale (small-ICU builds fall back to en-US by design).
@@ -29,7 +31,7 @@ describe('localized built-in date/time presentation', () => {
   })
   for (const [locale, zero, sixty, first1904, negative1904] of [
     ['fr-FR', '00/01/1900', '29/02/1900', '01/01/1904', '-02/01/1904'],
-    ['de-DE', '0.1.1900', '29.2.1900', '1.1.1904', '-2.1.1904'],
+    ['de-DE', '00.01.1900', '29.02.1900', '01.01.1904', '-02.01.1904'],
     ['zh-TW', '1900/1/0', '1900/2/29', '1904/1/1', '-1904/1/2'],
   ]) it.skipIf(!supported(locale))(`${locale} preserves civil day 0, fictitious day 60, and 1904 instead of normalizing a JS Date`, () => {
     expect(formatValue(0, 14, semantics(locale))).toBe(zero)
@@ -56,9 +58,9 @@ describe('localized built-in date/time presentation', () => {
   })
   it.skipIf(!supported('zh-TW'))('preserves localized 12 AM/PM and 24-hour midnight despite time-zone overrides', () => {
     const sem = { ...semantics('zh-TW'), timeZone: 'Pacific/Honolulu' }
-    expect(formatValue(0, 18, sem)).toBe('上午12:00')
-    expect(formatValue(0.5, 18, sem)).toBe('下午12:00')
-    expect(formatValue(0, 20, sem)).toBe('0:00')
+    expect(formatValue(0, 18, sem)).toBe('12:00 AM')
+    expect(formatValue(0.5, 18, sem)).toBe('12:00 PM')
+    expect(formatValue(0, 20, sem)).toBe('00:00')
     expect(formatValue(0.524259259259259, 21, sem)).toBe('12:34:56')
   })
   it('keeps authored and formula finite locale capabilities unchanged', () => {
@@ -164,18 +166,18 @@ describe('application-level localized formatter cache', () => {
     expect(live).toBe('03/06/2023'.length * 2)
     expect(peak).toBe(BUILTIN_DATE_BUILDER_BYTES + live)
   })
-  it.skipIf(!supported('fr-FR', 'de-DE', 'zh-TW', 'ja-JP', 'es-ES'))('evicts the least recently used locale beyond the locale bound', () => {
-    const locales = ['fr-FR', 'de-DE', 'zh-TW', 'ja-JP', 'es-ES']
+  it.skipIf(!supported('fr-FR', 'it-IT', 'pt-BR', 'nl-NL', 'sv-SE'))('evicts the least recently used locale beyond the locale bound', () => {
+    const locales = ['fr-FR', 'it-IT', 'pt-BR', 'nl-NL', 'sv-SE']
     for (const locale of locales) formatValue(45079, 14, semantics(locale))
     expect(builtinDateCacheStats().locales).toEqual(locales.slice(-BUILTIN_DATE_CACHE_LOCALES))
     expect(builtinDateCacheStats().formatters).toBe(BUILTIN_DATE_CACHE_LOCALES)
     const constructions = countConstructions()
     try {
-      formatValue(45079, 14, semantics('es-ES'))
+      formatValue(45079, 14, semantics('sv-SE'))
       expect(constructions.count).toBe(0)
       formatValue(45079, 14, semantics('fr-FR'))
       expect(constructions.count).toBe(1)
-      expect(builtinDateCacheStats().locales).toEqual(['zh-TW', 'ja-JP', 'es-ES', 'fr-FR'])
+      expect(builtinDateCacheStats().locales).toEqual(['pt-BR', 'nl-NL', 'sv-SE', 'fr-FR'])
     } finally { constructions.restore() }
   })
   it('memoizes unsupported and invalid verdicts, within a bound on distinct tags', () => {

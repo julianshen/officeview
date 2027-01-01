@@ -855,6 +855,8 @@ export interface WorkbookFormatting {
   /** Shared workbook palette, included in the formatting payload's ownership. */
   colors?: import('../sheetColors').SheetColorContext
   dateSystem: '1900' | '1904'
+  /** Canonical region tag of the workbook's contents (region.ts); absent: en-US. */
+  region?: string
   styles: readonly XlsxCellStyle[]
   /** The default font's maximum digit width (column-width model); absent: 7px. */
   maxDigitWidthPx?: number
@@ -916,7 +918,7 @@ export interface LinkedControlPivotTarget {
   delta: PivotDelta | 'reset'
 }
 export type WorkerCommand =
-  | { kind: 'open'; requestId: string; docId: string; source: SourceHandle; profile: ProfileId }
+  | { kind: 'open'; requestId: string; docId: string; source: SourceHandle; profile: ProfileId; /** Region of the workbook's contents, as `<OfficeFile region>`. */ region?: string }
   | { kind: 'activateSheet'; requestId: string; owner: WorkbookOwner; sheetId: string }
   | { kind: 'prepareColumns'; requestId: string; owner: CacheIdentity; cols: Uint16Array }
   | { kind: 'sort'; requestId: string; owner: CacheIdentity; spec: SortSpec | null }

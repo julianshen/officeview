@@ -19,7 +19,8 @@
  * fallback for anything this returns undefined for.
  * Only this lazily loaded renderer path imports the module.
  */
-import { dateSection, formatCommon, type FormatAllocation } from './formula/format'
+import { dateSection, formatCommon, taggedLocale, type FormatAllocation } from './formula/format'
+import { regionOf, US_REGION, type RegionProfile, type TaggedLocale } from './region'
 import type { ElementValue, ResolvedSemantics } from './formula/types'
 import { LEGACY_PALETTE } from './sheetColors'
 
@@ -38,7 +39,7 @@ export const BUILTIN_EXTENDED_FORMATS: Readonly<Record<number, string>> = {
 }
 
 interface Condition { op: '<' | '<=' | '>' | '>=' | '=' | '<>'; value: number }
-interface Section { body: string; color?: string; condition?: Condition; unsupported: boolean }
+interface Section { body: string; color?: string; condition?: Condition; unsupported: boolean; /** An explicit locale tag ([$-407]). */ names?: TaggedLocale; /** [$-F800] / [$-F400]: the system long date or time. */ system?: 'date' | 'time' }
 /** Marks an elapsed-time bracket ([h], [mm], [ss]) inside a rebuilt body. */
 const ELAPSED_OPEN = '\u0002', ELAPSED_CLOSE = '\u0003'
 /** A value no conditional section admits: Excel fills the cell with '#'. */
@@ -62,7 +63,7 @@ function sectionUnits(code: string): number {
 /** Split on unquoted, unescaped ';' and strip each section's bracket tokens. */
 function sections(code: string): Section[] {
   const out: Section[] = []
-  let body = '', color: string | undefined, condition: Condition | undefined, unsupported = false
+  let body = '', color: string | undefined, condition: Condition | undefined, unsupported = false, names: TaggedLocale | undefined, system: Section['system']
   for (let i = 0; i < code.length; i++) {
     const ch = code[i]
     if (ch === '"') {
@@ -88,20 +89,26 @@ function sections(code: string): Section[] {
         const dash = tag.indexOf('-', 1)
         const symbol = tag.slice(1, dash < 0 ? undefined : dash)
         if (symbol) body += `"${symbol.replace(/"/g, '')}"`
+        else if (dash === 1) {
+          const lcid = /^[0-9a-f]{1,8}$/.test(lower.slice(2)) ? parseInt(lower.slice(2), 16) : NaN
+          if (lcid === 0xf800) system = 'date'
+          else if (lcid === 0xf400) system = 'time'
+          else names = taggedLocale(lcid & 0xffff) ?? names
+        }
       } else unsupported = true
       i = end
     } else if (ch === ';') {
-      out.push({ body, color, condition, unsupported })
+      out.push({ body, color, condition, unsupported, names, system })
       // Selection uses only the first four sections; never build discarded tail.
       if (out.length === 4) return out
-      body = ''; color = undefined; condition = undefined; unsupported = false
+      body = ''; color = undefined; condition = undefined; unsupported = false; names = undefined; system = undefined
     } else if (ch === '_') {
       if (i + 1 < code.length) { body += '" "'; i++ }
     } else if (ch === '*') {
       i++ // repeat-fill to the cell width: dropped
     } else body += ch
   }
-  out.push({ body, color, condition, unsupported })
+  out.push({ body, color, condition, unsupported, names, system })
   return out
 }
 
@@ -164,7 +171,7 @@ export function negativeDateOverflow(value: number, code: string, semantics: Res
   const list = sections(code), { index } = select(value, list)
   if (index < 0 || list.some(section => section.unsupported)) return false
   const body = list[index].body
-  return dateSection(body, allocation)
+  return dateSection(body, allocation, list[index].names?.era === 'roc')
 }
 
 /**
@@ -187,15 +194,17 @@ export function formatExtended(value: ElementValue, code: string, semantics: Res
   const { index, signed } = select(value, list)
   if (index === -2) return NO_SECTION
   if (typeof value === 'number' && Number.isFinite(value) && index >= 0) {
-    const body = list[index].body, shape = structural(body)
+    const region: RegionProfile = regionOf(semantics.locale) ?? US_REGION, picked = list[index]
+    // The system long date and time ignore the code saved beside the tag.
+    const body = picked.system === 'date' ? region.longDate : picked.system === 'time' ? region.longTime : picked.body, shape = structural(body)
     const magnitude = Math.abs(value), sign = signed ? '-' : ''
     if (/^\s*general\s*$/i.test(shape)) return sign + general(magnitude)
-    if (body.includes(ELAPSED_OPEN) || /s\.0/i.test(shape)) { const t = elapsed(magnitude, body); return t === undefined ? undefined : sign + t }
+    if (body.includes(ELAPSED_OPEN) || /s\.0/i.test(shape)) { const t = elapsed(magnitude, body, region.decimal); return t === undefined ? undefined : sign + t }
     if (/E[+-]/i.test(shape)) { const t = scientific(magnitude, body, shape, semantics, allocation); return t === undefined ? undefined : sign + t }
     if (shape.includes('/') && !/[ymdhs]/i.test(shape.replace(/E/gi, ''))) { const t = fraction(magnitude, shape); return t === undefined ? undefined : sign + t }
     // Plain numeric/date body: '?' pads like '#'. The selected section alone
     // goes to the finite grammar (its sign already decided above).
-    const result = formatCommon(signed ? value : magnitude, body.replace(/\?/g, (m, at: number) => shape[at] === '?' ? '#' : m), semantics, allocation)
+    const result = formatCommon(signed ? value : magnitude, body.replace(/\?/g, (m, at: number) => shape[at] === '?' ? '#' : m), semantics, allocation, picked.system === 'date' && region.longDateNames ? { names: region.longDateNames } : picked.names)
     return result.kind === 'text' ? result.text : undefined
   }
   // Text values (and numbers whose section is absent) use the cleaned code.
@@ -265,7 +274,7 @@ function fraction(x: number, shape: string): string | undefined {
  * second fractions (`mm:ss.0`). The leading bracket unit is
  * not wrapped; the serial is rounded to the shown second fraction (whole
  * seconds otherwise) and the smaller units are truncated from it. */
-function elapsed(days: number, body: string): string | undefined {
+function elapsed(days: number, body: string, decimal = '.'): string | undefined {
   type Tok = { t: 'lit'; text: string } | { t: 'unit'; ch: 'h' | 'm' | 's'; len: number; elapsed: boolean } | { t: 'frac'; digits: number }
   const toks: Tok[] = []
   for (let i = 0; i < body.length; i++) {
@@ -299,7 +308,7 @@ function elapsed(days: number, body: string): string | undefined {
   let out = ''
   for (const t of toks) {
     if (t.t === 'lit') out += t.text
-    else if (t.t === 'frac') out += '.' + String(fraction).padStart(digits, '0').slice(0, t.digits).padEnd(t.digits, '0')
+    else if (t.t === 'frac') out += decimal + String(fraction).padStart(digits, '0').slice(0, t.digits).padEnd(t.digits, '0')
     else if (t.elapsed) {
       const n = t.ch === 'h' ? hours : t.ch === 'm' ? minutesTotal : seconds
       out += String(n).padStart(t.len, '0')
