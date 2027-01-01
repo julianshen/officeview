@@ -5,11 +5,11 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
-import { layoutDocx, type LineBox, type MeasureFn, type PageLayout } from '../src/docx/layout'
+import { createMeasurer, layoutDocx, type LineBox, type MeasureFn, type PageLayout } from '../src/docx/layout'
 import { parseDocx } from '../src/docx/parse'
 import { parseRtf } from '../src/rtf/parse'
 import type { DocxDocument } from '../src/docx/types'
-import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, scriptStretches } from '../src/docx/east-asian'
+import { autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, scriptStretches, unsqueezed } from '../src/docx/east-asian'
 import { lineMetrics, singleLineHeightPx } from '../src/docx/line-metrics'
 
 const measure = ((text: string, style: { fontSizePt: number }) =>
@@ -484,5 +484,25 @@ describe('what a line of mixed text keeps together, and how far it stretches', (
     // stretched, the text ends at the margin (54 pt) and the mark follows it; unstretched, the mark follows the text where it ends
     expect(await shown()).toEqual([66, 24])
     expect(await shown('<w:compat><w:doNotExpandShiftReturn/></w:compat>')).toEqual([60, 24])
+  })
+})
+
+describe('two full-width marks side by side keep their full widths', () => {
+  it('a zero-width space parts them, and only them', () => {
+    expect(unsqueezed('他說：「好」，然後（走了）。')).toBe('他說：\u200b「好」\u200b，然後（走了）\u200b。')
+    expect(unsqueezed('「「好」」')).toBe('「\u200b「好」\u200b」')
+    for (const plain of ['', '。', '好。好', 'a, b. (c)', '春天，早上']) expect(unsqueezed(plain)).toBe(plain)
+  })
+
+  it('a canvas that sets such a pair closer measures a word as the sum of its characters', () => {
+    // as Chromium and Skia do with Noto CJK: half an em less for two marks with nothing between them
+    const mark = /[」，「。（）：]/
+    const ctx = {
+      font: '',
+      measureText: (text: string) => ({ width: [...text].reduce((w, ch, i, all) => w + (ch === '\u200b' ? 0 : mark.test(ch) && i > 0 && mark.test(all[i - 1]) ? 10 : 20), 0) })
+    } as unknown as CanvasRenderingContext2D
+    const measurer = createMeasurer(ctx), style = { fontFamily: 'Noto Sans CJK TC', fontSizePt: 15 } as Parameters<MeasureFn>[1]
+    for (const word of ['好」，', '，「好', '走了）。', '：「「好」」。'])
+      expect(measurer(word, style), word).toBe([...word].reduce((sum, ch) => sum + measurer(ch, style), 0))
   })
 })
