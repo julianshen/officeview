@@ -185,21 +185,25 @@ function protect(guid: string, data: number[]): string {
   return out.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join('')
 }
 
-/** A VBA project that holds source text only. The version 0xFFFF makes the host compile it on load. */
-export function vbaProject(source: string, sheets: number): Uint8Array {
+/**
+ * A VBA project that holds source text only. The version 0xFFFF makes the host compile it on load.
+ * `extra` adds standard modules after `Book` and `OvProbe`.
+ */
+export function vbaProject(source: string, sheets: number, extra: { name: string; source: string }[] = []): Uint8Array {
   const names = Array.from({ length: sheets }, (_, i) => 'Sheet' + (i + 1))
   const modules: Module[] = [
     { name: 'ThisWorkbook', source: DOCUMENT('ThisWorkbook', '00020819'), document: true },
     ...names.map(name => ({ name, source: DOCUMENT(name, '00020820'), document: true })),
     { name: 'Book', source: 'Attribute VB_Name = "Book"\r\n' + source, document: false },
     { name: 'OvProbe', source: 'Attribute VB_Name = "OvProbe"\r\n' + PROBE, document: false },
+    ...extra.map(m => ({ name: m.name, source: `Attribute VB_Name = "${m.name}"\r\n` + m.source, document: false })),
   ]
   // Each workbook gets its own project identity; the protection fields are keyed to it.
   const guid = '{' + randomUUID().toUpperCase() + '}'
   const id = `ID="${guid}"`
   const protection = [`CMG="${protect(guid, [0, 0, 0, 0])}"`, `DPB="${protect(guid, [0])}"`, `GC="${protect(guid, [0xff])}"`]
   const project = [
-    id, 'Document=ThisWorkbook/&H00000000', ...names.map(n => `Document=${n}/&H00000000`), 'Module=Book', 'Module=OvProbe',
+    id, 'Document=ThisWorkbook/&H00000000', ...names.map(n => `Document=${n}/&H00000000`), 'Module=Book', 'Module=OvProbe', ...extra.map(m => 'Module=' + m.name),
     'Name="VBAProject"', 'HelpContextID="0"', 'VersionCompatible32="393222000"', ...protection.filter(Boolean), '',
     '[Host Extender Info]', '&H00000001={3832D640-CF90-11CF-8E43-00A0C911005A};VBE;&H00000000', '',
     '[Workspace]', ...modules.map(m => m.name + '=0, 0, 0, 0, C'), '',
