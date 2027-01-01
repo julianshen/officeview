@@ -78,6 +78,11 @@ export function RangeHandles(props: RangeHandlesProps): ReactElement | null {
   useEffect(() => () => { const d = drag.current; if (d?.frame) cancelAnimationFrame(d.frame); drag.current = null }, [])
 
   const corners = rangeCorners(selection, projection)
+  // A selection cleared under the finger (Escape on a keyboard) ends the drag: its next frame would otherwise
+  // rebuild the range from where the drag began, and the handle that would end it is gone.
+  const none = !corners
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (none) stop() }, [none])
   if (!corners) return null
 
   /** Moves the dragged corner to the cell under the finger, in `window`. */

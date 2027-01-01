@@ -153,6 +153,22 @@ describe('<GridSemantics> range handles', () => {
     expect(rangeCorners(current(), small)).toEqual({ first: cell(0, 0), last: cell(3, 3) })
   })
 
+  it('a selection cleared during a drag at the edge stays cleared: the drag ends with it', async () => {
+    coarse(true)
+    const { handle, seen, selection, ui } = mount()
+    fireEvent.pointerDown(handle('last'), touch(320, 120))
+    fireEvent.pointerMove(handle('last'), touch(320, 398))
+    await new Promise(r => setTimeout(r, 100))
+    const grid = ui.container.querySelector('[role="grid"]') as HTMLElement
+    grid.focus()
+    fireEvent.keyDown(grid, { key: 'Escape' })
+    expect(rangeCorners(selection(), projection)).toBeNull()
+    const settled = seen.length
+    await new Promise(r => setTimeout(r, 200))
+    expect(seen.length).toBe(settled)
+    expect(rangeCorners(selection(), projection)).toBeNull()
+  })
+
   it('a whole-column selection has no handles', () => {
     coarse(true)
     const { ui } = mount(selectHeader(emptyGridSelection(), projection, 'column', 2))
