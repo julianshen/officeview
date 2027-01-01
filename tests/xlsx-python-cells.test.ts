@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
+import { evaluateWorkbookFormulas } from '../src/xlsx/formula/workbook'
 import { parsePythonFormula, PYTHON_CELLS_MAX, PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../src/xlsx/python'
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -32,11 +33,11 @@ const ROW = '<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><f
 describe('parsePythonFormula', () => {
   it('reads the script index, the return type and the references', () => {
     expect(parsePythonFormula('_xlfn._xlws.PY(0,0,A1:B1)')).toEqual({ script: 0, returns: 'value', args: ['A1:B1'] })
-    expect(parsePythonFormula('PY(12, 1)')).toEqual({ script: 12, returns: 'object', args: [] })
-    expect(parsePythonFormula('=_xlfn.PY(3,1,\'Q1, 2027\'!A1:B2,Orders[[#All],[Net, total]],SUM(A1,B1))')).toEqual({ script: 3, returns: 'object', args: ["'Q1, 2027'!A1:B2", 'Orders[[#All],[Net, total]]', 'SUM(A1,B1)'] })
+    expect(parsePythonFormula('_xlfn._xlws.PY(12, 1)')).toEqual({ script: 12, returns: 'object', args: [] })
+    expect(parsePythonFormula('=_xlfn._xlws.PY(3,1,\'Q1, 2027\'!A1:B2,Orders[[#All],[Net, total]],SUM(A1,B1))')).toEqual({ script: 3, returns: 'object', args: ["'Q1, 2027'!A1:B2", 'Orders[[#All],[Net, total]]', 'SUM(A1,B1)'] })
   })
   it('refuses anything that is not one well-formed PY call', () => {
-    for (const formula of ['SUM(A1)', 'PY(0)', 'PY(0,2)', 'PY(x,0)', 'PY(0,0', 'PY(0,0)+1', 'COPY(0,0)', "PY(0,0,'open", 'PY(-1,0)']) expect(parsePythonFormula(formula), formula).toBeUndefined()
+    for (const formula of ['SUM(A1)', 'PY(0,0)', 'py (2,0)', '_xlfn.PY(0,0)', ...['PY(0)', 'PY(0,2)', 'PY(x,0)', 'PY(0,0', 'PY(0,0)+1', "PY(0,0,'open", 'PY(-1,0)'].map(f => `_xlfn._xlws.${f}`), 'COPY(0,0)']) expect(parsePythonFormula(formula), formula).toBeUndefined()
   })
 })
 
@@ -60,7 +61,7 @@ describe('doc.python', () => {
     expect(doc.python!.bytes).toBeGreaterThan(0)
     expect(doc.sheets[0].rows[0].cells[2].value).toBe(3)
     // A Python cell with no saved result stays empty: the formula engine's #NAME? is not shown for it.
-    expect(doc.sheets[0].rows[0].cells[3]).toMatchObject({ value: null, hasCachedValue: false, valueIsError: false })
+    expect(doc.sheets[0].rows[0].cells[3]).toMatchObject({ value: '', valueIsError: false })
   })
 
   it('lists cells in calculation order: sheets in tab order, then row by row', async () => {
@@ -139,7 +140,7 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
     const cell = (ref: string) => doc.sheets[0].rows.flatMap(r => r.cells).find(c => c.ref === ref)!
     expect(cell('D3')).toMatchObject({ value: 'DataFrame', valueIsError: false })
     expect(cell('D5')).toMatchObject({ value: 'Image', valueIsError: false })
-    expect(cell('D7')).toMatchObject({ value: null, valueIsError: false })
+    expect(cell('D7')).toMatchObject({ value: '', valueIsError: false })
   })
 
   it('keeps the fallback value when a rich value part is missing', async () => {
@@ -154,6 +155,71 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
     const doc = await load()
     const d1 = doc.sheets[0].rows.flatMap(r => r.cells).find(c => c.ref === 'D1')!
     expect(d1.value).toBe(70)
+  })
+})
+
+describe('hostile workbooks', () => {
+  const FIXTURE = join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')
+  const RD = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata'
+  const variant = async (edit: (zip: JSZip) => Promise<void>) => {
+    const zip = await JSZip.loadAsync(readFileSync(FIXTURE))
+    await edit(zip)
+    return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })))
+  }
+  it('a rich value whose many keys all name itself is resolved in bounded time, and the loop ends at undefined', async () => {
+    const K = 200
+    const started = performance.now()
+    const doc = await variant(async zip => {
+      zip.file('xl/richData/rdrichvaluestructure.xml', `<rvStructures xmlns="${RD}"><s t="_x">${Array.from({ length: K }, (_, i) => `<k n="k${i}" t="r"/>`).join('')}</s></rvStructures>`)
+      zip.file('xl/richData/rdrichvalue.xml', `<rvData xmlns="${RD}"><rv s="0">${'<v>0</v>'.repeat(K)}</rv></rvData>`)
+      zip.file('xl/metadata.xml', (await zip.file('xl/metadata.xml')!.async('string')).replace(/<xlrd:rvb i="\d+"\/>/g, '<xlrd:rvb i="0"/>'))
+    })
+    expect(performance.now() - started).toBeLessThan(5000)
+    expect(doc.python!.cellCount).toBe(4)
+  })
+  it('a key named __proto__ stays an ordinary key and changes no prototype', async () => {
+    const doc = await variant(async zip => {
+      const structures = await zip.file('xl/richData/rdrichvaluestructure.xml')!.async('string')
+      expect(structures).toContain('<k n="preview" t="r"/>')
+      zip.file('xl/richData/rdrichvaluestructure.xml', structures.replace('<k n="preview" t="r"/>', '<k n="__proto__" t="r"/>'))
+    })
+    expect(({} as { type?: unknown }).type).toBeUndefined()
+    expect(doc.python!.cells.find(c => c.ref === 'D3')!.result).toMatchObject({ kind: 'object', typeName: 'DataFrame' })
+  })
+  it('a function that is only named PY is not Python: no report, and its cell keeps the engine\'s answer', async () => {
+    const doc = await open({ sheets: ['<row r="1"><c r="A1"><f>PY(1,1)</f></c><c r="B1"><f>py (2,0)</f></c></row>'] })
+    expect(doc.python).toBeUndefined()
+    expect(doc.sheets[0].rows[0].cells[0].value).toBe('#NAME?')
+  })
+  it('a Python cell past the list limit still shows its saved object', async () => {
+    const extra = PYTHON_CELLS_MAX + 2
+    const doc = await variant(async zip => {
+      const sheet = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
+      const filler = Array.from({ length: extra }, (_, i) => `<row r="${100 + i}"><c r="A${100 + i}"><f>_xlfn._xlws.PY(0,0)</f><v>1</v></c></row>`).join('')
+      const last = `<row r="${100 + extra}"><c r="A${100 + extra}" t="e" vm="1"><f>_xlfn._xlws.PY(1,1)</f><v>#VALUE!</v></c></row>`
+      expect(sheet).toContain('</sheetData>')
+      zip.file('xl/worksheets/sheet1.xml', sheet.replace('</sheetData>', `${filler}${last}</sheetData>`).replace(/<dimension[^>]*\/>/, ''))
+      zip.remove('xl/calcChain.xml')
+    })
+    expect(doc.python!.cells).toHaveLength(PYTHON_CELLS_MAX)
+    const cell = doc.sheets[0]!.rows.flatMap(r => r.cells).find(c => c.ref === `A${100 + extra}`)!
+    expect(cell).toMatchObject({ valueIsError: false })
+    expect(cell.value).not.toBe('#VALUE!')
+  })
+})
+
+describe('a later recalculation', () => {
+  it('does not write #NAME? over a Python cell: an unsaved one, an object, or a picture', async () => {
+    const synthetic = await open({ sheets: [ROW], python: part(scripts('1', '2')) })
+    evaluateWorkbookFormulas(synthetic)
+    expect(synthetic.sheets[0].rows[0].cells[3]).toMatchObject({ value: '', valueIsError: false })
+    expect(synthetic.sheets[0].rows[0].cells[2].value).toBe(3)
+    const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')))))
+    evaluateWorkbookFormulas(doc)
+    const cell = (ref: string) => doc.sheets[0]!.rows.flatMap(r => r.cells).find(c => c.ref === ref)!
+    expect(cell('D1').value).toBe(70)
+    expect(cell('D3')).toMatchObject({ value: 'DataFrame', valueIsError: false })
+    expect(cell('D7')).toMatchObject({ value: '', valueIsError: false })
   })
 })
 

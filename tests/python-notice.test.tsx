@@ -73,3 +73,14 @@ it('allowCopy={false} refuses copying code from the panel', async () => {
   expect(panel.style.userSelect).toBe('none')
   expect(fireEvent.copy(panel.querySelector('pre')!)).toBe(false)
 }, 30000)
+
+it('the panel lists a bounded number of cells and a bounded length of each script, however many share one long script', async () => {
+  const { default: PythonPanel, PANEL_CELLS, PANEL_CODE_CHARS } = await import('../src/components/PythonPanel')
+  const cells = Array.from({ length: PANEL_CELLS + 50 }, (_, i) => ({ sheet: 'A', ref: `A${i + 1}`, script: 0, returns: 'value' as const, args: [], hasSavedResult: true }))
+  const ui = render(<PythonPanel python={{ part: 'xl/python.xml', bytes: 10, scripts: ['x'.repeat(PANEL_CODE_CHARS * 3)], cells, cellCount: cells.length }} copy />)
+  fireEvent.click(ui.container.querySelector('button')!)
+  const listed = ui.container.querySelectorAll('[data-officeview-python-cell]')
+  expect(listed).toHaveLength(PANEL_CELLS)
+  expect(listed[0]!.querySelector('pre')!.textContent!.length).toBeLessThanOrEqual(PANEL_CODE_CHARS + 2)
+  expect(ui.container.querySelector('section')!.lastElementChild!.textContent).toContain('50')
+})

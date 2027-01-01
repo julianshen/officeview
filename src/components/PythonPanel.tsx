@@ -7,10 +7,12 @@ import type { RichArray, RichImage } from '../xlsx/richValues'
 const CODE = { maxHeight: '32vh', overflow: 'auto', fontFamily: 'monospace', whiteSpace: 'pre' } as const
 /** At most this many preview rows and columns are shown for one saved card. */
 const PREVIEW_ROWS = 20, PREVIEW_COLS = 12
+/** At most this many cells are listed, and this many characters of one piece of code shown: many cells may share one very long script. */
+export const PANEL_CELLS = 200, PANEL_CODE_CHARS = 20_000
 
 function Code({ text }: { text: string }): ReactElement {
   // Code is not in the viewer's language: no language tag, left to right.
-  return <pre tabIndex={0} lang="" dir="ltr" style={CODE}>{text}</pre>
+  return <pre tabIndex={0} lang="" dir="ltr" style={CODE}>{text.length > PANEL_CODE_CHARS ? `${text.slice(0, PANEL_CODE_CHARS)}\n…` : text}</pre>
 }
 
 function Preview({ table, label }: { table: RichArray; label: string }): ReactElement {
@@ -72,8 +74,8 @@ export default function PythonPanel({ python, copy }: { python: PythonInfo; copy
       <p>{t('python.notRun')}</p>
       {python.unread && <p role="status">{t('python.unread')}</p>}
       {start && <details><summary>{t(start.userModified ? 'python.startupChanged' : 'python.startup')}</summary><Code text={start.code} /></details>}
-      <ol style={{ paddingInlineStart: '1.5em' }}>{python.cells.map(cell => <Cell key={`${cell.sheet}!${cell.ref}`} cell={cell} code={python.unread ? undefined : python.scripts[cell.script]} />)}</ol>
-      {python.cellCount > python.cells.length && <p>{t('python.more', { count: python.cellCount - python.cells.length })}</p>}
+      <ol style={{ paddingInlineStart: '1.5em' }}>{python.cells.slice(0, PANEL_CELLS).map((cell, i) => <Cell key={i} cell={cell} code={python.unread ? undefined : python.scripts[cell.script]} />)}</ol>
+      {python.cellCount > Math.min(python.cells.length, PANEL_CELLS) && <p>{t('python.more', { count: python.cellCount - Math.min(python.cells.length, PANEL_CELLS) })}</p>}
     </section>}
   </div>
 }

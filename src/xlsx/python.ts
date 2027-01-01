@@ -8,7 +8,8 @@
  * the cells keep the results the file saved.
  */
 import type { OfficePackage } from '../core/zip'
-import { attrs, getChild, getChildren, textOf, xmlRoot, type XmlNode } from '../core/xml'
+import { PackageError } from '../core/package-error'
+import { attrs, getChild, getChildren, parseXml, textOf, xmlRoot, type XmlNode } from '../core/xml'
 import { decodeXlsxString } from './strings'
 import type { RichArray, RichImage, RichValue, RichValues } from './richValues'
 import type { XlsxCell, XlsxSheet } from './types'
@@ -82,7 +83,8 @@ export interface PythonInfo {
   cellCount: number
 }
 
-const PY_CALL = /^=?\s*(?:_xlfn\.)?(?:_xlws\.)?PY\s*\(/i
+// Excel always writes the whole prefix. A bare `PY(` is some other function of that name, not Python.
+const PY_CALL = /^=?\s*_xlfn\._xlws\.PY\s*\(/i
 
 /** Splits a call's argument text on its top-level commas. Quoted sheet names, strings, brackets and nested calls stay whole. */
 function splitArguments(text: string): string[] | undefined {
@@ -169,6 +171,12 @@ export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> 
   return out
 }
 
+/** What the Python reader needs of a package. */
+export type PythonPackage = Pick<OfficePackage, 'has' | 'declaredSize' | 'boundedText'> & Partial<Pick<OfficePackage, 'bytes'>>
+
+/** A loaded picture that sits inside a cell, with the cell it belongs to. `readPython` fills a list of these when given one. */
+export interface PythonCellPicture { sheet: XlsxSheet; cell: XlsxCell; part: string; data: Uint8Array; mime: string; /** What the cell held before it was emptied for the picture. */ fallback: Pick<XlsxCell, 'value' | 'valueIsError'> }
+
 /**
  * Reports the workbook's Python cells, or undefined when it has none: no
  * Python relationship and no `PY` formula. `pythonPath` is the part the
@@ -179,9 +187,9 @@ export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> 
  * `metadataPath` and the workbook's relationships, and is called only when a
  * Python cell has one.
  */
-export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'> & Partial<Pick<OfficePackage, 'bytes'>>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: (pkg: never, metadataPath: string | undefined, rels: ReadonlyMap<string, string>) => Promise<RichValues | undefined>, metadataPath?: string, rels: ReadonlyMap<string, string> = new Map()): Promise<PythonInfo | undefined> {
+export async function readPython(pkg: PythonPackage, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: (pkg: PythonPackage, metadataPath: string | undefined, rels: ReadonlyMap<string, string>) => Promise<RichValues | undefined>, metadataPath?: string, rels: ReadonlyMap<string, string> = new Map(), pictures?: PythonCellPicture[]): Promise<PythonInfo | undefined> {
   const cells: PythonCell[] = []
-  const rich: Array<[PythonCell, XlsxCell]> = []
+  const rich: Array<[PythonCell, XlsxCell, XlsxSheet]> = []
   let cellCount = 0
   for (const sheet of sheets) for (const row of sheet.rows) for (const cell of row.cells) {
     if (cell.formula === undefined || !PY_CALL.test(cell.formula)) continue
@@ -189,11 +197,13 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
     if (!call) continue
     cellCount++
     const saved = !unsaved.has(cell) && cell.hasCachedValue === true
-    if (unsaved.has(cell)) { cell.value = null; cell.hasCachedValue = false; cell.valueIsError = false }
-    if (cells.length >= PYTHON_CELLS_MAX) continue
+    // An empty text, kept as the cell's cache: a later recalculation keeps a cached value for a formula it cannot
+    // compute, and would write `#NAME?` over a cell left with none.
+    if (unsaved.has(cell)) { cell.value = ''; cell.hasCachedValue = true; cell.valueIsError = false }
+    // The limit is on the list only. A cell past it still shows its saved object or picture.
     const entry: PythonCell = { sheet: sheet.name, ref: cell.ref, ...call, hasSavedResult: saved }
-    cells.push(entry)
-    if (saved && cell.valueMeta !== undefined) rich.push([entry, cell])
+    if (cells.length < PYTHON_CELLS_MAX) cells.push(entry)
+    if (saved && cell.valueMeta !== undefined) rich.push([entry, cell, sheet])
   }
   if (pythonPath === undefined && cellCount === 0) return undefined
   const info: PythonInfo = { part: pythonPath ?? '', bytes: (pythonPath !== undefined && pkg.declaredSize(pythonPath)) || 0, scripts: [], cells, cellCount }
@@ -201,8 +211,11 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
   else if (info.bytes > PYTHON_PART_MAX_BYTES) info.unread = 'too-large'
   else {
     let root: XmlNode | undefined
-    try { root = pythonRoot(await pkg.xml(pythonPath)) } catch { root = undefined }
-    if (!root) info.unread = 'invalid'
+    // Bounded by what the part really inflates to, not by the size it declares.
+    let tooLarge = false
+    try { const text = await pkg.boundedText(pythonPath, PYTHON_PART_MAX_BYTES); root = text === undefined ? undefined : pythonRoot(parseXml(text)) }
+    catch (error) { root = undefined; tooLarge = error instanceof PackageError && error.code === 'resource-limit' }
+    if (!root) info.unread = tooLarge ? 'too-large' : 'invalid'
     else {
       const environment = getChild(root, 'environmentDefinition')
       const id = attrs(environment).id
@@ -216,20 +229,20 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
   // A Python object or a picture is saved as a rich value behind the cell's `vm`; the cell's own value is only a
   // fallback error. The cell shows what Excel shows: the object's display text, or nothing under a picture.
   let loaded = 0
-  const values = rich.length && openRich ? await openRich(pkg as never, metadataPath, rels).catch(() => undefined) : undefined
-  if (values) for (const [entry, cell] of rich) {
+  const values = rich.length && openRich ? await openRich(pkg, metadataPath, rels).catch(() => undefined) : undefined
+  if (values) for (const [entry, cell, sheet] of rich) {
     const result = pythonResult(values.forCell(cell.valueMeta!))
     if (!result) continue
     entry.result = result
-    cell.value = result.kind === 'object' ? result.display : null
-    cell.valueIsError = false
+    // An object shows its display text. A picture's cell keeps its saved fallback until the picture is loaded.
+    if (result.kind === 'object') { cell.value = result.display; cell.valueIsError = false }
     // The picture's bytes, for the code panel: sniffed, never trusted by name, and bounded one by one and in all.
     const image = result.image
     const size = image ? pkg.declaredSize(image.part) ?? 0 : 0
     if (!image || !pkg.bytes || size <= 0 || size > PYTHON_IMAGE_MAX_BYTES || loaded + size > PYTHON_IMAGES_MAX_BYTES) continue
     const bytes = await pkg.bytes(image.part, PYTHON_IMAGE_MAX_BYTES).catch(() => undefined)
     const mime = bytes && sniff(bytes)
-    if (bytes && mime) { image.data = bytes; image.mime = mime; loaded += bytes.length }
+    if (bytes && mime) { image.data = bytes; image.mime = mime; loaded += bytes.length; if (result.kind === 'image') { const fallback = { value: cell.value, valueIsError: cell.valueIsError }; cell.value = ''; cell.valueIsError = false; pictures?.push({ sheet, cell, part: image.part, data: bytes, mime, fallback }) } }
   }
   return info
 }

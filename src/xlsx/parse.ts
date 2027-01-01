@@ -29,7 +29,7 @@ import { computeDocumentClockTaint, evaluateWorkbookFormulas, markSavedValuesOnl
 import { recordDocumentLoadClock } from './formula/loadClock'
 import { initializeSavedSpills } from './formula/saved-spills'
 import { dynamicMetadataIndices } from './metadata'
-import { PYTHON_RELATIONSHIP, readPython, unsavedPythonCells } from './python'
+import { PYTHON_RELATIONSHIP, readPython, unsavedPythonCells, type PythonCellPicture } from './python'
 import { openRichValues } from './richValues'
 import { decodeXlsxString } from './strings'
 import { resolveSheetColor, type SheetColorContext } from './sheetColors'
@@ -610,15 +610,16 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   const workbookRelTypes = new Map<string, string>()
   for (const [id, type] of relTypes) { const target = relMap.get(id); if (target !== undefined) workbookRelTypes.set(type, resolvePartTarget('xl/workbook.xml', target)) }
   // The rich values are opened by a module-level function: a closure here would pin `pkg` in this scope's context.
-  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, openRichValues, metadataPath, workbookRelTypes)
+  const cellPictures: PythonCellPicture[] = []
+  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, openRichValues, metadataPath, workbookRelTypes, cellPictures)
   if (python) {
     doc.python = python
     // A plot saved as a picture inside its cell is drawn there, like any worksheet picture.
     let placed = false
-    for (const cell of python.cells) {
-      const image = cell.result?.kind === 'image' ? cell.result.image : undefined
-      const sheet = image?.data && image.mime ? sheets.find(candidate => candidate.name === cell.sheet) : undefined
-      if (sheet) { const [row, col] = parseRef(cell.ref); placed = placeCellPicture(sheet, row, col, cell.ref, { part: image!.part, data: image!.data!, mime: image!.mime! }) || placed }
+    for (const picture of cellPictures) {
+      if (placeCellPicture(picture.sheet, picture.cell.row, picture.cell.col, picture.cell.ref, picture)) placed = true
+      // A picture that could not be placed leaves the cell with what the file saved under it, not with nothing.
+      else Object.assign(picture.cell, picture.fallback)
     }
     // The pictures are indexed for decoding once more, now that these are among them.
     if (placed) doc.images = collectXlsxImages(sheets)

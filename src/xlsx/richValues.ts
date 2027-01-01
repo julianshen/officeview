@@ -11,19 +11,26 @@
  * every step is bounded, and a broken link yields undefined, never a guess.
  */
 import type { OfficePackage } from '../core/zip'
-import { attrs, getChild, getChildren, textOf, type XmlNode } from '../core/xml'
+import { attrs, getChild, getChildren, parseXml, textOf, type XmlNode } from '../core/xml'
 import { resolvePartTarget } from '../drawing/parts'
 import { decodeXlsxString } from './strings'
 
-type Pkg = Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'>
+/** What the rich value reader needs of a package. */
+export type RichValuePackage = Pick<OfficePackage, 'has' | 'boundedText'>
+type Pkg = RichValuePackage
 
 const RICH_VALUE_EXT = '{3e2802c4-a4d2-4d8b-9148-e3be6c30e623}'
-/** A rich data part is read only up to this declared size. */
+/** A rich data part is read only while it inflates to at most this many bytes. */
 export const RICH_PART_MAX_BYTES = 16 * 1024 * 1024
 /** At most this many cells of an array preview are kept. */
 export const RICH_ARRAY_MAX_CELLS = 10_000
 /** References between rich values are followed at most this deep. */
 const MAX_DEPTH = 4
+/**
+ * The work one workbook's rich values may cost: one unit per value or key read and per array cell kept. Past it
+ * nothing more is resolved, so a file whose values name each other many times over cannot hold the parse.
+ */
+export const RICH_WORK_MAX = 2_000_000
 
 export type RichScalar = string | number | boolean | null
 export interface RichArray { rows: number; cols: number; /** Row by row; cut at `RICH_ARRAY_MAX_CELLS`. */ values: RichScalar[]; truncated?: true }
@@ -49,8 +56,9 @@ export interface RichValues {
 const index = (text: string | undefined): number | undefined => text !== undefined && /^\d{1,9}$/.test(text) ? Number(text) : undefined
 
 async function part(pkg: Pkg, path: string | undefined): Promise<XmlNode | undefined> {
-  if (!path || !pkg.has(path) || (pkg.declaredSize(path) ?? 0) > RICH_PART_MAX_BYTES) return undefined
-  try { return await pkg.xml(path) } catch { return undefined }
+  if (!path || !pkg.has(path)) return undefined
+  // Bounded by what the part really inflates to: a declared size is only a claim.
+  try { const text = await pkg.boundedText(path, RICH_PART_MAX_BYTES); return text === undefined ? undefined : parseXml(text) } catch { return undefined }
 }
 
 /** `vm` (1-based) -> rich value index, from the workbook's cell metadata part. */
@@ -124,22 +132,36 @@ export async function openRichValues(pkg: Pkg, metadataPath: string | undefined,
       images.push(target !== undefined && pkg.has(target) ? target : undefined)
     }
   }
+  let work = 0
   const array = (i: number | undefined): RichArray | undefined => {
     const node = i === undefined ? undefined : arrays[i]
-    if (!node) return undefined
+    if (!node || work > RICH_WORK_MAX) return undefined
     const all = getChildren(node, 'v')
     const rows = index(attrs(node).r) ?? 0, cols = index(attrs(node).c) ?? 1
     if (rows * cols !== all.length) return undefined
     const kept = all.slice(0, RICH_ARRAY_MAX_CELLS).map(v => scalar(textOf(v), attrs(v).t ?? ''))
+    work += kept.length + 1
     return { rows, cols, values: kept, ...(all.length > kept.length ? { truncated: true as const } : {}) }
   }
+  // A value is resolved once and reused. A value that names itself, directly or through others, resolves to
+  // undefined at that link. A value cut short by the depth limit is not remembered, since it may be whole from higher up.
+  const done = new Map<number, RichValue | undefined>(), active = new Set<number>()
+  let cut = false
   const resolve = (i: number | undefined, depth: number): RichValue | undefined => {
-    const node = i === undefined ? undefined : values[i]
+    if (i === undefined) return undefined
+    if (done.has(i)) return done.get(i)
+    if (depth > MAX_DEPTH) { cut = true; return undefined }
+    const node = values[i]
     const structure = node && structures[index(attrs(node).s) ?? -1]
-    if (!node || !structure || depth > MAX_DEPTH) return undefined
+    if (!node || !structure || active.has(i) || work > RICH_WORK_MAX) return undefined
     const raw = getChildren(node, 'v').map(v => textOf(v))
     if (raw.length !== structure.keys.length) return undefined
-    const fields: RichValue['fields'] = {}
+    work += raw.length + 1
+    active.add(i)
+    const outerCut = cut
+    cut = false
+    // No prototype: a key is a name from the file, and `__proto__` must stay an ordinary key.
+    const fields: RichValue['fields'] = Object.create(null)
     structure.keys.forEach(({ name, kind }, k) => {
       if (kind === 'r') fields[name] = resolve(index(raw[k]), depth + 1)
       else if (kind === 'a') fields[name] = array(index(raw[k]))
@@ -151,7 +173,11 @@ export async function openRichValues(pkg: Pkg, metadataPath: string | undefined,
       const target = images[typeof fields['_rvRel:LocalImageIdentifier'] === 'number' ? fields['_rvRel:LocalImageIdentifier'] as number : -1]
       if (target) fields.image = { part: target, ...(typeof fields.Text === 'string' && fields.Text ? { text: fields.Text } : {}) }
     }
-    return { type: structure.type, fields }
+    active.delete(i)
+    const value: RichValue = { type: structure.type, fields }
+    if (!cut && work <= RICH_WORK_MAX) done.set(i, value)
+    cut = cut || outerCut
+    return value
   }
-  return { forCell: vm => resolve(byCell.get(vm), 0) }
+  return { forCell: vm => { cut = false; return resolve(byCell.get(vm), 0) } }
 }
