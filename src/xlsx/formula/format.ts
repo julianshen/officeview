@@ -707,7 +707,8 @@ export function generalNumberText(value: number, semantics: ResolvedSemantics): 
   let text: string
   // A small value keeps plain notation when it fits exactly (0.00001); otherwise, and below 1E-09, General writes an exponent.
   const plainSmall = magnitude >= 1e-9 && Number(value.toFixed(9)) === Number(value.toPrecision(15))
-  if (magnitude !== 0 && (magnitude >= 1e11 || (magnitude < 1e-4 && !plainSmall))) {
+  // Eleven whole digits is the limit, also for a value that only reaches twelve by rounding (99999999999.9).
+  if (magnitude !== 0 && (Math.round(magnitude) >= 1e11 || (magnitude < 1e-4 && !plainSmall))) {
     const [mantissa, exponent] = value.toExponential(5).split('e')
     const power = Number(exponent)
     text = `${String(Number(mantissa))}E${power < 0 ? '-' : '+'}${String(Math.abs(power)).padStart(2, '0')}`
