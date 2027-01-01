@@ -136,7 +136,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "@vitest/coverage-v8": "^5.1.2",
     "canvas": "^3.2.5",
-    "jsdom": "^29.0.1",
+    "jsdom": "^31.3.0",
     "postcss": "^8.5.35",
     "postcss-selector-parser": "^7.2.1",
     "react": "^19.3.1",
