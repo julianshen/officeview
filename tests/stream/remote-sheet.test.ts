@@ -442,10 +442,12 @@ describe('sheet request deadlines (fix round 1)', () => {
 
 /** Stage 4b Task 12 (P1, F1): the HELLO each `streamSheets` value sends. */
 describe('4b default HELLO (P1, F1)', () => {
-  async function helloOf(o: { streamSheets?: 'tiles' | 'units'; streamImages?: 'png' }) {
+  /** A paint backend that decodes what it is given (so the lossless WebP probe passes), or refuses it. */
+  const decoding = (ok: boolean) => ({ decodeImage: async () => { if (!ok) throw new Error('unsupported'); return {} } }) as never
+  async function helloOf(o: { streamSheets?: 'tiles' | 'units'; streamImages?: 'png' }, decodesWebp = true) {
     const socks: FakeSocket[] = []
     const client = () => { const s = new FakeSocket(); socks.push(s); return s as never }
-    const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, faces: async () => [], ...o })
+    const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, faces: async () => [], backend: decoding(decodesWebp), ...o })
     void p.catch(() => {})
     await settle(); socks[0]!.open(); await settle()
     const hello = socks[0]!.of('hello')[0]!
@@ -457,6 +459,11 @@ describe('4b default HELLO (P1, F1)', () => {
   it('openRemoteDocument sends sheet-view@1 and raster-webp@1 by default', async () => {
     expect((await helloOf({})).features).toEqual(['sheet-view@1', 'raster-webp@1'])
     expect((await helloOf({ streamImages: 'png' })).features).toEqual(['sheet-view@1'])
+  })
+
+  it('a backend that cannot decode lossless WebP does not ask for it', async () => {
+    expect((await helloOf({}, false)).features).toEqual(['sheet-view@1'])
+    expect(Object.keys(await helloOf({ streamSheets: 'units' }, false)).sort()).toEqual(['client', 'recVersions', 'reqId', 'type'])
   })
 
   it('explicit tiles sends sheet-tiles@1 in place of sheet-view@1', async () => {

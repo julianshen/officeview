@@ -2257,7 +2257,6 @@ export function createStreamServer(o: StreamServerOptions) {
     const entry = key === undefined ? undefined : renderCache.get(key)
     if (key === undefined || !entry || !('png' in entry) || entry.png !== png) return
     if (renderCache.put(key, entry, renderCache.bytesOf(key) + webp.length)) webpOf.set(png, webp)
-    else renderCache.delete(key)
   }
   /** A canonical raster as lossless WebP for a `raster-webp@1` session without the forensic mark: the pool's
    * transcode under the session's scratch lease, as `markUnit` runs its encode. */
@@ -2268,6 +2267,9 @@ export function createStreamServer(o: StreamServerOptions) {
     try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
     try {
       const out = await o.pool.transcode(sid, { png: unit.png, w: unit.w, h: unit.h }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
+      // The fast setting can lose to PNG on noisy content (measured: 2× on 5 % isolated noise). The browser takes
+      // either form, so the session is sent the smaller one and is never refused a raster that fits as PNG.
+      if (out.length >= unit.png.length) { webpOf.set(unit.png, unit.png); return unit.png }
       keepWebp(unit.png, out)
       return out
     } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
