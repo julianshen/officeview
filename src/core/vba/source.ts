@@ -1,6 +1,6 @@
 import { check, compound, VbaError } from './compound'
 import { decompress } from './compression'
-import { macChineseTraditional } from './macChineseTraditional'
+import { macDecoder } from './macCodePages'
 
 export interface VbaModule {
   name: string
@@ -47,7 +47,8 @@ function unlocked(project: Uint8Array) {
 
 type Decoder = { decode(bytes: Uint8Array): string }
 function decoder(cp: number): Decoder {
-  if (cp === 10002) return macChineseTraditional()
+  const mac = macDecoder(cp)
+  if (mac) return mac
   const labels: Record<number, string> = { 932: 'shift_jis', 936: 'gbk', 949: 'euc-kr', 950: 'big5', 65001: 'utf-8', 10000: 'macintosh', 874: 'windows-874' }
   const label = cp >= 1250 && cp <= 1258 ? 'windows-' + cp : labels[cp]
   check(label, 'encoding')
