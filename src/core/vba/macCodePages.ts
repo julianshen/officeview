@@ -23,33 +23,34 @@ export function macDecoder(cp: number) {
     }
     return -1
   }
-  const ascii = new TextDecoder()
   return {
     decode(bytes: Uint8Array) {
-      let text = '', i = 0
+      let text = '', run = 0, i = 0
+      // Printable ASCII and trusted pairs wait in bytes[run, i) and are decoded together.
+      const flush = (next: string) => {
+        if (i > run) try { text += base.decode(bytes.subarray(run, i)) } catch { check(false) }
+        text += next
+      }
       while (i < bytes.length) {
-        const start = i, lead = bytes[i]
+        const lead = bytes[i]
         const single = page.single[lead]
-        if (single !== undefined) { text += single; i++; continue }
+        if (single !== undefined) { flush(single); run = ++i; continue }
         if (lead < 0x80) {
-          // The platform decoders disagree about control bytes, so ASCII never reaches them.
-          while (bytes[i] < 0x80 && page.single[bytes[i]] === undefined) i++
-          text += ascii.decode(bytes.subarray(start, i))
-          continue
-        }
-        if (trusted.has(lead)) {
-          while (trusted.has(bytes[i])) { check(cell(bytes[i], bytes[i + 1]) >= 0); i += 2 }
-          try { text += base.decode(bytes.subarray(start, i)) } catch { check(false) }
+          // The platform decoders disagree about some control bytes, such as 1A, so those never reach them.
+          if ((lead >= 0x20 && lead < 0x7f) || lead === 9 || lead === 10 || lead === 13) i++
+          else { flush(String.fromCharCode(lead)); run = ++i }
           continue
         }
         const index = cell(lead, bytes[i + 1])
         check(index >= 0)
+        if (trusted.has(lead)) { i += 2; continue }
         let row = rows.get(lead)
         if (!row) rows.set(lead, row = (page.rows[lead] ?? '').split(','))
         check(row[index])
-        text += row[index]
-        i += 2
+        flush(row[index])
+        run = i += 2
       }
+      flush('')
       return text
     },
   }
