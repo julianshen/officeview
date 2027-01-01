@@ -41,13 +41,25 @@ function embedMark(input: MarkRasterInput): { w: number; h: number; rgba: Uint8C
 
 /**
  * `markRaster` for a session that takes lossless WebP (`raster-webp@1`): the same marked pixels, encoded as WebP.
- * The result's `png` field then holds WebP bytes. An unmarked result is the canonical page transcoded, so such a
- * session never receives a PNG.
+ * The result's `png` field then holds WebP bytes. An unmarked result is the canonical page transcoded.
+ *
+ * The fast WebP setting can lose to PNG on noisy content (measured: 2× on 5 % isolated noise), and a page must not
+ * be refused at its frame cap as WebP when it fits as PNG. So a WebP larger than the canonical PNG (which a page's
+ * marked WebP normally undercuts) is checked against the PNG of the same pixels, and the smaller one is returned.
+ * The browser takes either form.
  */
 export async function markRasterWebp(input: MarkRasterInput): Promise<MarkRasterResult> {
   const m = embedMark(input)
-  if ('unmarked' in m) return { unmarked: m.unmarked, png: await encodeWebpLossless(input.w, input.h, m.rgba ?? sized(input).rgba) }
-  return { png: await encodeWebpLossless(m.w, m.h, m.rgba), carriers: m.carriers, masked: m.masked, pedestalCells: m.pedestalCells }
+  if ('unmarked' in m) {
+    const webp = await encodeWebpLossless(input.w, input.h, m.rgba ?? sized(input).rgba)
+    return { unmarked: m.unmarked, png: webp.length < input.png.length ? webp : input.png }
+  }
+  let out = await encodeWebpLossless(m.w, m.h, m.rgba)
+  if (out.length > input.png.length) {
+    const png = encodePng(m.w, m.h, m.rgba)
+    if (png.length < out.length) out = png
+  }
+  return { png: out, carriers: m.carriers, masked: m.masked, pedestalCells: m.pedestalCells }
 }
 
 /** A canonical PNG as lossless WebP, pixel for pixel (a `raster-webp@1` session without the forensic mark). */

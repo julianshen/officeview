@@ -877,8 +877,9 @@ sections). Validation: `docs/validation/streaming-s4a.md`, `streaming-s4b.md`,
 
 A browser that lists `raster-webp@1` in its HELLO `features` gets its page images (`UNIT_RASTER`) and sheet tiles
 (`XLSX_TILE`) as lossless WebP. Every other session gets PNG, as before. Print pages, notes images and show-plan
-layers are PNG in every session. A session without the Layer-1 mark is sent the PNG when the WebP would not be
-smaller (noisy content at the fast setting); the browser accepts either form. The viewer asks for the feature only
+layers are PNG in every session. A session is sent the PNG of the same pixels when the WebP would be larger
+(noisy content at the fast setting), so no page is refused at its frame cap that fits as PNG; the browser accepts
+either form. The viewer asks for the feature only
 after it has decoded a one-pixel lossless WebP.
 
 **Memory.** The encoder's working memory in a worker's WebAssembly heap is about five times the image's RGBA

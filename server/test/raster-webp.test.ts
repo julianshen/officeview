@@ -90,6 +90,21 @@ describe('the encoder', () => {
   })
 })
 
+test('a marked page whose WebP would be larger is returned as the marked PNG', async () => {
+  // Isolated noisy pixels: the fast WebP setting does worse than PNG here.
+  const w = 512, h = 512, rgba = new Uint8Array(w * h * 4).fill(255)
+  let x = 7
+  for (let i = 0; i < w * h; i++) { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; if ((x >>> 16) % 20 === 0) { rgba[i * 4] = x & 255; rgba[i * 4 + 1] = (x >>> 8) & 255; rgba[i * 4 + 2] = (x >>> 24) & 255 } }
+  const png = encodePng(w, h, rgba), kBasis = new Uint8Array(32).fill(3), code = new Int8Array(512).fill(1)
+  const asPng = markRaster({ png, w, h, kBasis, code }), out = await markRasterWebp({ png, w, h, kBasis, code })
+  const webp = await encodeWebpLossless(w, h, decodePng(asPng.png).rgba)
+  console.log(`noisy 512²: marked PNG ${asPng.png.length}, marked WebP ${webp.length}`)
+  expect(webp.length).toBeGreaterThan(asPng.png.length)
+  expect(out.png.length).toBe(asPng.png.length)
+  expect(rasterMime(out.png)).toBe('image/png')
+  expect(Buffer.from(decodePng(out.png).rgba).equals(Buffer.from(decodePng(asPng.png).rgba))).toBe(true)
+})
+
 describe('a session that asks for WebP', () => {
   const unitOf = async (url: string, features?: string[]) => {
     const c = new Client(url)
