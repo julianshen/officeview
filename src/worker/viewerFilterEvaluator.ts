@@ -19,7 +19,7 @@ import { cellDisplayText } from '../xlsx/render'
 import type { XlsxSheet } from '../xlsx/types'
 import type { FilterEvaluation, FilterEvaluator } from './viewerSession'
 import { semanticsFor } from '../xlsx/view/semanticsFor'
-import { DisplayTextLaneCache, needsDisplayText } from './displayTextLane'
+import { DisplayTextLaneCache, displayDemand } from './displayTextLane'
 import { CHECK_WORK_UNITS, CooperativeSlice } from '../xlsx/view/scheduler'
 import type { FormatAllocation } from '../xlsx/formula/format'
 
@@ -127,13 +127,14 @@ export function createWorkerFilterEvaluator(keysFor: (stamp: SourceStamp) => Rea
         const match = rule.kind === 'values'
           ? (await compileValuesMembership(rule, identity, shippedRuns(keysFor(stamp)), { signal })).matches
           : new FilterEngine(context).compileRule(rule, classification, { signal })
-        const lease = needsDisplayText(rule, classification)
-          ? await lanes.lease({ ...stamp, styleOwner, col, r0, r1 }, sink => pages(store, stamp, col, r0, r1, signal, async (page, first) => {
+        const demand = displayDemand(rule, classification)
+        const lease = demand.fill
+          ? await lanes.lease({ ...stamp, styleOwner, col, r0, r1, ...(demand.only ? { only: demand.only } : {}) }, sink => pages(store, stamp, col, r0, r1, signal, async (page, first) => {
             for (let i = 0; i < page.count; i++) {
               if (signal.aborted) throw new ValueIndexError('cancelled', 'Filter cancelled')
               sink.format(allocation => {
                 const text = display(page, i, allocation)
-                if (text !== undefined) sink.add(first + i - r0, text)
+                if (text !== undefined && demand.keeps(text)) sink.add(first + i - r0, text)
               })
               if (++units % CHECK_WORK_UNITS === 0) live()
               if (slice.due(1)) { await slice.pause('filter'); live() }

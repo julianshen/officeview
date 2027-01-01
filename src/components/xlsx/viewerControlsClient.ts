@@ -15,7 +15,7 @@ import { MainMemoryLedger, estimatePayloadBytes } from '../../xlsx/view/mainLedg
 import type { RangeDetection, RangeDetectionRequest, SeeThroughLines } from '../../xlsx/view/rangeDetection'
 import { awaitAbortable } from '../../worker/viewerAbort'
 import { DocumentSession, type OperationOutcome, type WorkbookSource, sameStamp } from '../../worker/viewerSession'
-import { DisplayTextLaneCache, needsDisplayText } from '../../worker/displayTextLane'
+import { DisplayTextLaneCache, displayDemand } from '../../worker/displayTextLane'
 import { createControlsClient, type ControlSnapshot, type ControlsClient, type StagedControl, type ControlProgress, sameControlOwner } from './controlsClient'
 
 /** onUsage observes usage; pass a ledger as the third factory argument for accounting.
@@ -352,11 +352,12 @@ export async function viewerControls(options: ViewerControlsOptions, signal: Abo
           const match = membership?.matches ?? new FilterEngine(filterContext).compileRule(rule, domain.classification, { signal: request })
           let lease
           try {
-            lease = needsDisplayText(rule, domain.classification)
-              ? await lanes.lease({ docId: owner.docId, sheetId: owner.sheetId, valueGen: owner.valueGen, styleOwner, col, r0, r1 }, sink => pages(owner, filter.range, col, request, async (page, first) => {
+            const demand = displayDemand(rule, domain.classification)
+            lease = demand.fill
+              ? await lanes.lease({ docId: owner.docId, sheetId: owner.sheetId, valueGen: owner.valueGen, styleOwner, col, r0, r1, ...(demand.only ? { only: demand.only } : {}) }, sink => pages(owner, filter.range, col, request, async (page, first) => {
                 for (let i = 0; i < page.count; i++) {
                   request.throwIfAborted()
-                  display(page, i, text => sink.add(first + i - r0, text))
+                  display(page, i, text => { if (demand.keeps(text)) sink.add(first + i - r0, text) })
                   if (++units % CHECK_WORK_UNITS === 0) current(owner, request)
                   if (cooperate?.due(1)) { await cooperate.pause('filter'); current(owner, request) }
                 }

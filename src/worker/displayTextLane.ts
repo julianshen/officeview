@@ -29,7 +29,7 @@
  * never evicted for room.
  */
 import type { ColumnRule } from '../xlsx/view/contracts'
-import type { ColumnClassification } from '../xlsx/view/filter'
+import { shownNumberText, type ColumnClassification } from '../xlsx/view/filter'
 import { ValueIndexError } from '../xlsx/view/valueRuns'
 import { PREPARED_BUDGETS, PREPARED_COLUMN_OVERHEAD, PREPARED_STRING_OVERHEAD } from './viewerSession'
 import type { FormatAllocation } from '../xlsx/formula/format'
@@ -38,7 +38,9 @@ import { withFormatWorkspace, type FormatBudget } from '../xlsx/view/formatWorks
 /** Bytes per body row: the Uint32 dictionary id (0 = no display text). */
 export const DISPLAY_LANE_SLOT_BYTES = 4
 
-export interface DisplayLaneKey { docId: string; sheetId: string; valueGen: number; styleOwner: object; col: number; r0: number; r1: number }
+/** `only`: a lane that keeps a cell's text only when it is one of these, from
+ * `shownNumberTexts`. Such a lane costs its row slots and those few strings. */
+export interface DisplayLaneKey { docId: string; sheetId: string; valueGen: number; styleOwner: object; col: number; r0: number; r1: number; only?: readonly string[] }
 /** Formatted text by body offset (row - r0); undefined for text/blank/error cells. */
 export interface DisplayTextLane { readonly bytes: number; text(offset: number): string | undefined }
 export interface DisplayLaneSink {
@@ -78,6 +80,26 @@ export function needsDisplayText(rule: ColumnRule, classification: ColumnClassif
 }
 function readsText(rule: ColumnRule): boolean {
   return rule.kind === 'text' || (rule.kind === 'compound' && (readsText(rule.first) || readsText(rule.second)))
+}
+
+/** The display texts an Equals or Does Not Equal number condition looks for
+ * among the number cells of a number or text/mixed column, sorted; empty when
+ * the rule has no such condition. A date column shows dates, never the number.
+ * The caller fills a lane with `only` these texts, trimmed, unless
+ * `needsDisplayText` already asks for the whole lane. */
+export function shownNumberTexts(rule: ColumnRule, classification: ColumnClassification): string[] {
+  if (classification.kind !== 'number' && classification.kind !== 'text') return []
+  const texts = new Set<string>()
+  for (const part of rule.kind === 'compound' ? [rule.first, rule.second] : [rule])
+    if (part.kind === 'number' && (part.op === 'eq' || part.op === 'neq') && Number.isFinite(part.first)) texts.add(shownNumberText(part.first))
+  return [...texts].sort()
+}
+/** The lane a rule reads: `fill` says whether to build one, and `keeps` which
+ * formatted texts go into it. */
+export function displayDemand(rule: ColumnRule, classification: ColumnClassification): { fill: boolean; only?: readonly string[]; keeps(text: string): boolean } {
+  if (needsDisplayText(rule, classification)) return { fill: true, keeps: () => true }
+  const only = shownNumberTexts(rule, classification)
+  return only.length ? { fill: true, only, keeps: text => only.includes(text.trim()) } : { fill: false, keeps: () => false }
 }
 
 interface Entry {
@@ -267,6 +289,6 @@ export class DisplayTextLaneCache {
   private keyOf(key: DisplayLaneKey): string {
     let style = this.styleIds.get(key.styleOwner)
     if (style === undefined) { style = this.nextStyleId++; this.styleIds.set(key.styleOwner, style) }
-    return JSON.stringify([key.docId, key.sheetId, key.valueGen, style, key.col, key.r0, key.r1])
+    return JSON.stringify([key.docId, key.sheetId, key.valueGen, style, key.col, key.r0, key.r1, ...(key.only ? [key.only] : [])])
   }
 }

@@ -3,6 +3,7 @@ import { lowerDateCondition, matchesDateInterval, type DateContext } from './dat
 import { validateCoordinate, validateSourceRect } from './coordinates'
 import { FilterDiagnostic, TextFilterMatcher, WorkBudget, type FilterLimits } from './textFilter'
 import { projectVisibility, normalizeFilter } from './visibility'
+import { comparisonNumber } from '../../core/worksheetMath'
 
 export { FilterDiagnostic, WorkBudget } from './textFilter'
 export { canonicalSearchKey } from './canonicalText'
@@ -24,6 +25,9 @@ export interface FilterContext extends DateContext {
    * class. Absent, each evaluation canonicalizes the raw text. */
   searchKeyOf?: (text: string, locale: string) => string
 }
+/** The text a number cell shows when it shows `value` plainly. An Equals or
+ * Does Not Equal number condition compares it with the cell's display text. */
+export function shownNumberText(value: number): string { return String(value === 0 ? 0 : value) }
 export type CompiledRule = (value: PreparedValue, limits?: FilterLimits) => boolean
 function resolved(value: PreparedValue): void {
   if (value.kind === 'unknown' || value.kind === 'unavailable') throw new FilterDiagnostic('incomplete', 'Filter incomplete: authoritative value is unresolved')
@@ -135,19 +139,25 @@ export class FilterEngine {
       if (!['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'].includes(rule.op)
         || !Number.isFinite(rule.first) || (rule.second !== undefined && !Number.isFinite(rule.second))) throw new RangeError('Invalid numeric condition')
       if (rule.op === 'between' && (rule.second === undefined || rule.first > rule.second)) throw new RangeError('Missing or reversed numeric bounds')
-      const { op, first, second } = rule
+      // Measured in Excel (validation/vba-native/2026-12-31/V60.md): ordering
+      // compares stored numbers at 15 significant digits, so 0.1 + 0.2 is not
+      // greater than 0.3. Equals also keeps a number cell that shows the
+      // number, such as 0.34 formatted to show 0.3.
+      const { op } = rule, first = comparisonNumber(rule.first), second = rule.second === undefined ? undefined : comparisonNumber(rule.second)
+      const shown = shownNumberText(rule.first)
       return (value, budget) => {
         budget.charge(0)
         resolved(value)
         if (value.kind !== 'number') return false
+        const stored = comparisonNumber(value.value)
         switch (op) {
-          case 'eq': return value.value === first
-          case 'neq': return value.value !== first
-          case 'gt': return value.value > first
-          case 'gte': return value.value >= first
-          case 'lt': return value.value < first
-          case 'lte': return value.value <= first
-          case 'between': return value.value >= first && value.value <= second!
+          case 'eq': return stored === first || value.displayText?.trim() === shown
+          case 'neq': return stored !== first && value.displayText?.trim() !== shown
+          case 'gt': return stored > first
+          case 'gte': return stored >= first
+          case 'lt': return stored < first
+          case 'lte': return stored <= first
+          case 'between': return stored >= first && stored <= second!
         }
       }
     }

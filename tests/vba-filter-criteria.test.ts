@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { filterCriterion, filterMatches } from '../src/worker/vba/sortFilter'
 
-it('compares stored numbers without rounding values or treating blanks as zero', () => {
+it('compares stored numbers at 15 significant digits without treating blanks as zero', () => {
   const samples = [-2, 0, 1.5, 2, null]
   for (const [input, mask] of [
     ['>=1.5', '00110'], ['>1.5', '00010'], ['<=0', '11000'], ['<-1', '10000'],
@@ -11,7 +11,18 @@ it('compares stored numbers without rounding values or treating blanks as zero',
     const test = filterCriterion(input)!
     expect(samples.map(n => +filterMatches(test, n)).join(''), String(input)).toBe(mask)
   }
-  expect(filterMatches(filterCriterion('>0.3')!, 0.1 + 0.2)).toBe(true)
+})
+
+// Excel for Mac 16.118.1 and Excel for the web, validation/vba-native/2026-12-31/V60.md.
+it('ignores a rounding error in the stored number, as Excel does', () => {
+  const samples = [0.1 + 0.2, 0.3, 0.3 - 1e-16, 0.3000000000001, 1.255]
+  for (const [input, mask] of [
+    ['=0.3', '11100'], ['<>0.3', '00011'], ['>0.3', '00011'], ['>=0.3', '11111'],
+    ['<0.3', '00000'], ['<=0.3', '11100'], [0.3, '11100'], ['>1.25', '00001'],
+  ] as const) {
+    const test = filterCriterion(input)!
+    expect(samples.map(n => +filterMatches(test, n)).join(''), String(input)).toBe(mask)
+  }
 })
 
 it('preserves exact ASCII text and distinguishes blanks from spaces', () => {
