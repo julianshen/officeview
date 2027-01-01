@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { OfficeFile } from '../src/components/OfficeFile'
 import * as loader from '../src/components/loadOfficeSource'
 import { PYTHON_NOTICE } from '../src/core/python'
@@ -42,3 +42,34 @@ it('pythonNotice={false} hides it there too, and a workbook without Python shows
   await waitFor(() => { expect(ui.container.textContent).not.toMatch(/Loading/); expect(ui.container.querySelector('canvas')).toBeTruthy() }, { timeout: 15000 })
   expect(count(ui.container)).toBe(0)
 }, 20000)
+
+it('the Python button opens the code and the saved cards, and runs nothing', async () => {
+  const ui = render(<OfficeFile data={sample()} />)
+  const button = await ui.findByRole('button', { name: 'Python' }, { timeout: 15000 })
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  expect(ui.container.querySelector('[data-officeview-python-cell]')).toBeNull()
+  fireEvent.click(button)
+  await waitFor(() => expect(ui.container.querySelectorAll('[data-officeview-python-cell]')).toHaveLength(4), { timeout: 15000 })
+  const panel = ui.getByRole('region', { name: 'Python in this workbook' })
+  expect(panel.textContent).toContain('The code is shown for reading. It is not run.')
+  expect(panel.textContent).toContain('xl(%P2%, headers=True)["y"].sum()')
+  expect(panel.textContent).toContain('Reads A1:B4')
+  expect(panel.textContent).toContain('Saved result: DataFrame')
+  // The start-up code is there, folded.
+  expect(panel.querySelector('details pre')!.textContent).toContain('import pandas as pd')
+  // The DataFrame card: header row, index column and the values Excel saved.
+  const table = within(panel).getByRole('table', { name: 'Saved preview' })
+  expect([...table.querySelectorAll('tr')].map(r => [...r.children].map(c => c.textContent))).toEqual([['', 'x', 'y'], ['0', '1', '10'], ['1', '2', '20'], ['2', '3', '40']])
+  expect(panel.querySelectorAll('[data-officeview-python-result="object"]')).toHaveLength(2)
+  expect(panel.querySelectorAll('[data-officeview-python-result="image"]')).toHaveLength(1)
+  fireEvent.click(button)
+  expect(ui.container.querySelector('[data-officeview-python-cell]')).toBeNull()
+}, 30000)
+
+it('allowCopy={false} refuses copying code from the panel', async () => {
+  const ui = render(<OfficeFile data={sample()} allowCopy={false} />)
+  fireEvent.click(await ui.findByRole('button', { name: 'Python' }, { timeout: 15000 }))
+  const panel = await ui.findByRole('region', { name: 'Python in this workbook' }, { timeout: 15000 })
+  expect(panel.style.userSelect).toBe('none')
+  expect(fireEvent.copy(panel.querySelector('pre')!)).toBe(false)
+}, 30000)

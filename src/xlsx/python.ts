@@ -22,6 +22,9 @@ export { PYTHON_NOTICE, PYTHON_NOTICE_CODE } from '../core/python'
 export const PYTHON_PART_MAX_BYTES = 8 * 1024 * 1024
 /** At most this many cells are listed; `cellCount` still counts them all. */
 export const PYTHON_CELLS_MAX = 4096
+/** Saved pictures are loaded up to this size each, and this much in all; a picture past either is reported without bytes. */
+export const PYTHON_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+export const PYTHON_IMAGES_MAX_BYTES = 32 * 1024 * 1024
 
 export interface PythonCell {
   /** The sheet's name. */
@@ -139,6 +142,13 @@ export function pythonResult(value: RichValue | undefined): PythonResult | undef
   }
 }
 
+function sniff(b: Uint8Array): RichImage['mime'] | undefined {
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png'
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b.length > 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif'
+  return undefined
+}
+
 function pythonRoot(node: XmlNode | undefined): XmlNode | undefined {
   // parseXml returns the document element itself; its name and namespace are kept as root evidence.
   const root = node && xmlRoot(node)
@@ -168,7 +178,7 @@ export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> 
  * the engine's `#NAME?`. `openRich` opens the workbook's rich values, and is
  * called only when a Python cell has one.
  */
-export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: () => Promise<RichValues | undefined>): Promise<PythonInfo | undefined> {
+export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'> & Partial<Pick<OfficePackage, 'bytes'>>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: () => Promise<RichValues | undefined>): Promise<PythonInfo | undefined> {
   const cells: PythonCell[] = []
   const rich: Array<[PythonCell, XlsxCell]> = []
   let cellCount = 0
@@ -204,6 +214,7 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
   if (!info.unread) for (const cell of cells) if (cell.script >= info.scripts.length) cell.missingScript = true
   // A Python object or a picture is saved as a rich value behind the cell's `vm`; the cell's own value is only a
   // fallback error. The cell shows what Excel shows: the object's display text, or nothing under a picture.
+  let loaded = 0
   const values = rich.length && openRich ? await openRich().catch(() => undefined) : undefined
   if (values) for (const [entry, cell] of rich) {
     const result = pythonResult(values.forCell(cell.valueMeta!))
@@ -211,6 +222,13 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
     entry.result = result
     cell.value = result.kind === 'object' ? result.display : null
     cell.valueIsError = false
+    // The picture's bytes, for the code panel: sniffed, never trusted by name, and bounded one by one and in all.
+    const image = result.image
+    const size = image ? pkg.declaredSize(image.part) ?? 0 : 0
+    if (!image || !pkg.bytes || size <= 0 || size > PYTHON_IMAGE_MAX_BYTES || loaded + size > PYTHON_IMAGES_MAX_BYTES) continue
+    const bytes = await pkg.bytes(image.part, PYTHON_IMAGE_MAX_BYTES).catch(() => undefined)
+    const mime = bytes && sniff(bytes)
+    if (bytes && mime) { image.data = bytes; image.mime = mime; loaded += bytes.length }
   }
   return info
 }

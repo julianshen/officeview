@@ -4,6 +4,7 @@ import type { core } from './en/core'
 import type { errors } from './en/errors'
 import type { macroRun } from './en/macroRun'
 import type { macros } from './en/macros'
+import type { python } from './en/python'
 import type { paged } from './en/paged'
 import type { pivot } from './en/pivot'
 import type { sheet } from './en/sheet'
@@ -32,7 +33,7 @@ type Loose<A> = { [K in keyof A]: A[K] extends (args: infer P, ...rest: never[])
  * Every message of the viewer, by id. While the package is below 1.0, ids and arguments may change in a minor version;
  * the changelog lists them.
  */
-export type ViewerMessages = Loose<typeof core> & Loose<typeof controls> & Loose<typeof paged> & Loose<typeof stream> & Loose<typeof macros> & Loose<typeof macroRun> & Loose<typeof errors> & Loose<typeof sheet> & Loose<typeof pivot> & Loose<typeof show>
+export type ViewerMessages = Loose<typeof core> & Loose<typeof controls> & Loose<typeof paged> & Loose<typeof stream> & Loose<typeof macros> & Loose<typeof python> & Loose<typeof macroRun> & Loose<typeof errors> & Loose<typeof sheet> & Loose<typeof pivot> & Loose<typeof show>
 
 export type Args<M> = M extends (args: infer A, f: Fmt) => string ? (unknown extends A ? [] : [A]) : []
 /** Gives the text of one message of an area. */

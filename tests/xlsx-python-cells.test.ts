@@ -156,3 +156,17 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
     expect(d1.value).toBe(70)
   })
 })
+
+describe('saved pictures', () => {
+  it('loads a plot\'s bytes as PNG, and refuses bytes that are not a picture', async () => {
+    const path = join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')
+    const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(path))))
+    const plot = doc.python!.cells[2].result!
+    expect(plot.image).toMatchObject({ mime: 'image/png' })
+    expect(plot.image!.data!.length).toBeGreaterThan(1000)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    zip.file('xl/media/image1.png', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    const forged = await parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+    expect(forged.python!.cells[2].result!.image).toEqual({ part: 'xl/media/image1.png' })
+  })
+})

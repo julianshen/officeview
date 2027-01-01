@@ -27,7 +27,15 @@ const MAX_DEPTH = 4
 
 export type RichScalar = string | number | boolean | null
 export interface RichArray { rows: number; cols: number; /** Row by row; cut at `RICH_ARRAY_MAX_CELLS`. */ values: RichScalar[]; truncated?: true }
-export interface RichImage { /** The picture's part, e.g. `xl/media/image1.png`. */ part: string; /** Its alternative text, when the file carries one. */ text?: string }
+export interface RichImage {
+  /** The picture's part, e.g. `xl/media/image1.png`. */
+  part: string
+  /** Its alternative text, when the file carries one. */
+  text?: string
+  /** The picture's bytes and type, when a caller loaded them: PNG, JPEG or GIF only. */
+  data?: Uint8Array
+  mime?: 'image/png' | 'image/jpeg' | 'image/gif'
+}
 /** One rich value with its keys resolved: a reference becomes the value it names. */
 export interface RichValue { type: string; fields: Record<string, RichScalar | RichValue | RichArray | RichImage | undefined> }
 
