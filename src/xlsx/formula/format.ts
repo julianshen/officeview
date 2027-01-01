@@ -9,13 +9,15 @@
  * native rows): 0/# digit placeholders, decimals/grouping/scaling commas,
  * percent, quoted and backslash-escaped literal text, positive/negative/zero/
  * text sections, date/time tokens with month/minute disambiguation and AM/PM,
- * en-US month/weekday names for locale 'en-US'. Colors, conditions, currency/
+ * month/weekday names and separators of the region in semantics.locale
+ * (region.ts; 'en-US' by default). Colors, conditions, currency/
  * locale prefixes, elapsed [h], scientific, '_', '?' and 'General' tokens are
  * DIAGNOSED ({kind:'unsupported'}) — never invented.
  */
 import type { ElementValue, FormatResult, ResolvedSemantics } from './types'
 import { isEvaluationError, round15 } from './evaluator'
 import { decodeSerial, timeOfDayParts, weekdayIndex } from './serial'
+import { US_REGION, taggedLocale, regionOf, type RegionProfile, type TaggedLocale } from '../region'
 
 /** Internal, synchronous preallocation observer used by guarded copy. */
 export interface FormatAllocation {
@@ -54,20 +56,17 @@ function appendOut(out: string, text: string, allocation?: FormatAllocation): st
 }
 
 type Tok =
-  | { t: 'lit'; text: string }
+  | { t: 'lit'; text: string; /** A bare `/`: the region's date separator in a date section. */ slash?: true }
   | { t: 'ph'; ch: '0' | '#' } // digit placeholder
   | { t: 'dot' }
   | { t: 'comma' }
   | { t: 'pct' }
   | { t: 'at' }
-  | { t: 'am' } // AM/PM designator
-  | { t: 'dt'; ch: 'y' | 'm' | 'd' | 'h' | 's'; len: number }
+  | { t: 'am'; /** The designators of a localized token (上午/下午); absent: AM/PM. */ words?: readonly [string, string] }
+  | { t: 'dt'; ch: 'y' | 'm' | 'd' | 'h' | 's' | 'a' | 'e'; len: number }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December']
-const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** Localized AM/PM tokens Excel writes in East Asian time formats. */
+const AM_TOKENS: readonly (readonly [string, string])[] = [['上午', '下午'], ['午前', '午後'], ['오전', '오후']]
 
 /** Half-away-from-zero decimal rounding on the shortest decimal representation. */
 export function roundHalfAwayDecimal(x: number, decimals: number, allocation?: FormatAllocation): number {
@@ -214,7 +213,7 @@ function bracketReason(content: string): string {
 }
 
 /** Tokenize one numeric/date section. Returns null on unsupported constructs. */
-function tokenize(section: string, allocation?: FormatAllocation): { tokens: Tok[]; unsupported?: string } {
+function tokenize(section: string, allocation?: FormatAllocation, era = false): { tokens: Tok[]; unsupported?: string } {
   const tokens: Tok[] = []
   let i = 0
   while (i < section.length) {
@@ -280,11 +279,21 @@ function tokenize(section: string, allocation?: FormatAllocation): { tokens: Tok
         i += 5
         continue
       }
+      // aaa/aaaa: the region's own weekday names (East Asian regions only).
+      if (ch === 'a' && section[i + 1] === 'a' && section[i + 2] === 'a') {
+        const len = section[i + 3] === 'a' ? 4 : 3
+        if (section[i + len] !== 'a') { tokens.push({ t: 'dt', ch: 'a', len }); i += len; continue }
+      }
       return { tokens: [], unsupported: `unexpected character '${ch}'` }
     }
     if (ch === 'E' || ch === 'e') {
+      // Under an era calendar tag ([$-404]), e is the era year.
+      if (era && ch === 'e') { let len = 1; while (section[i + len] === 'e') len++; tokens.push({ t: 'dt', ch: 'e', len }); i += len; continue }
       return { tokens: [], unsupported: 'scientific token' }
     }
+    if (ch === '/') { tokens.push({ t: 'lit', text: ch, slash: true }); i += 1; continue }
+    const words = ch.charCodeAt(0) > 127 ? AM_TOKENS.find(pair => section.startsWith(`${pair[0]}/${pair[1]}`, i)) : undefined
+    if (words) { tokens.push({ t: 'am', words }); i += words[0].length + 1 + words[1].length; continue }
     // space and ASCII punctuation act as literal text in the finite grammar
     if (ch === ' ' || (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) < 127)) {
       tokens.push({ t: 'lit', text: ch })
@@ -377,7 +386,7 @@ function perPhChars(intDigits: string, intTokens: readonly Tok[], allocation?: F
  * last placeholder remain scaling commas (emit nothing; divisor in
  * analyzeNumeric). Literal runs inside the field are preserved.
  */
-function renderInteger(intDigits: string, intTokens: readonly Tok[], grouping: boolean, allocation?: FormatAllocation): string {
+function renderInteger(intDigits: string, intTokens: readonly Tok[], grouping: boolean, allocation?: FormatAllocation, group = ','): string {
   const chars = perPhChars(intDigits, intTokens, allocation)
   let out = ''
   let phIdx = 0
@@ -393,13 +402,13 @@ function renderInteger(intDigits: string, intTokens: readonly Tok[], grouping: b
   }
   if (grouping) {
     allocation?.allocate(4 * (out.length + Math.floor(out.length / 3)))
-    out = out.replace(/\d+/g, (run) => run.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
+    out = out.replace(/\d+/g, (run) => run.replace(/\B(?=(\d{3})+(?!\d))/g, group))
   }
   return out
 }
 
 function renderDateTime(
-  serial: number, tokens: Tok[], semantics: ResolvedSemantics, allocation?: FormatAllocation,
+  serial: number, tokens: Tok[], semantics: ResolvedSemantics, allocation?: FormatAllocation, tagged?: TaggedLocale,
 ): FormatResult {
   const system = semantics.dateSystem
   // The date part of TEXT agrees with DAY at a near-midnight boundary.
@@ -409,9 +418,12 @@ function renderDateTime(
   const dec = decodeSerial(dayPart, system)
   if (isEvaluationError(dec)) return dec
   const civil = dec.civil
-  if (semantics.locale !== 'en-US') {
+  const region = regionOf(semantics.locale)
+  if (!region) {
     return { kind: 'unsupported', reason: 'date/time locale gate: only en-US profiles supported' }
   }
+  // An explicit locale tag ([$-407]) names its own month and weekday words.
+  const names = tagged?.names ?? region.names
   const tod = timeOfDayParts(frac)
   const hasAm = tokens.some((tk) => tk.t === 'am')
 
@@ -442,13 +454,11 @@ function renderDateTime(
   for (let i = 0; i < tokens.length; i++) {
     const tk = tokens[i]
     allocation?.allocate(64) // bounded date digits/padding and names
-    if (tk.t === 'lit') { out = appendOut(out, tk.text, allocation); continue }
+    if (tk.t === 'lit') { out = appendOut(out, tk.slash ? region.dateSeparator : tk.text, allocation); continue }
     if (tk.t === 'comma') { out = appendOut(out, ',', allocation); continue } // literal separator in date sections
     if (tk.t === 'dot') { out = appendOut(out, '.', allocation); continue }
     if (tk.t === 'am') {
-      const h12 = ((tod.hour + 11) % 12) + 1
-      out = appendOut(out, (tod.hour >= 12 ? 'PM' : 'AM'), allocation)
-      void h12
+      out = appendOut(out, tk.words ? tk.words[tod.hour >= 12 ? 1 : 0] : (tod.hour >= 12 ? 'PM' : 'AM'), allocation)
       continue
     }
     if (tk.t !== 'dt') return { kind: 'unsupported', reason: 'non-date token in a date/time section' }
@@ -461,10 +471,13 @@ function renderDateTime(
       case 'm': {
         if (kinds[i] === 'minute') {
           out = appendOut(out, tk.len >= 2 ? String(tod.minute).padStart(2, '0') : String(tod.minute), allocation)
+        } else if (tk.len === 5) {
+          // mmmmm: the first letter of the month name.
+          out = appendOut(out, String.fromCodePoint(names.months[civil.month - 1].codePointAt(0)!), allocation)
         } else if (tk.len >= 4) {
-          out = appendOut(out, MONTHS[civil.month - 1], allocation)
+          out = appendOut(out, names.months[civil.month - 1], allocation)
         } else if (tk.len === 3) {
-          out = appendOut(out, MONTHS_SHORT[civil.month - 1], allocation)
+          out = appendOut(out, names.monthsShort[civil.month - 1], allocation)
         } else {
           out = appendOut(out, tk.len === 2 ? String(civil.month).padStart(2, '0') : String(civil.month), allocation)
         }
@@ -474,7 +487,7 @@ function renderDateTime(
         if (tk.len >= 3) {
           const w = weekdayIndex(dayPart, system)
           if (isEvaluationError(w)) return w
-          out = appendOut(out, tk.len >= 4 ? WEEKDAYS[w] : WEEKDAYS_SHORT[w], allocation)
+          out = appendOut(out, tk.len >= 4 ? names.weekdays[w] : names.weekdaysShort[w], allocation)
         } else {
           out = appendOut(out, tk.len === 2 ? String(civil.day).padStart(2, '0') : String(civil.day), allocation)
         }
@@ -487,6 +500,19 @@ function renderDateTime(
       }
       case 's': {
         out = appendOut(out, tk.len >= 2 ? String(tod.second).padStart(2, '0') : String(tod.second), allocation)
+        break
+      }
+      case 'e': {
+        // Republic of China years from 1912; earlier dates keep the Gregorian year.
+        out = appendOut(out, String(civil.year >= 1912 ? civil.year - 1911 : civil.year), allocation)
+        break
+      }
+      case 'a': {
+        const local = tagged?.localWeekdays ?? region.localWeekdays
+        if (!local) return { kind: 'unsupported', reason: "'aaa' weekday token outside an East Asian region" }
+        const w = weekdayIndex(dayPart, system)
+        if (isEvaluationError(w)) return w
+        out = appendOut(out, tk.len >= 4 ? local.long[w] : local.short[w], allocation)
         break
       }
     }
@@ -514,8 +540,8 @@ export function numericSectionIsText(value: number, format: string, allocation?:
 }
 
 /** Whether one already-selected section contains supported date/time tokens. */
-export function dateSection(format: string, allocation?: FormatAllocation): boolean {
-  const parsed = tokenize(format, allocation)
+export function dateSection(format: string, allocation?: FormatAllocation, era = false): boolean {
+  const parsed = tokenize(format, allocation, era)
   return !parsed.unsupported && hasDateTokens(parsed.tokens)
 }
 
@@ -524,6 +550,8 @@ export function formatCommon(
   format: string,
   semantics: ResolvedSemantics,
   allocation?: FormatAllocation,
+  /** The explicit locale tag ([$-404]) the caller stripped from the code. */
+  tagged?: TaggedLocale,
 ): FormatResult {
   if (isEvaluationError(value)) return value // tagged errors propagate
   const { sections: secList, error: splitErr } = splitSections(format, allocation)
@@ -576,18 +604,18 @@ export function formatCommon(
     sectionIdx = 2
   }
   const section = secList[sectionIdx]
-  const parsed = tokenize(section, allocation)
+  const parsed = tokenize(section, allocation, tagged?.era === 'roc')
   if (parsed.unsupported) return { kind: 'unsupported', reason: parsed.unsupported }
   const tokens = parsed.tokens
 
   if (hasDateTokens(tokens)) {
     if (v < 0) {
       // measured 1904 row: negative serials format as '-' + format(|serial|)
-      const r = formatCommon(magnitude, format, semantics, allocation)
+      const r = formatCommon(magnitude, format, semantics, allocation, tagged)
       if (r.kind === 'text') { allocation?.allocate(2 * (r.text.length + 1)); return { kind: 'text', text: capOut('-' + r.text, allocation) } }
       return r
     }
-    return renderDateTime(v, tokens, semantics, allocation)
+    return renderDateTime(v, tokens, semantics, allocation, tagged)
   }
 
   // numeric rendering: percent multiplies; trailing scaling commas divide
@@ -614,12 +642,14 @@ export function formatCommon(
   allocation?.allocate(tokens.length * 8)
   const intTokens = dotIdx >= 0 ? tokens.slice(0, dotIdx) : tokens
   const fracTokens = dotIdx >= 0 ? tokens.slice(dotIdx + 1) : []
-  const intStr = renderInteger(intDigits, intTokens, grouping, allocation)
+  // Numbers keep US separators under a locale without a profile.
+  const region: RegionProfile = regionOf(semantics.locale) ?? US_REGION
+  const intStr = renderInteger(intDigits, intTokens, grouping, allocation, region.group)
 
   allocation?.allocate(2 * (negativePrefix.length + intStr.length))
   let out = negativePrefix + intStr
   if (dotIdx >= 0) {
-    out = appendOut(out, '.', allocation)
+    out = appendOut(out, region.decimal, allocation)
     // SPEC F6: fraction '#/'0' emission with the same optional-# trailing rule.
     // QUALITY Q3 fix: suffix significance is computed in ONE right-to-left
     // pass (linear) instead of scanning the remaining suffix per placeholder
@@ -664,3 +694,25 @@ export function formatCommon(
 }
 
 export { isEvaluationError }
+
+/** Re-exported for the cell-format layer. */
+export { taggedLocale }
+
+/**
+ * TEXT() reads its format string in the region's own notation: German Excel
+ * writes "TT.MM.JJJJ" and "0,00". Those notations are not implemented, so under
+ * such a region a format string with a separator or a letter is refused
+ * instead of being read as a US code. Digits-only codes ("0", "000", "0%")
+ * mean the same everywhere.
+ */
+export function textFormatGate(format: string, semantics: ResolvedSemantics): string | undefined {
+  const region = regionOf(semantics.locale)
+  if (!region?.localizedCodes) return undefined
+  for (let i = 0; i < format.length; i++) {
+    const ch = format[i]
+    if (ch === '"') { const end = format.indexOf('"', i + 1); if (end < 0) return undefined; i = end; continue }
+    if (ch === '\\') { i++; continue }
+    if (ch === '.' || ch === ',' || /[A-Za-z]/.test(ch)) return `TEXT format codes of region ${region.tag} use its own letters and separators`
+  }
+  return undefined
+}

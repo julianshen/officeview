@@ -59,7 +59,8 @@ import {
   timeOfDayParts,
   weekdayOf,
 } from '../serial'
-import { formatCommon } from '../format'
+import { formatCommon, textFormatGate } from '../format'
+import { regionOf } from '../../region'
 import type { EvaluatorFn, FunctionHandler } from '../functions'
 
 const NUM_ERR = formulaError('#NUM!') as EvaluationError
@@ -232,15 +233,41 @@ export function dateTextParse(
     if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
     return { status: 'parsed', serial: s }
   }
-  if (locale === 'en-US') {
+  const region = regionOf(locale)
+  if (!region) return { status: 'unsupported-locale', locale, error: VALUE_ERR }
+  if (region.tag === 'en-US') {
     const us = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{1,4})\s*$/.exec(text)
     if (us) {
       const s = serialForLiteralCivil(Number(us[3]), Number(us[1]), Number(us[2]), system)
       if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
       return { status: 'parsed', serial: s }
     }
+    // capability gate: the rest of the en-US text-date grammar is not implemented here
+    return { status: 'unsupported-locale', locale, error: VALUE_ERR }
   }
-  // capability gate: this locale's text-date grammar is not implemented here
+  // Other regions: three numbers with a four-digit year, joined by '/', or by
+  // the region's own date separator. A leading year is year-month-day in
+  // every region; otherwise the region's order places day and month.
+  const sep = region.dateSeparator === '/' ? '\\/' : `[\\/\\${region.dateSeparator}]`
+  const parts = new RegExp(`^\\s*(\\d{1,4})(${sep})(\\d{1,2})\\2(\\d{1,4})\\s*$`).exec(text)
+  if (parts) {
+    const a = parts[1], b = Number(parts[3]), c = parts[4]
+    let civil: [number, number, number] | undefined
+    if (a.length === 4 && c.length <= 2) civil = [Number(a), b, Number(c)]
+    else if (region.dateOrder === 'ymd') {
+      // Measured under Taiwan: only year-first text is a date. A short first
+      // number is a two-digit year (00-29 are 2000s); a trailing four-digit
+      // year is #VALUE!.
+      if (a.length <= 2 && c.length <= 2) civil = [Number(a) + (Number(a) < 30 ? 2000 : 1900), b, Number(c)]
+      else return { status: 'invalid-date', error: VALUE_ERR }
+    } else if (c.length === 4 && a.length <= 2) civil = region.dateOrder === 'dmy' ? [Number(c), b, Number(a)] : [Number(c), Number(a), b]
+    if (civil) {
+      const s = serialForLiteralCivil(civil[0], civil[1], civil[2], system)
+      if (isEvaluationError(s)) return { status: 'invalid-date', error: s }
+      return { status: 'parsed', serial: s }
+    }
+  }
+  // capability gate: two-digit years, month names and era dates are not implemented here
   return { status: 'unsupported-locale', locale, error: VALUE_ERR }
 }
 
@@ -314,7 +341,8 @@ export function textOf(
 ): FormatResult {
   if (isEvaluationError(format)) return format // SPEC F4: tagged format arg passes through
   if (typeof format !== 'string') return VALUE_ERR
-  return formatCommon(value, format, semantics)
+  const gate = typeof value === 'number' ? textFormatGate(format, semantics) : undefined
+  return gate ? { kind: 'unsupported', reason: gate } : formatCommon(value, format, semantics)
 }
 
 /** NOW/TODAY with injected epoch + explicit zone (manual mode never calls them). */

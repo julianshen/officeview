@@ -60,7 +60,7 @@ function preparer(formatting: WorkbookFormatting | undefined): Prepare {
 /** Formatted display text of a numeric/boolean lane entry, or undefined for
  * cells a text rule reads raw (strings) or never reads (blank/error/unavailable). */
 function displayFormatter(formatting: WorkbookFormatting | undefined): (page: ValueLanePage, index: number, allocation: FormatAllocation) => string | undefined {
-  const sheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(formatting?.dateSystem ?? '1900') } as XlsxSheet
+  const sheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(formatting?.dateSystem ?? '1900', formatting?.region) } as XlsxSheet
   const styles = formatting?.styles ?? []
   return (page, index, allocation) => {
     const tag = page.tags[index]

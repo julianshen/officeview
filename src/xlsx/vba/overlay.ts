@@ -8,6 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, formulaMagnitude, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
+import { regionOf } from '../region'
 import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, MOVED_TEXT, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, CURRENCY_FORMAT, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, DEFAULT_NUMBER_FORMAT, FORMATTED_TEXT, NUMBER_FORMAT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
@@ -18,6 +19,9 @@ interface Change extends Address { value: Value; movedText?: true; currency?: tr
 // What Excel for Mac 16.118 reports as the cell's NumberFormat afterwards
 // (validation V58). It shows 100 as "$100.00 " and -7 as "($7.00)".
 export const WRITTEN_CURRENCY_FORMAT = '$#,##0.00_);($#,##0.00)'
+// The format follows the region: Excel for Windows under Taiwan reports
+// `$#,##0.00;-$#,##0.00` (docs/validation/xlsx-region.md). US when the region is unset.
+export const writtenCurrencyFormat = (locale: string | undefined): string => regionOf(locale)?.writtenCurrency ?? WRITTEN_CURRENCY_FORMAT
 const general = (style: XlsxCell['style']) => !style?.numFmtId && !style?.formatCode
 export type Overlay = ReadonlyMap<string, Change>
 export interface ProcedureChoice { index: number; name: string; fn: boolean; rangeArgs?: readonly boolean[] }
@@ -611,7 +615,7 @@ export class WorkbookSnapshot {
   // format an earlier run gave the cell.
   private styleOf(id: string, change: Change | undefined): XlsxCell['style'] {
     const style = this.cells.get(id)?.style ?? this.doc.cellStyles?.[0]
-    return change?.currency ? { ...style, numFmtId: 7, formatCode: WRITTEN_CURRENCY_FORMAT } : style
+    return change?.currency ? { ...style, numFmtId: 7, formatCode: writtenCurrencyFormat(this.doc.semantics?.locale ?? this.doc.sheets[0]?.semantics?.locale) } : style
   }
 
   // Stage everything privately until every record, including the last byte,

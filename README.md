@@ -199,12 +199,73 @@ message in English, its translation and where it is read. The words follow Micro
   While the package is below 1.0 an id may change in a minor version; the changelog says so.
 - `useOfficeFile` takes both in its options, for the `message` and `notices` it returns.
 - [`@officeview/assistant`](packages/assistant) has the same languages and follows the viewer beside it.
-- **Not translated:** the document itself, and the numbers and dates in its cells; the text a
+- **Not translated:** the document itself, and the numbers and dates in its cells (they follow `region`, below); the text a
   macro shows; the technical details of an unusual error, which follow a translated sentence; and `Error.message`, the
   diagnostics a host receives and the console.
 - On **streamed** pages and sheets, two texts are part of the picture the server paints once for all readers, so they
   do not follow `locale`: the card painted where a chart cannot be drawn is in English, and timeline labels are in the
   workbook's language.
+
+### Regions
+
+`region` sets what Excel takes from the computer's regional settings instead of from the file: how a workbook's
+dates, times, numbers and currency amounts are shown. It is separate from `locale`, so English menus can show Taiwan
+dates. The default is `en-US`, and only spreadsheets use it.
+
+```tsx
+<OfficeFile data={url} locale="en-US" region="zh-TW" />
+```
+
+| `region` | Short date | Number | Currency | Checked against |
+| --- | --- | --- | --- | --- |
+| `en-US` (default) | `1/31/2027` | `1,234.56` | `$1,234.56`, `($1,234.56)` | Excel |
+| `en-GB` | `31/01/2027` | `1,234.56` | `£1,234.56`, `-£1,234.56` | Windows regional data |
+| `zh-TW` | `2027/1/31` | `1,234.56` | `$1,234.56`, `-$1,234.56` | Excel for Windows, Taiwan region |
+| `zh-CN` | `2027/1/31` | `1,234.56` | `¥1,234.56`, `¥-1,234.56` | Windows regional data |
+| `zh-HK` | `31/1/2027` | `1,234.56` | `HK$1,234.56`, `(HK$1,234.56)` | Windows regional data |
+| `ja-JP` | `2027/1/31` | `1,234.56` | `¥1,234.56`, `¥-1,234.56` | Windows regional data |
+| `ko-KR` | `2027-01-31` | `1,234.56` | `₩1,234.56`, `-₩1,234.56` | Windows regional data |
+| `de-DE` | `31.01.2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` | Windows regional data |
+| `es-ES` | `31/01/2027` | `1.234,56` | `1.234,56 €`, `-1.234,56 €` | Windows regional data |
+
+Only Taiwan has been compared with Excel itself ([the readings](docs/validation/xlsx-region.md)). The other regions
+use the settings Windows ships for that region, applied with the rules the Taiwan reading shows. Excel keeps a table
+of its own for some regions, so a detail may differ until that region is measured. Two rows already depart from
+Windows' settings for that reason: Taiwan's currency symbol is `$`, not `NT$` (measured), and Japan's short date has no
+leading zeros and its negative amount is `¥-1` (Excel's Japanese format list, not measured).
+
+What follows the region:
+
+- **Built-in date and time formats**, which a file stores as a number without a format: the short date, the date
+  with time, the long date and the time (`[$-F800]`, `[$-F400]`), and under Taiwan the Republic of China calendar
+  formats (`116/1/31`).
+- **Separators** of every number format, and of General: the decimal mark, the thousands mark, and the date separator
+  a `/` stands for (`dd/mm/yyyy` shows `31.01.2027` in Germany).
+- **Month and weekday names** (`mmmm`, `ddd`): German and Spanish in those regions. The East Asian regions keep
+  English names, as Excel does, and gain `aaa` and `aaaa` for their own weekday names.
+- **Built-in currency and accounting formats**, and the format a macro's Currency write gives a cell.
+- **Text dates** in formulas: `DATEVALUE("1/2/2027")` is 1 February in the United Kingdom, 2 January in the United
+  States, and an error in Taiwan, where Excel reads only a year-first date.
+
+What does not change:
+
+- A format saved in the workbook. A cell formatted `"NT$"#,##0.00` or `[$-409]mmmm d, yyyy` looks the same everywhere,
+  and a format with an explicit language (`[$-407]`) uses that language's names in any region.
+- The values. Only how they are shown.
+
+Good to know:
+
+- A tag near one of these works too: `ja` is Japan, `zh-Hant` Taiwan, `de` Germany. A country without a row, such as
+  `de-AT` or `es-MX`, is not folded into its neighbour, because its separators or currency differ. It gives `en-US`
+  and one console warning.
+- Changing `region` opens the file again, because formulas that read text dates are calculated when it opens. A
+  source that can be read only once, such as a `Response`, keeps the region it was opened with.
+- `useOfficeFile` and `loadOfficeFile` take `region` in their options, and `parseXlsx` in its own.
+- **Not covered yet:** streamed documents and chart labels, which stay `en-US`; text that a formula turns into a
+  number, such as `VALUE("1.234,5")`, which is still read the US way; month names and two-digit years in text dates
+  outside the United States and the year-first regions; and `TEXT` with a format that has a separator or a letter
+  under `de-DE` and `es-ES`, where Excel expects that region's own codes (`TT.MM.JJJJ`). Such a formula shows `#NAME?`
+  instead of a guess.
 
 ### Theming
 

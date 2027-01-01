@@ -16,6 +16,7 @@ import type { WorkbookSource } from './viewerSession'
 
 export interface LargeOpenOptions {
   profile: ProfileId
+  region?: string
   signal: AbortSignal
   limits?: ImportLimitOverrides
   storage?: PageStorageEnv
@@ -40,7 +41,7 @@ export async function openLargeBlob(blob: Blob, docId: string, options: LargeOpe
   const fallback = await compatibilityFallbackAllowed(blob, limits, options.signal)
   let session
   try {
-    session = await openImportSession({ kind: 'blob', blob }, { docId, profile: options.profile, signal: options.signal, limits: options.limits, storage: options.storage, ...(options.beforeRead ? { beforeRead: options.beforeRead } : {}) })
+    session = await openImportSession({ kind: 'blob', blob }, { docId, profile: options.profile, ...(options.region ? { region: options.region } : {}), signal: options.signal, limits: options.limits, storage: options.storage, ...(options.beforeRead ? { beforeRead: options.beforeRead } : {}) })
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code
     // Storage/quota refusals are actionable and never fall back to unbounded memory.

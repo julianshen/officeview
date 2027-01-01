@@ -40,6 +40,7 @@ import type { SparklineDiagnostic, XlsxSparklineGroup } from './sparklines/model
 import { resolveWorkbookSparklines } from './sparklines/resolve'
 import { controlIds, isNoteRelationship, NOTE_PART_MAX_BYTES, noteCells, parsePivotRegion, PIVOT_PART_MAX_BYTES, recordNoteCells, type ControlPartRef } from './pivots/stub'
 import { attachPivotTables, loadSheetControls } from './pivotLoader'
+import { regionOption } from './region'
 
 /** Convert "A1" / "BC23" to 0-based [row, col]. */
 export function parseRef(ref: string): [number, number] {
@@ -223,6 +224,12 @@ export interface ParseXlsxOptions {
   chartContext?: ChartDocumentContext
   /** Cells with the same xf share one `style`/`borders` object; the caller must not mutate them. Default: each cell its own. */
   shareCellStyles?: boolean
+  /**
+   * The region of the workbook's contents, as a BCP 47 tag: what Excel would take from the computer's regional
+   * settings (built-in dates, separators, currency, text-date order). One of en-US (default), en-GB, zh-TW, zh-CN,
+   * zh-HK, ja-JP, ko-KR, de-DE, es-ES, or a tag near one of them; any other tag is en-US.
+   */
+  region?: string
 }
 
 /** The workbook default (Normal style, font 0) maximum digit width. */
@@ -540,7 +547,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   const semantics: ResolvedSemantics = {
     dateSystem: dateSystem as '1900' | '1904',
     unicode: { version: 1, source: 'workbook-default' },
-    locale: 'en-US',
+    locale: regionOption(options.region),
     timeZone,
     epochNowMs: Date.now(),
   }

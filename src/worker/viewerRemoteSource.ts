@@ -163,8 +163,8 @@ type RemoteKind = 'read' | 'valueQuery' | 'sort' | 'filter' | 'prepareColumns' |
 
 /** Opens `blob` in the worker behind `client`: open, then one activation per
  * sheet (each publishes its compact layout), then the first sheet again. */
-export async function openRemoteWorkbook(client: ViewerClient, docId: string, blob: Blob, profile: 'D' | 'M'): Promise<WorkerReply<'open'> | RemoteOpen> {
-  const open = await client.send({ kind: 'open', requestId: client.nextRequestId(), docId, source: { kind: 'blob', blob }, profile })
+export async function openRemoteWorkbook(client: ViewerClient, docId: string, blob: Blob, profile: 'D' | 'M', region?: string): Promise<WorkerReply<'open'> | RemoteOpen> {
+  const open = await client.send({ kind: 'open', requestId: client.nextRequestId(), docId, source: { kind: 'blob', blob }, profile, ...(region ? { region } : {}) })
   if (open.kind !== 'complete' || open.result.kind !== 'open') return open
   const { sheets, valuePolicy, formatting, hasFormulaCellsOutsidePivots } = open.result
   const layouts = new Map<string, SheetLayout>()

@@ -176,8 +176,8 @@ describe('text-date locale capability gate', () => {
     expect(ev('DATEVALUE("2/29/1900")')).toBe('#VALUE!')
   })
 
-  it('DAYS with non-en-US locale slash text is a marked NAME capability gate, not an invented order', () => {
-    const ctx = ctxOf('1900', { semantics: { ...sem('1900'), locale: 'en-GB' } })
+  it('DAYS with slash text under a locale without a region profile is a marked NAME capability gate, not an invented order', () => {
+    const ctx = ctxOf('1900', { semantics: { ...sem('1900'), locale: 'fr-FR' } })
     expect(evaluateFormula('DAYS("3/1/1900","2/28/1900")', ctx)).toBe('#NAME?')
     expect(ctx.unsupportedFeatures?.has('date-text-locale-unsupported')).toBe(true)
   })

@@ -253,11 +253,11 @@ describe('F8 — fourth text section renders literals and can hide text', () => 
 })
 
 describe('F9 — unsupported text-date locale must be a distinguishable capability gate', () => {
-  it('[PROBE #23 of unknownObservations, capability half] 29/02/2024 in en-GB: status unsupported-locale, NOT a bare counterfeit computed #VALUE! [REVIEW F9]', () => {
-    const r = dateTextParse('29/02/2024', SY1900, 'en-GB')
+  it('[PROBE #23 of unknownObservations, capability half] 29/02/2024 in fr-FR (no region profile): status unsupported-locale, NOT a bare counterfeit computed #VALUE! [REVIEW F9]', () => {
+    const r = dateTextParse('29/02/2024', SY1900, 'fr-FR')
     expect(r.status).toBe('unsupported-locale')
     if (r.status === 'unsupported-locale') {
-      expect(r.locale).toBe('en-GB')
+      expect(r.locale).toBe('fr-FR')
       expectTagged(r.error, '#VALUE!')
     }
   })
@@ -269,7 +269,7 @@ describe('F9 — unsupported text-date locale must be a distinguishable capabili
     if (bad.status === 'invalid-date') expectTagged(bad.error, '#VALUE!')
   })
   it('[PENDING-GATE] the public dateValueOf still returns #VALUE! for the unsupported locale; the owner adapter uses dateTextParse to distinguish [MODEL boundary, no integration claimed]', () => {
-    expectTagged(dateValueOf('29/02/2024', SY1900, 'en-GB'), '#VALUE!')
+    expectTagged(dateValueOf('29/02/2024', SY1900, 'fr-FR'), '#VALUE!')
   })
 })
 

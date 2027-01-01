@@ -1364,7 +1364,7 @@ export class PagedXlsxSheetAdapter implements SourceStore {
     const LABEL_OUTPUT_BYTES = (LIMIT + 1) * 2 * 2
     class LabelRefused extends Error {}
     const styles = this.workbook.formatting.styles
-    const display: XlsxSheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(this.workbook.formatting.dateSystem) }
+    const display: XlsxSheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(this.workbook.formatting.dateSystem, this.workbook.formatting.region) }
     /** One ownership path for pages and string records: pinned when the pool keeps
      * the record, otherwise charged to the read (refused when that charge cannot be
      * admitted). The charge stays in every admission until `disown`. */
@@ -2661,7 +2661,7 @@ function hiddenCell(meta: SheetMetadata | undefined, row: number, col: number): 
 }
 export function createPagedWorkbookSource(session: PagedImportSession, options: PagedSourceOptions = {}): WorkbookSource {
   const { workbook } = session
-  const displaySheet: XlsxSheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(workbook.formatting.dateSystem) }
+  const displaySheet: XlsxSheet = { name: '', rows: [], cols: [], merges: [], mergeRanges: [], semantics: semanticsFor(workbook.formatting.dateSystem, workbook.formatting.region) }
   const stores = new Map<string, PagedXlsxSheetAdapter>()
   const geometries = new Map<string, SheetGeometry>()
   const pivotAssetCache = new Map<string, { assets: WorkerPivotAssets; entry?: PoolEntry; refs: number; retired: boolean }>()

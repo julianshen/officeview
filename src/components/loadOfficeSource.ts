@@ -90,8 +90,10 @@ export interface LoadSourceOptions {
    * shell document; undefined keeps the compatibility parse. `release` hands over
    * a spooled source, which the route then owns. Absent: today's behaviour. */
   paged?: PagedRoute
+  /** The region of a spreadsheet's contents (dates, separators, currency), as `<OfficeFile region>`. Default en-US. */
+  region?: string
 }
-export type PagedRoute = (blob: Blob, ctx: { profile: ProfileId; signal: AbortSignal }, release?: () => Promise<void>) => Promise<XlsxDocument | undefined>
+export type PagedRoute = (blob: Blob, ctx: { profile: ProfileId; signal: AbortSignal; region?: string }, release?: () => Promise<void>) => Promise<XlsxDocument | undefined>
 
 export interface LoadCtx {
   signal: AbortSignal

@@ -1089,7 +1089,7 @@ export function createObjectWorkbookSource(doc: XlsxDocument, docId: string, opt
     ...(doc.cellStyles ? { formatting: () => {
       const colors = doc.sheets.find(sheet => sheet.tableStyleSource)?.tableStyleSource?.colors
         ?? (doc.sheets[0]?.drawingTheme?.palette ? { theme: doc.sheets[0].drawingTheme.palette } : undefined)
-      return { dateSystem: doc.semantics?.dateSystem ?? '1900', styles: doc.cellStyles!, ...(colors && (colors.indexed?.length || Object.keys(colors.theme ?? {}).length) ? { colors } : {}) }
+      return { dateSystem: doc.semantics?.dateSystem ?? '1900', ...(doc.semantics?.locale && doc.semantics.locale !== 'en-US' ? { region: doc.semantics.locale } : {}), styles: doc.cellStyles!, ...(colors && (colors.indexed?.length || Object.keys(colors.theme ?? {}).length) ? { colors } : {}) }
     } } : {}),
     async release() {
       await Promise.all([...stores.values()].map(store => store.release()))
