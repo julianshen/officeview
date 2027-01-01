@@ -266,7 +266,7 @@ describe('chart labels follow the workbook region', () => {
   })
   it('stamps the region on chart models, and nothing for en-US', () => {
     const drawings = (): Parameters<typeof stampWorkbookEpoch>[0] => [{ content: { kind: 'xlsxChart', chart: { groups: [], axes: [], categories: [] } } }] as never
-    const chartOf = (list: ReturnType<typeof drawings>) => (list![0].content as { chart: { region?: string; workbookEpoch?: string } }).chart
+    const chartOf = (list: ReturnType<typeof drawings>) => (list![0].content as unknown as { chart: { region?: string; workbookEpoch?: string } }).chart
     const us = drawings(), before = chartOf(us)
     stampWorkbookEpoch(us, '1900', 'en-US')
     expect(chartOf(us)).toBe(before)
