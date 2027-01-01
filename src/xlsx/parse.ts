@@ -609,7 +609,8 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // Python cells are reported, never run: each keeps the result the file saved.
   const workbookRelTypes = new Map<string, string>()
   for (const [id, type] of relTypes) { const target = relMap.get(id); if (target !== undefined) workbookRelTypes.set(type, resolvePartTarget('xl/workbook.xml', target)) }
-  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, () => openRichValues(pkg, metadataPath, workbookRelTypes))
+  // The rich values are opened by a module-level function: a closure here would pin `pkg` in this scope's context.
+  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, openRichValues, metadataPath, workbookRelTypes)
   if (python) doc.python = python
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) {

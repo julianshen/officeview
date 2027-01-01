@@ -175,10 +175,11 @@ export function unsavedPythonCells(sheets: readonly XlsxSheet[]): Set<XlsxCell> 
  * workbook's Python relationship names, when there is one. `unsaved` is
  * `unsavedPythonCells` from before the formulas were evaluated: the formula
  * engine cannot compute `PY`, so such a cell is left empty instead of showing
- * the engine's `#NAME?`. `openRich` opens the workbook's rich values, and is
- * called only when a Python cell has one.
+ * the engine's `#NAME?`. `openRich` opens the workbook's rich values from
+ * `metadataPath` and the workbook's relationships, and is called only when a
+ * Python cell has one.
  */
-export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'> & Partial<Pick<OfficePackage, 'bytes'>>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: () => Promise<RichValues | undefined>): Promise<PythonInfo | undefined> {
+export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize' | 'xml'> & Partial<Pick<OfficePackage, 'bytes'>>, pythonPath: string | undefined, sheets: readonly XlsxSheet[], unsaved: ReadonlySet<XlsxCell> = new Set(), openRich?: (pkg: never, metadataPath: string | undefined, rels: ReadonlyMap<string, string>) => Promise<RichValues | undefined>, metadataPath?: string, rels: ReadonlyMap<string, string> = new Map()): Promise<PythonInfo | undefined> {
   const cells: PythonCell[] = []
   const rich: Array<[PythonCell, XlsxCell]> = []
   let cellCount = 0
@@ -215,7 +216,7 @@ export async function readPython(pkg: Pick<OfficePackage, 'has' | 'declaredSize'
   // A Python object or a picture is saved as a rich value behind the cell's `vm`; the cell's own value is only a
   // fallback error. The cell shows what Excel shows: the object's display text, or nothing under a picture.
   let loaded = 0
-  const values = rich.length && openRich ? await openRich().catch(() => undefined) : undefined
+  const values = rich.length && openRich ? await openRich(pkg as never, metadataPath, rels).catch(() => undefined) : undefined
   if (values) for (const [entry, cell] of rich) {
     const result = pythonResult(values.forCell(cell.valueMeta!))
     if (!result) continue
