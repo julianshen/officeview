@@ -2,6 +2,7 @@
  * Lossless WebP page images and sheet tiles (`raster-webp@1`): the wire check, the encoder's exactness, and what a
  * session that asks for it is sent. A session that does not ask is unchanged (every other test file).
  */
+import { rejectionMessage } from './fixtures/rejection'
 import { afterAll, describe, expect, test } from 'bun:test'
 import decodeWebp from '@jsquash/webp/decode'
 import { decodeRasterBody, encodeRasterBody, RASTER_WEBP_FEATURE, rasterMime, RasterBodyError, webpLosslessSize } from '../../src/stream/raster'
@@ -66,7 +67,7 @@ describe('the encoder', () => {
     const back = await pixels(await encodeWebpLossless(w, h, rgba))
     expect([back.w, back.h]).toEqual([w, h])
     expect(Buffer.from(back.rgba).equals(Buffer.from(rgba))).toBe(true)
-    await expect(encodeWebpLossless(w, h, rgba.subarray(4))).rejects.toThrow('Invalid RGBA')
+    expect(await rejectionMessage(encodeWebpLossless(w, h, rgba.subarray(4)))).toMatch('Invalid RGBA')
   })
   test('a marked page has the same pixels as WebP and as PNG', async () => {
     const w = 640, h = 480, rgba = new Uint8Array(w * h * 4).fill(255)
