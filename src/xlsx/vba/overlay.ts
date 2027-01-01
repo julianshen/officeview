@@ -8,7 +8,7 @@ import type { StaticTable } from './tables'
 import type { CalculatedColumn } from './calculatedColumn'
 import { batchTargets, formulaMagnitude, planChain } from './chain'
 import { recognizesCurrency } from './currencyFormat'
-import { regionOf } from '../region'
+import { regionOf, REGION_TAGS } from '../region'
 import { GRID_PICK, type GridPick, validPick, aggregateKinds, chainLimits, filterFits, roundingKinds, summaryKinds, subtotalKind, ChainOp, ROW_OPERATIONS_DISABLED, TABLE_ROWS_ONLY, MOVED_TEXT, SORT_UNSAFE, TABLE_BATCH, TABLES, CURRENCY_CELL, CURRENCY_FORMAT, DATE_CELL, DEFAULT_CURRENCY, DEFAULT_FORMATTED_TEXT, DEFAULT_NUMBER_FORMAT, FORMATTED_TEXT, NUMBER_FORMAT, WRITTEN_TEXT, validDateSerial, type Value, type Wire } from '../../worker/vba/wire'
 import { allowsRowOperations, allowsTableOperations, admittedTables, admittedRanges, admittedSheetNames, eligible, supportsChainPrecision } from './admission'
 
@@ -46,7 +46,12 @@ const dated = (style: XlsxCell['style']) => !!style && (isDateNumberStyle({ numF
   isDateFormat(style.formatCode, 'all'))
 // Find compares displayed text. Withhold custom formats that can hide or
 // decorate text, even if a particular section might leave it unchanged.
-const currencyFormat = (style: XlsxCell['style']) => !!style && recognizesCurrency(style.numFmtId, style.formatCode)
+// The format a macro's Currency write gives a cell quotes its symbol in most
+// regions ("£"#,##0.00), which the saved-format recogniser reads as text, so
+// those generated codes are recognised by name.
+const WRITTEN_CURRENCY_CODES = new Set(REGION_TAGS.map(tag => regionOf(tag)?.writtenCurrency))
+export const currencyFormat = (style: XlsxCell['style']) => !!style &&
+  (recognizesCurrency(style.numFmtId, style.formatCode) || (style.numFmtId === 7 && WRITTEN_CURRENCY_CODES.has(style.formatCode)))
 function textFormat(style: XlsxCell['style']) {
   if (!style) return false
   const code = style.formatCode

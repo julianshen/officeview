@@ -15,7 +15,7 @@ import { stampWorkbookEpoch } from '../src/charts/fill'
 import { createChartWorkspace } from '../src/charts/workspace'
 import { dateTextParse } from '../src/xlsx/formula/functions/datetime'
 import { evaluateFormula } from '../src/xlsx/formula/evaluator'
-import { writtenCurrencyFormat, WRITTEN_CURRENCY_FORMAT } from '../src/xlsx/vba/overlay'
+import { currencyFormat, writtenCurrencyFormat, WRITTEN_CURRENCY_FORMAT } from '../src/xlsx/vba/overlay'
 import type { ResolvedSemantics } from '../src/xlsx/formula/types'
 import type { XlsxCellStyle, XlsxSheet } from '../src/xlsx/types'
 
@@ -141,6 +141,9 @@ describe('Taiwan, as Excel for Windows shows it', () => {
     expect(writtenCurrencyFormat('en-US')).toBe(WRITTEN_CURRENCY_FORMAT)
     expect(writtenCurrencyFormat(undefined)).toBe(WRITTEN_CURRENCY_FORMAT)
     expect(shown('zh-TW', { numFmtId: 7, formatCode: writtenCurrencyFormat('zh-TW') }, [-37.905])).toEqual(['-$37.91'])
+    // A macro's Currency write stays a Currency cell in every region, quoted symbol or not.
+    for (const tag of REGION_TAGS) expect(currencyFormat({ numFmtId: 7, formatCode: writtenCurrencyFormat(tag) } as never), tag).toBe(true)
+    expect(currencyFormat({ numFmtId: 164, formatCode: '"£"#,##0.00;-"£"#,##0.00' } as never)).toBe(false)
   })
 })
 
@@ -268,6 +271,9 @@ describe('the other regions, measured in Excel', () => {
       expect(text(region, 46388.5625, 'hh:MM')).toBe('13:30')
     }
     expect(text('de-DE', 46388.5625, 'TT.MM.JJJJ')).toBe('01.01.2027')
+    // Each section is a number or a date code on its own: a date section does not change a number section's marks.
+    expect(text('de-DE', 1234.56, '0,00;TT.MM.JJJJ')).toBe('1234,56')
+    expect(text('de-DE', 1234.56, '#.##0,00;TT.MM.JJJJ')).toBe('1.234,56')
     expect(text('de-DE', 46388.5625, 'JJJJ-MM-TT hh:mm:ss')).toBe('2027-01-01 13:30:00')
     expect(text('de-DE', 46388.5625, 'TTTT, T. MMMM JJJJ')).toBe('Friday, 1. January 2027')
     expect(text('de-DE', 46388.5625, 'MM')).toBe('01')

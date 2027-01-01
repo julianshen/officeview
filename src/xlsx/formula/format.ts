@@ -786,10 +786,17 @@ export function textFormatOf(format: string, semantics: ResolvedSemantics): { fo
       else return gate
     } else return gate
   }
-  const dated = runs.length > 0
-  let out = ''
+  // Each section (positive;negative;zero;text) is a number code or a date code on its own.
+  const datedSections: boolean[] = [false]
+  for (const piece of pieces) {
+    if (piece.kind === 'raw' && piece.text === ';') datedSections.push(false)
+    else if (piece.kind === 'letter') datedSections[datedSections.length - 1] = true
+  }
+  let out = '', section = 0
   for (let k = 0; k < pieces.length; k++) {
     const piece = pieces[k]
+    if (piece.kind === 'raw' && piece.text === ';') section++
+    const dated = datedSections[section]
     if (piece.kind === 'raw' || piece.kind === 'letter') { out += piece.text; continue }
     if (!dated) { out += piece.kind === 'dot' ? ',' : '.'; continue }
     // In a date code the region's decimal mark follows seconds (ss,0); a dot is text.
