@@ -191,6 +191,20 @@ describe('<OfficeDoc> text selection by touch', () => {
     expect(swipe.defaultPrevented).toBe(false)
   })
 
+  test('a mouse pressed on a handle left by a finger starts no drag: the handles go and nothing stays held', async () => {
+    const { container, canvas } = await mount()
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(handles(container)).toHaveLength(2))
+    const end = container.querySelector('[data-officeview-ui="selection-handle"][data-side="end"]') as HTMLElement
+    fireEvent.pointerDown(end, { ...touch(6, 200, 130), pointerType: 'mouse' })
+    await waitFor(() => expect(handles(container)).toHaveLength(0))
+    expect(loupe(container)).toBeNull()
+    const swipe = new Event('touchmove', { bubbles: true, cancelable: true })
+    canvas.dispatchEvent(swipe)
+    expect(swipe.defaultPrevented).toBe(false)
+  })
+
   test('overlapping handles of a short word: a press takes the handle whose knob it is nearer, not the one on top', async () => {
     const { container, canvas } = await mount()
     await holdBeta(canvas, container)

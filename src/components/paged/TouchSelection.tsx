@@ -277,7 +277,9 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
 
   const handleDown = (pressed: Side) => (e: ReactPointerEvent<HTMLDivElement>) => {
     const built = indexRef.current, sel = now.current.selection
-    if (!built || !sel) return
+    // A mouse or pen on a handle left by a finger: the handles go with touch mode, so a drag begun here would
+    // lose the element that ends it.
+    if (!built || !sel || e.pointerType !== 'touch') return
     // The handles of a short word overlap, and the later one covers the other's knob: the finger takes the handle
     // whose knob it is nearer, whichever element it landed on.
     const other: Side = pressed === 'start' ? 'end' : 'start'
