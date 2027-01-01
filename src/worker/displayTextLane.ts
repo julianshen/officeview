@@ -29,7 +29,7 @@
  * never evicted for room.
  */
 import type { ColumnRule } from '../xlsx/view/contracts'
-import type { ColumnClassification } from '../xlsx/view/filter'
+import { shownNumber, shownNumberText, type ColumnClassification } from '../xlsx/view/filter'
 import { ValueIndexError } from '../xlsx/view/valueRuns'
 import { PREPARED_BUDGETS, PREPARED_COLUMN_OVERHEAD, PREPARED_STRING_OVERHEAD } from './viewerSession'
 import type { FormatAllocation } from '../xlsx/formula/format'
@@ -38,7 +38,9 @@ import { withFormatWorkspace, type FormatBudget } from '../xlsx/view/formatWorks
 /** Bytes per body row: the Uint32 dictionary id (0 = no display text). */
 export const DISPLAY_LANE_SLOT_BYTES = 4
 
-export interface DisplayLaneKey { docId: string; sheetId: string; valueGen: number; styleOwner: object; col: number; r0: number; r1: number }
+/** `only`: a lane that keeps a cell's text only when it is one of these, from
+ * `shownNumberTexts`. Such a lane costs its row slots and those few strings. */
+export interface DisplayLaneKey { docId: string; sheetId: string; valueGen: number; styleOwner: object; col: number; r0: number; r1: number; only?: readonly string[] }
 /** Formatted text by body offset (row - r0); undefined for text/blank/error cells. */
 export interface DisplayTextLane { readonly bytes: number; text(offset: number): string | undefined }
 export interface DisplayLaneSink {
@@ -78,6 +80,29 @@ export function needsDisplayText(rule: ColumnRule, classification: ColumnClassif
 }
 function readsText(rule: ColumnRule): boolean {
   return rule.kind === 'text' || (rule.kind === 'compound' && (readsText(rule.first) || readsText(rule.second)))
+}
+
+/** The operands, as `shownNumberText`, that the Equals and Does Not Equal
+ * number conditions of a rule look for among the number cells of its column,
+ * sorted; empty when the rule has no such condition or the column has no
+ * number cell. */
+export function shownNumberTexts(rule: ColumnRule, classification: ColumnClassification): string[] {
+  if (classification.kind === 'loading' || classification.kind === 'empty' || !classification.hasNumeric) return []
+  const texts = new Set<string>()
+  for (const part of rule.kind === 'compound' ? [rule.first, rule.second] : [rule])
+    if (part.kind === 'number' && (part.op === 'eq' || part.op === 'neq') && Number.isFinite(part.first)) texts.add(shownNumberText(part.first))
+  return [...texts].sort()
+}
+/** The lane a rule reads. `fill` says whether to build one. `pick` maps a
+ * cell's formatted text to what the lane stores: the whole text for a text
+ * rule, or for a number-only rule the operand the text reads as, in its one
+ * canonical spelling, so that such a lane holds at most two strings. */
+export function displayDemand(rule: ColumnRule, classification: ColumnClassification): { fill: boolean; only?: readonly string[]; pick(text: string): string | undefined } {
+  if (needsDisplayText(rule, classification)) return { fill: true, pick: text => text }
+  const only = shownNumberTexts(rule, classification)
+  if (!only.length) return { fill: false, pick: () => undefined }
+  const operands = new Map(only.map(text => [Number(text), text]))
+  return { fill: true, only, pick: text => { const shown = shownNumber(text); return shown === undefined ? undefined : operands.get(shown) } }
 }
 
 interface Entry {
@@ -138,6 +163,11 @@ export class DisplayTextLaneCache {
     // Lanes of a dead value generation or style owner are unreachable.
     this.invalidate(other => other.docId === key.docId && other.sheetId === key.sheetId && (other.valueGen !== key.valueGen || other.styleOwner !== key.styleOwner))
     const id = this.keyOf(key)
+    // An idle restricted lane serves only its own operands, and a formatter's
+    // scratch reservation cannot evict it, so it goes when another is asked
+    // for. A leased lane stays, and so does one a session pool retains: the
+    // session evicts those itself.
+    if (key.only) for (const [other, entry] of [...this.entries]) if (entry.key.only && other !== id && entry.pins === 0 && !entry.pooled) this.drop(other)
     const hit = this.entries.get(id)
     if (hit) {
       this.entries.delete(id)
@@ -267,6 +297,6 @@ export class DisplayTextLaneCache {
   private keyOf(key: DisplayLaneKey): string {
     let style = this.styleIds.get(key.styleOwner)
     if (style === undefined) { style = this.nextStyleId++; this.styleIds.set(key.styleOwner, style) }
-    return JSON.stringify([key.docId, key.sheetId, key.valueGen, style, key.col, key.r0, key.r1])
+    return JSON.stringify([key.docId, key.sheetId, key.valueGen, style, key.col, key.r0, key.r1, ...(key.only ? [key.only] : [])])
   }
 }

@@ -1,3 +1,4 @@
+import { comparisonNumber } from '../../core/worksheetMath'
 import { parseCriterion } from './wire'
 
 // Ordering rules for Range.Sort and matching rules for Range.AutoFilter,
@@ -81,11 +82,16 @@ export function filterCriterion(input: number | string): FilterCriterion | undef
   return parsed
 }
 
-// The caller supplies folded ASCII labels and uses null for a blank.
+// The caller supplies folded ASCII labels and uses null for a blank. Numbers
+// compare at 15 significant digits, as measured in Excel: "=0.3" keeps
+// 0.1 + 0.2 and ">0.3" hides it. The caller admits only cells that show their
+// stored number, so a displayed value never differs further than that.
 export function filterMatches({ op, value }: FilterCriterion, cell: string | number | boolean | null) {
   if (value === null) return (cell === null) === (op === '=')
   if (typeof value === 'string') return cell === value
   if (typeof cell !== 'number') return false
+  cell = comparisonNumber(cell)
+  value = comparisonNumber(value)
   switch (op) {
     case '=': return cell === value
     case '<>': return cell !== value
