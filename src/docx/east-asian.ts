@@ -144,3 +144,17 @@ export function scriptStretches(text: string): { text: string; eastAsian: boolea
   }
   return out
 }
+
+/** Full-width marks a canvas may set closer together when two of them stand side by side. */
+const SQUEEZED = '[\\u3000-\\u303f\\u30fb\\uff01-\\uff0f\\uff1a-\\uff1f\\uff3b-\\uff3d\\uff5b-\\uff65\\u2018\\u2019\\u201c\\u201d]'
+const SQUEEZED_PAIR = new RegExp(`(${SQUEEZED})(?=${SQUEEZED})`, 'g')
+
+/**
+ * `text` as a canvas is given it, to measure and to draw: with a zero-width space between two full-width marks that
+ * stand side by side. A canvas whose font can do so (Noto CJK, in Chromium and in Skia) sets such a pair half an em
+ * closer than the two marks apart, so a line measured as a whole and then drawn a character at a time, as a justified
+ * line is, ran past its margin by half an em a pair. Word sets each mark at its full width.
+ */
+export function unsqueezed(text: string): string {
+  return text.length > 1 ? text.replace(SQUEEZED_PAIR, '$1\u200b') : text
+}

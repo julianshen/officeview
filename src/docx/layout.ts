@@ -12,7 +12,7 @@ import { PAGE_BREAK, firstLineWithoutMarker, type DocxBlock, type DocxDocument, 
 import { paintDrawing } from './drawing'
 import type { ContentImageAsset, ContentPaintAssets } from '../drawing/content'
 import { fontFamilyCss, hasComplexScript } from './styles'
-import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianScript, isEastAsianText, scriptStretches } from './east-asian'
+import { AUTO_SPACE_EM, autoSpaceBetween, breaksBetween, eastAsianUnits, endsWithHangingMark, isEastAsianBreakable, isEastAsianScript, isEastAsianText, scriptStretches, unsqueezed } from './east-asian'
 import { AT_LEAST_EXTRA_ABOVE, AUTO_EXTRA_ABOVE, ESTIMATED_LINE_PX_PER_PT, ESTIMATED_PARAGRAPH_SHARE, lineMetrics, singleLineHeightPx } from './line-metrics'
 import { withFallbackFonts } from '../core/fonts/fallback'
 import type { FontResolver } from '../core/fonts/register'
@@ -250,7 +250,7 @@ export function createMeasurer(ctx: CanvasRenderingContext2D, familyCss: (family
     const hit = cache.get(key)
     if (hit !== undefined) return hit
     ctx.font = fontCss(style, familyCss)
-    const w = ctx.measureText(text).width
+    const w = ctx.measureText(unsqueezed(text)).width
     cache.set(key, w)
     return w
   }
@@ -2899,10 +2899,10 @@ export function renderPages(
     // A piece the shaper cannot set still has the direction the paragraph's levels gave it: the canvas, seeing the
     // piece alone, would resolve an unpaired bracket or a number by the line's direction instead.
     const level = style.levels?.[0]
-    if (level === undefined) { ctx.fillText(text, x, y); return }
+    if (level === undefined) { ctx.fillText(unsqueezed(text), x, y); return }
     const direction = ctx.direction
     ctx.direction = level & 1 ? 'rtl' : 'ltr'
-    ctx.fillText(text, x, y)
+    ctx.fillText(unsqueezed(text), x, y)
     ctx.direction = direction
   }
   const firstNumber = options?.pageNumberStart ?? 1
