@@ -260,6 +260,25 @@ describe('what a script may read for a viewer who sees only what is shown', () =
     expect(results(await runPythonJob(bytes, 'full', 'always', path))).toEqual({ F1: 'COVERED-B2!', G1: 'CELL-1-1!' })
   }, 60_000)
 
+  withLibraries('what is withheld is asked again after every placed result, since a result can change what is drawn', async () => {
+    const path = service(), doc = await fixture(), sheet = doc.sheets[0].name
+    const a1 = { kind: 'range' as const, text: 'A1', sheet, top: 0, left: 0, bottom: 0, right: 0 }
+    const plan: PythonPlan = { initialization: '', run: true, steps: [
+      { id: 0, sheet, ref: 'H1', code: 'xl(%P2%)', returns: 'value', inputs: [a1], replace: true },
+      { id: 1, sheet, ref: 'H2', code: '1', returns: 'value', inputs: [], replace: true },
+      { id: 2, sheet, ref: 'H3', code: 'len(str(xl(%P2%)))', returns: 'value', inputs: [a1], replace: true },
+    ] }
+    // A1 is withheld until a result has been placed, as a cell under a saved picture is until its fresh value lands.
+    let placed = 0, asked = 0
+    const kinds: string[] = []
+    await runPythonPlan(doc, plan, () => connectRunner(path), {
+      withheld: () => { asked++; return placed === 0 ? new Set([0]) : new Set<number>() },
+      place: (_step, result) => { placed++; kinds.push(result.type); return [] },
+    })
+    expect(kinds).toEqual(['error', 'scalar', 'scalar'])
+    expect(asked).toBe(2)
+  }, 60_000)
+
   withLibraries('on a sheet whose coverage cannot be told, every read is an error in the script', async () => {
     const path = service(), bytes = await withPythonCells(await unresolvedAnchor(), CELLS, SCRIPTS)
     expect(results(await runPythonJob(bytes, 'visible-only', 'always', path))).toEqual({ F1: 'error', G1: 'error' })

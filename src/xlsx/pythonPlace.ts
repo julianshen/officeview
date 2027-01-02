@@ -148,18 +148,31 @@ export function placePythonResult(doc: XlsxDocument, sheetIndex: number, ref: st
       if (lines.added) reshaped = true
       for (let r = 0; r < grid.rows; r++) {
         const line = lines.rows[r]
-        // A row made for this spill is filled left to right: nothing to look for in it.
-        const made = line.cells.length === 0
+        // The row's cells are looked up once, and the cells the spill makes are put among them in one pass: a wide
+        // spill over a row that already has cells must not cost a search of the row per cell.
+        const have = new Map<number, XlsxCell>()
+        let ordered = true
+        for (let i = 0; i < line.cells.length; i++) {
+          const cell = line.cells[i]
+          if (i > 0 && line.cells[i - 1].col >= cell.col) ordered = false
+          if (!have.has(cell.col)) have.set(cell.col, cell)
+        }
+        const made: XlsxCell[] = []
         for (let c = 0; c < grid.cols; c++) {
-          let cell = r === 0 && c === 0 ? anchor : made ? undefined : cellOf(line, col + c)
+          let cell = r === 0 && c === 0 ? anchor : have.get(col + c)
           if (!cell) {
             cell = { ref: `${columnToLetters(col + c)}${row + r + 1}`, row: row + r, col: col + c, value: null, styleIndex: 0 }
-            if (made) line.cells.push(cell)
-            else { const where = line.cells.findIndex(other => other.col > col + c); if (where < 0) line.cells.push(cell); else line.cells.splice(where, 0, cell) }
-            reshaped = true
+            made.push(cell)
           }
           write(cell, grid.values[r][c])
         }
+        if (made.length === 0) continue
+        reshaped = true
+        if (line.cells.length === 0 || !ordered) { for (const cell of made) line.cells.push(cell); continue }
+        const merged: XlsxCell[] = []
+        let i = 0, j = 0
+        while (i < line.cells.length || j < made.length) merged.push(j >= made.length || (i < line.cells.length && line.cells[i].col < made[j].col) ? line.cells[i++] : made[j++])
+        line.cells = merged
       }
       anchor.arrayRef = `${anchor.ref}:${columnToLetters(after.maxCol)}${after.maxRow + 1}`
       anchor.dynamicArray = true

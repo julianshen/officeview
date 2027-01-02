@@ -181,7 +181,10 @@ export async function runPythonPlan(
 
       if (!step.replace) continue
       if (options.place) {
-        for (const index of options.place(step, outcome.result)) { const changed = doc.sheets[index]; if (changed) { indexes.delete(changed); withheldSets.delete(changed) } }
+        for (const index of options.place(step, outcome.result)) { const changed = doc.sheets[index]; if (changed) indexes.delete(changed) }
+        // What is withheld follows what is drawn and what is written: a fresh value takes its cell's saved picture
+        // away, and text can reach under a shape. So it is worked out again after every result that was placed.
+        withheldSets.clear()
         continue
       }
       // What later steps read from this cell, and from the cells a grid spills into.

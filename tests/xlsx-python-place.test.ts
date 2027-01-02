@@ -96,6 +96,26 @@ describe('placePythonResult', () => {
     expect(took).toBeLessThan(2500)
   })
 
+  it('a wide spill over rows that already have cells is placed in time that grows with its size, cells in order', async () => {
+    // Every row of the spill already has a cell in column H and one far to the right.
+    const height = 30, width = 12_000
+    const rows = Array.from({ length: height }, (_, r) => `<row r="${r + 1}">${r === 0 ? PY : ''}<c r="H${r + 1}" s="0"/><c r="XFD${r + 1}"><v>9</v></c></row>`).join('')
+    const doc = await open(rows)
+    const values = Array.from({ length: height }, (_, r) => Array.from({ length: width }, (_, c) => r * width + c))
+    const started = performance.now()
+    const out = placePythonResult(doc, 0, 'A1', { type: 'grid', rows: height, cols: width, values })
+    const took = performance.now() - started
+    expect(out.blocked).toBeUndefined()
+    for (const line of doc.sheets[0].rows) {
+      expect(line.cells.length).toBe(width + 1)
+      expect(line.cells.every((cell, i) => i === 0 || line.cells[i - 1].col < cell.col)).toBe(true)
+    }
+    expect(doc.sheets[0].rows[2].cells[7]).toMatchObject({ ref: 'H3', value: 2 * width + 7 })
+    expect(doc.sheets[0].rows[29].cells[width]).toMatchObject({ ref: 'XFD30', value: 9 })
+    // Cell by cell searching took tens of seconds at this size.
+    expect(took).toBeLessThan(5000)
+  }, 60_000)
+
   it('a sheet whose rows are out of order still gets each spill row once', async () => {
     const doc = await open(`<row r="3"><c r="C3"><v>1</v></c></row><row r="1">${PY}</row>`)
     placePythonResult(doc, 0, 'A1', { type: 'grid', rows: 4, cols: 1, values: [[1], [2], [3], [4]] })
