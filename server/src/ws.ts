@@ -309,7 +309,7 @@ function resolveFilter(lists: ListLedger, sheetIndex: number, viewGen: number, r
   return { range: { ...req.range }, columns }
 }
 
-interface Conn {
+export interface Conn {
   ip: string
   origin: string
   url: string

@@ -2,7 +2,7 @@
   "name": "@officeview/stream-server",
   "private": true,
   "type": "module",
-  "description": "WS-only demo stream server for officeview (spec 2026-11-07 \u00a79).",
+  "description": "The officeview stream server, from a checkout. The package that is published is built into dist/ (scripts/build.ts).",
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit -p tsconfig.json"

@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import type { PythonRunMode } from '../../../src/xlsx/pythonPlan'
 import type { PythonJobReport, PythonJobResult, PythonPatch } from './job'
 import type { PythonJobRequest } from './job-worker'
+import { PYTHON_JOB_WORKER } from '../paths'
 
 export type PythonOutcome =
   /** Fresh results to show. */
@@ -59,7 +60,7 @@ function size(patch: PythonPatch): number {
 
 function threadJob(deadlineMs: number): PythonJob {
   return (request) => new Promise<PythonJobResult>((resolve, reject) => {
-    const worker = new Worker(new URL('./job-worker.ts', import.meta.url).href)
+    const worker = new Worker(PYTHON_JOB_WORKER)
     const timer = setTimeout(() => { worker.terminate(); reject(new Error('the run was given up: it took too long')) }, deadlineMs)
     const done = () => { clearTimeout(timer); worker.terminate() }
     worker.onmessage = (event: MessageEvent) => { done(); const data = event.data as PythonJobResult | { failed: string }; if ('failed' in data) reject(new Error(data.failed)); else resolve(data) }
