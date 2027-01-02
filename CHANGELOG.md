@@ -10,6 +10,20 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Selecting text by touch in Word, PowerPoint and Excel pages.** Press and hold a word to select it, then drag to
+  extend the selection. A finished selection has a handle at each end, a loupe shows the text under the finger while
+  an end moves, and a Copy button stands beside the selection. Near the top or bottom edge the pages scroll under
+  the finger. A double tap still selects a word. A swipe that starts without a hold scrolls as before.
+- **Selecting a range by touch in the interactive spreadsheet viewer.** The selected cell has a handle on two
+  corners; dragging one selects a range, and the sheet scrolls when the finger reaches an edge.
+
+### Changed
+
+- A finger dragged sideways across a page no longer selects text by accident: touch selection starts with a hold or a
+  double tap. Mouse selection is unchanged.
+
 ## [0.15.0] - 2027-01-01
 
 ### Upgrading from 0.14.0
