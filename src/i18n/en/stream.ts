@@ -2,6 +2,10 @@
 export const stream = {
   'stream.textOff': "Text selection and search aren't available in this view.",
   'stream.ended': 'This viewing session has ended.',
+  'stream.pythonRunning': 'Python is running on the server. Saved results are shown until it finishes.',
+  'stream.pythonReady': 'Fresh Python results are ready. Reload to see them.',
+  'stream.pythonRan': 'Some cells show Python results computed by this server, not by Excel.',
+  'stream.pythonPartial': 'Python ran only in part on this server. Some cells show fresh results, and the others show saved ones.',
   'stream.printPages': 'Print pages',
   'stream.printSheets': 'Print sheets',
   'stream.from': 'From',

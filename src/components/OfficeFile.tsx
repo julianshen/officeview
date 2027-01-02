@@ -3,6 +3,7 @@
  * detects the format from [Content_Types].xml, parses it, and hands the
  * document model to <OfficeDoc>. Accepts a promise for async usage.
  */
+import { PYTHON_READY_CODE } from '../core/python'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
 import { OfficeDoc, type OfficeDocProps } from './OfficeDoc'
 import { SlideShowError, type OfficeViewerHandle } from './present'
@@ -146,8 +147,24 @@ export function useOfficeFile(
     // a session through the lazy remote chunk and never reaches a byte reader.
     const openRemote = (src: StreamSource) => import('../stream/remote/open').then((m) => m.openRemoteDocument(src, {
       signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets, streamImages: latest.current.streamImages,
-      onNotice: (n) => { if (!cancelled) latest.current.onStreamNotice?.(n) },
+      onNotice: (n) => { if (!cancelled) { latest.current.onStreamNotice?.(n); if (n.code === PYTHON_READY_CODE) reopen(src) } },
     }))
+    // The server finished running the workbook's Python while this session showed the saved results. The results are
+    // a document of their own, so the source is opened once more and shown in place of this one. Once only: a second
+    // open that is told the same keeps what it shows, and so does a source that cannot be opened again (the line in
+    // the view then says fresh results are ready).
+    let reopened = false
+    const reopen = (src: StreamSource) => {
+      if (reopened) return
+      reopened = true
+      openRemote(src).then((document) => {
+        if (cancelled) { release(document); return }
+        const shown = loaded
+        loaded = document
+        setState({ status: 'ready', document })
+        release(shown)
+      }, () => {})
+    }
     // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
     const worded = (show: (text?: Loaded | null) => void) => {
       if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x ?? textLoader.english) })

@@ -18,3 +18,14 @@ export const PYTHON_PARTIAL_CODE = 'python-partial'
  */
 export const PYTHON_STATE_MESSAGE = 'python-state'
 export type PythonStateMessage = { type: typeof PYTHON_STATE_MESSAGE; state: 'ready' | 'saved' }
+/** Client only, never on the wire: the run ended with fresh results, which the next open of the document shows. */
+export const PYTHON_READY_CODE = 'python-ready'
+/** The message key of the line a remote view shows for the manifest's Python notice, if it has one. */
+export function pythonNoticeKey(notices: readonly string[]): 'stream.pythonRunning' | 'stream.pythonReady' | 'stream.pythonRan' | 'stream.pythonPartial' | 'core.python' | undefined {
+  if (notices.includes(PYTHON_RUNNING_CODE)) return 'stream.pythonRunning'
+  if (notices.includes(PYTHON_READY_CODE)) return 'stream.pythonReady'
+  if (notices.includes(PYTHON_PARTIAL_CODE)) return 'stream.pythonPartial'
+  if (notices.includes(PYTHON_RAN_CODE)) return 'stream.pythonRan'
+  if (notices.includes(PYTHON_NOTICE_CODE)) return 'core.python'
+  return undefined
+}

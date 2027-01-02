@@ -267,7 +267,7 @@ export interface InteractiveSheetDocProps {
    * a refused stream copy (S3 item 10's strings, which need the manifest's copy caps); `a11y` is the manifest's
    * `caps.a11y` mode, which a 4b stream's grid text follows (P10; absent: off). `copyAllowed` reads the stream's copy
    * permission from its manifest at call time, for the viewer controller (a resume may change it before a re-render). */
-  remoteChrome?: { textUnavailable: string; /** The session says the upload carries macros: the macro line is shown. */ macros?: boolean; print: () => void; toolbar: ReactNode; /** Gives the words of a refused copy, as they read when they are shown. */ copyFailure?: (error: unknown) => () => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
+  remoteChrome?: { textUnavailable: string; /** The session says the upload carries macros: the macro line is shown. */ macros?: boolean; /** The session's line about the workbook's Python cells: its words, or `true` for the saved-results line. */ python?: string | true; print: () => void; toolbar: ReactNode; /** Gives the words of a refused copy, as they read when they are shown. */ copyFailure?: (error: unknown) => () => string; a11y?: StreamA11yMode; copyAllowed?: () => boolean }
   /** @internal Called after each committed selection change (the stream selection parity tests). */
   onSelection?: (sheetId: string, selection: GridSelection) => void
   /** @internal The viewer controller's link (controller/sheet.ts): a fresh bridge after each commit, null once unmounted. */
@@ -3770,6 +3770,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     props.remoteChrome && (!streamText || !allowCopy || streamA11yMode === 'off') ? props.remoteChrome.textUnavailable : '',
     streamText && activeSheetId && streamText.wireLayout(activeSheetId).authorHidden ? t('sheet.streamAuthorHidden') : '',
     props.remoteChrome?.macros ? coreText('core.macros') : '',
+    props.remoteChrome?.python === true ? coreText('core.python') : props.remoteChrome?.python ?? '',
   ].filter(Boolean) : []
 
   const onSheetChange = (sheetId: string) => {

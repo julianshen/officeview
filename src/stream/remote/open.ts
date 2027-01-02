@@ -3,6 +3,7 @@ import { canvasBackend, type CanvasBackend } from '../../core/canvas-backend'
 import type { Manifest } from '../manifest'
 import type { StreamSource } from '../source'
 import { RASTER_WEBP_FEATURE } from '../raster'
+import { PYTHON_FEATURE } from '../../core/python'
 import { SHEET_TILES_FEATURE, SHEET_VIEW_FEATURE } from '../sheet-wire'
 import { resolveFaces } from './faces'
 import { createRemoteDoc, type RemoteOfficeDoc } from './remote-doc'
@@ -59,9 +60,14 @@ export function decodesLosslessWebp(backend: CanvasBackend, o: { signal?: AbortS
   return p
 }
 
+/**
+ * The HELLO features. `python@1` (the client shows Python results computed by the server, and reacts when a run ends)
+ * goes with the sheet features: a client that asks for sheets as pages (`streamSheets: 'units'`) sends Stage 3's HELLO
+ * as before, and is shown the results the file saved.
+ */
 export async function openRemoteDocument(source: StreamSource, o: OpenRemoteOptions = {}): Promise<RemoteOfficeDoc> {
   const webp = o.streamImages !== 'png' && await decodesLosslessWebp(o.backend ?? canvasBackend(), { signal: o.signal })
-  const features = [...(o.streamSheets === 'units' ? [] : [o.streamSheets === 'tiles' ? SHEET_TILES_FEATURE : SHEET_VIEW_FEATURE]), ...(webp ? [RASTER_WEBP_FEATURE] : [])]
+  const features = [...(o.streamSheets === 'units' ? [] : [o.streamSheets === 'tiles' ? SHEET_TILES_FEATURE : SHEET_VIEW_FEATURE]), ...(webp ? [RASTER_WEBP_FEATURE] : []), ...(o.streamSheets === 'units' ? [] : [PYTHON_FEATURE])]
   const session = await StreamSession.open(source, {
     ...(o.client ? { client: o.client } : {}),
     ...(o.signal ? { signal: o.signal } : {}),

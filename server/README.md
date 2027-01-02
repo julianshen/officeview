@@ -1079,3 +1079,58 @@ streaming sheet viewer and a streamed slideshow draw them as the pages do.
 
 The value is part of every document's layout fingerprint, so changing it never
 reuses a layout made with the other setting.
+
+## Python cells (`OV_PYTHON`, `OV_PYTHON_RUNNER`)
+
+Off by default. A workbook with Python in Excel cells then shows the results
+the file saved, and nothing is run.
+
+**Not for production yet.** The sandbox has automated escape tests, but its
+isolation has not been reviewed by a second person and the Kubernetes backend
+is not built. Use it on a test deployment only.
+
+`OV_PYTHON` is `off` (default), `missing` (a Python cell with no usable saved
+result is run) or `always` (every Python cell is run). `OV_PYTHON_RUNNER` is
+the absolute path of the Unix socket of the runner service, `ov-pyrunner`
+(`src/python/pyrunner.ts`). A mode other than `off` with no runner is a
+startup error: the stream server never runs workbook code itself, and neither
+does the browser.
+
+What a viewer sees:
+
+1. The first viewer of a workbook gets the saved results and the notice
+   `python-running`. The run belongs to the workbook, not to the session: it
+   goes on if that viewer leaves, and at most two are prepared at once.
+2. When the run ends the session is sent one message,
+   `{ "type": "python-state", "state": "ready" | "saved" }`. On `ready` the
+   viewer opens the document again; on `saved` nothing changed, and the
+   notice becomes `python-not-run`.
+3. A workbook shown with a run's results is a document of its own, with its
+   own `docRef`, so nothing rendered from the saved workbook is served for it.
+   Its notice is `python-ran`, or `python-partial` when the run ended early or
+   a cell that ran still shows its saved result. The formulas that read a
+   Python cell are recalculated.
+4. Results are kept in memory per workbook and content policy (256 MiB, least
+   recently used first out), and later viewers get them at once. A run that
+   reached no sandbox is tried again by the next open.
+
+Who gets fresh results: a workbook, opened by a client that lists the
+`python@1` feature (the viewer sends it with the sheet features), for a
+viewer whose `authorize` decision does not say `policy.python: false`.
+Everyone else gets the saved results and `python-not-run`. `policy.python`
+can only narrow: `true` does not turn Python on where `OV_PYTHON` is `off`.
+
+Limits, all enforced outside the sandbox: a run may read 2 million cells and
+about 10 MB of cell values; one cell has 15 seconds and a run 30; the
+results of one run are held to 64 MiB. A read past the input limit is an
+error in that script. A run cut short leaves the cells it reached with their
+fresh results and the rest as saved.
+
+The audit row of a session (`python`) records what it was shown and, for
+fresh results, the run: mode, sandbox kind, version and image, the number of
+cells that ran, were replaced, failed and differ from the saved results, the
+time, and why it ended early. It holds no script text and no cell value.
+
+Not yet: a picture or an object from a fresh run (the cell keeps what the
+file saved); charts and sparklines that read Python cells (drawn from the
+saved results); tables, defined names and connections through `xl()`.
