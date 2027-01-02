@@ -124,6 +124,18 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(run.cell('[[1, 2], [3]]')['values'], [[1, 2], [3, None]])
         self.assertEqual(run.cell('{"k": 1}')['value'], "{'k': 1}")
 
+    def test_a_reference_is_read_only_outside_string_literals(self):
+        run = self.run_of()
+        one = {'2': {'rows': 1, 'cols': 1, 'values': [[5]]}}
+        self.assertEqual(run.cell('"%P2%"', one)['value'], '%P2%')
+        self.assertEqual(run.cell("'''rate: %P2% of\n%P3%'''", one)['value'], 'rate: %P2% of\n%P3%')
+        self.assertEqual(run.cell('import re\nre.sub(r"%P(\\d)%", r"<\\1>", "a %P7% b")', one)['value'], 'a <7> b')
+        self.assertEqual(run.cell('"%P2%: " + str(xl(%P2%))  # %P2%', one)['value'], '%P2%: 5')
+        self.assertEqual(run.cell('f"{xl(%P2%) + 1}"', one)['value'], '6')
+        self.assertEqual(run.cell('x = 1\nxl(\n  %P2%\n) * 2', one)['value'], 10)
+        # A remainder written with spaces is arithmetic, not a reference.
+        self.assertEqual(run.cell('P2 = 3\n7 % P2 % 2', one)['value'], 1)
+
     def test_the_1904_date_system(self):
         run = self.run_of('import datetime', date1904=True)
         self.assertEqual(run.cell('datetime.date(1904, 1, 2)')['value'], 1)
@@ -161,6 +173,18 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(run.cell('[[0] * 1001] * 1000')['error'], '#SPILL!')
         self.assertEqual(run.cell('[]')['error'], '#CALC!')
         self.assertEqual(run.cell('"\\ud800"')['error'], '#CALC!')
+        # Over a limit of the server's decoder: an error in this cell, never a frame the decoder would refuse.
+        self.assertEqual(run.cell('[[0] * 20000]')['error'], '#SPILL!')
+        big = run.cell('[[123456789.25] * 1000] * 600')
+        self.assertEqual((big['type'], big['error']), ('error', '#CALC!'))
+        self.assertEqual(run.cell('"\\U0001f600" * 40000')['error'], '#CALC!')
+        self.assertEqual(len(run.cell('"\\U0001f600" * 32768')['value']), 32768)
+        clipped = run.cell('raise ValueError("\\U0001f600" * 40000)')
+        self.assertLessEqual(len(clipped['message'].encode('utf-16-le')) // 2, 64 * 1024)
+        clipped.get('message').encode('utf-8')
+        text = run.cell('class Long:\n    def __str__(self):\n        return "a" + "\\U0001f600" * 40000\nLong()', returns='object')['text']
+        self.assertLessEqual(len(text.encode('utf-16-le')) // 2, 64 * 1024)
+        text.encode('utf-8')
         self.assertEqual(run.cell('2 + 2')['value'], 4)
 
     def test_printing_cannot_break_the_frames(self):

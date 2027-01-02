@@ -20,15 +20,21 @@ import re
 import struct
 import sys
 import time
+import tokenize
 import traceback
 
 PROTOCOL = 1
-TEXT_MAX = 64 * 1024
+# The server's decoder enforces these. They are repeated here only so that a result over a limit becomes an error in
+# its own cell: sent as it is, the decoder would refuse the frame and the whole run would end.
+TEXT_MAX = 64 * 1024  # UTF-16 units, as the server counts them
 GRID_MAX_CELLS = 1_000_000
+GRID_MAX_ROWS = 1_048_576
+GRID_MAX_COLS = 16_384
+RESULT_MAX = 1024 * 1024  # the bytes of a result that carries no picture
 IMAGE_MAX = 4 * 1024 * 1024
 PREVIEW_ROWS = 10
 LIBRARIES = ('numpy', 'pandas', 'matplotlib', 'seaborn', 'statsmodels', 'scipy', 'scikit-learn')
-PLACEHOLDER = re.compile(r'%P(\d{1,4})%')
+PLACEHOLDER_NAME = re.compile(r'P(\d{1,4})\Z')
 
 
 class Unreturnable(Exception):
@@ -57,10 +63,29 @@ def read_step(stream):
     return None if body is None else json.loads(body.decode('utf-8'))
 
 
+def encode(message):
+    return json.dumps(message, allow_nan=False, ensure_ascii=False).encode('utf-8')
+
+
 def write_frame(stream, message):
-    body = json.dumps(message, allow_nan=False, ensure_ascii=False).encode('utf-8')
+    body = message if isinstance(message, bytes) else encode(message)
     stream.write(struct.pack('>I', len(body)) + body)
     stream.flush()
+
+
+def units(text):
+    """The text's length in UTF-16 units, which is how the server counts it."""
+    return len(text.encode('utf-16-le', 'surrogatepass')) // 2
+
+
+def clip(text):
+    """The text cut to the limit, never through the middle of a character."""
+    if len(text) <= TEXT_MAX // 2 or units(text) <= TEXT_MAX:
+        return text
+    cut = text.encode('utf-16-le', 'surrogatepass')[:TEXT_MAX * 2]
+    if 0xD8 <= cut[-1] <= 0xDB:  # the first half of a pair whose second half was cut off
+        cut = cut[:-2]
+    return cut.decode('utf-16-le', 'surrogatepass')
 
 
 def serial(value, date1904):
@@ -91,15 +116,14 @@ def scalar(value, date1904):
             return None
         return value if math.isfinite(value) else {'error': '#NUM!'}
     if isinstance(value, str):
-        if len(value) > TEXT_MAX:
+        if len(value) > TEXT_MAX // 2 and units(value) > TEXT_MAX:
             raise Unreturnable('#CALC!', 'a text of {} characters is too long for a cell'.format(len(value)))
         return value
     if isinstance(value, (datetime.datetime, datetime.date)):
         if value != value:  # NaT
             return None
         return serial(value, date1904)
-    text = str(value)
-    return text if len(text) <= TEXT_MAX else text[:TEXT_MAX]
+    return clip(str(value))
 
 
 def grid(rows, date1904):
@@ -107,7 +131,7 @@ def grid(rows, date1904):
     width = max((len(row) for row in rows), default=0)
     if not rows or width == 0:
         raise Unreturnable('#CALC!', 'an empty result')
-    if len(rows) * width > GRID_MAX_CELLS:
+    if len(rows) > GRID_MAX_ROWS or width > GRID_MAX_COLS or len(rows) * width > GRID_MAX_CELLS:
         raise Unreturnable('#SPILL!', 'a result of {} by {} cells is too large'.format(len(rows), width))
     values = [[scalar(v, date1904) for v in row] + [None] * (width - len(row)) for row in rows]
     return {'rows': len(rows), 'cols': width, 'values': values}
@@ -187,7 +211,7 @@ def as_object(value, date1904):
         figure = pending_figure()
     if figure is not None:
         return {'type': 'object', 'typeName': 'Image', 'text': 'Image', 'png': figure_png(figure)}
-    out = {'type': 'object', 'typeName': type(value).__name__, 'text': str(value)[:TEXT_MAX]}
+    out = {'type': 'object', 'typeName': type(value).__name__, 'text': clip(str(value))}
     pandas = sys.modules.get('pandas')
     if pandas is not None and isinstance(value, pandas.DataFrame) and len(value.columns):
         head = value.head(PREVIEW_ROWS)
@@ -196,9 +220,36 @@ def as_object(value, date1904):
     return out
 
 
+def with_references(code):
+    """The script with each `%Px%` made a reference handle. Text inside a string literal is left as it is.
+
+    `%P2%` is not Python, but it is three Python tokens: `%`, the name `P2`, `%`. Only that run of tokens, with nothing
+    between them, is a reference; the same characters inside a string are one string token and are not touched.
+    """
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return code  # not Python: parsing it reports the error
+    lines = code.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+    at = lambda position: starts[position[0] - 1] + position[1]
+    spans = []
+    for first, name, last in zip(tokens, tokens[1:], tokens[2:]):
+        if first.type != tokenize.OP or first.string != '%' or last.type != tokenize.OP or last.string != '%':
+            continue
+        number = PLACEHOLDER_NAME.match(name.string) if name.type == tokenize.NAME else None
+        if number and first.end == name.start and name.end == last.start:
+            spans.append((at(first.start), at(last.end), number.group(1)))
+    for start, end, number in reversed(spans):
+        code = code[:start] + '__ov_ref__({})'.format(number) + code[end:]
+    return code
+
+
 def run_cell(code, namespace):
     """Runs a script as a notebook cell: the value of its last expression is the result."""
-    source = PLACEHOLDER.sub(lambda m: '__ov_ref__({})'.format(m.group(1)), code)
+    source = with_references(code)
     tree = ast.parse(source, '<cell>', 'exec')
     last = tree.body[-1] if tree.body and isinstance(tree.body[-1], ast.Expr) else None
     if last is not None:
@@ -211,11 +262,11 @@ def run_cell(code, namespace):
 
 def failure(error):
     if isinstance(error, Unreturnable):
-        return {'type': 'error', 'error': error.error, 'message': str(error)[:TEXT_MAX]}
+        return {'type': 'error', 'error': error.error, 'message': clip(str(error))}
     import excel
     code = '#BLOCKED!' if isinstance(error, excel.XlUnavailable) else '#PYTHON!'
     text = ''.join(traceback.format_exception_only(type(error), error)).strip()
-    return {'type': 'error', 'error': code, 'message': text[:TEXT_MAX]}
+    return {'type': 'error', 'error': code, 'message': clip(text)}
 
 
 def versions():
@@ -274,11 +325,14 @@ def main():
             close_figures()
             excel._bind({})
         head = {'step': 'result', 'id': step['id'], 'ms': int((time.monotonic() - began) * 1000)}
+        # The whole frame is built and measured before its first byte goes out.
         try:
-            write_frame(frames, {**head, **body})
+            frame = encode({**head, **body})
+            if 'png' not in body and len(frame) > RESULT_MAX:
+                frame = encode({**head, 'type': 'error', 'error': '#CALC!', 'message': 'a result of {} bytes is too large'.format(len(frame))})
         except (ValueError, UnicodeError) as error:
-            # Nothing was written: the whole frame is built before the first byte goes out.
-            write_frame(frames, {**head, 'type': 'error', 'error': '#CALC!', 'message': 'the result cannot be sent: {}'.format(type(error).__name__)})
+            frame = encode({**head, 'type': 'error', 'error': '#CALC!', 'message': 'the result cannot be sent: {}'.format(type(error).__name__)})
+        write_frame(frames, frame)
 
 
 if __name__ == '__main__':
