@@ -66,7 +66,9 @@ describe.skipIf(!where)('escape tests in a Firecracker microVM', () => {
     const vm = await open()
     expect(await vm.value('",".join(str(n) for n in (os.getuid(), os.geteuid(), os.getgid(), len(os.getgroups())))')).toBe('65534,65534,65534,0')
     expect(await vm.fails('os.setuid(0)')).toMatch(/PermissionError/)
-    expect(await vm.value('",".join(sorted(os.environ))')).toBe('HOME,MPLBACKEND,MPLCONFIGDIR,TMPDIR')
+    // LC_CTYPE is set by Python itself at start, to read text as UTF-8. Nothing comes from the host.
+    expect(await vm.value('",".join(sorted(os.environ))')).toBe('HOME,LC_CTYPE,MPLBACKEND,MPLCONFIGDIR,TMPDIR')
+    expect(await vm.value('os.environ["LC_CTYPE"]')).toBe('C.UTF-8')
     expect(await vm.value('os.getpid()')).toBe(1)
     expect(await vm.fails('os.kill(2, 9)')).toMatch(/ProcessLookupError|PermissionError/)
     vm.run.close()
@@ -113,7 +115,9 @@ describe.skipIf(!where)('escape tests in a Firecracker microVM', () => {
     const run = await PythonRun.open(box, INIT, { runMs: 60_000, cellMs: 3_000, helloMs: 20_000 })
     expect(await run.cell({ id: 0, returns: 'value', code: 'while True: pass', args: {} })).toMatchObject({ ended: 'cell-timeout' })
     expect(await box.read()).toBeNull()
-    await Bun.sleep(300)
-    expect(Bun.spawnSync(['pgrep', '-x', 'firecracker']).stdout.toString().trim()).toBe('')
+    // No Firecracker process is left on the host, from this run or from any run before it in this file.
+    const left = () => Bun.spawnSync(['ps', '-C', 'firecracker', '-o', 'pid=,stat=,etime=,args=']).stdout.toString().trim()
+    for (let i = 0; i < 25 && left(); i++) await Bun.sleep(200)
+    expect(left()).toBe('')
   }, T)
 })
