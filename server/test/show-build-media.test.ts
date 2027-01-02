@@ -116,7 +116,8 @@ describe.skipIf(!info)('show plans carry audio media (Task 4)', () => {
     expect(cmds(built((await plan(await playFromDeck(1800))).r).plan)).toEqual(['playFrom(1800)'])
     expect(cmds(built((await plan(await playFromDeck(1800.5))).r).plan)).toEqual([''])
     expect(cmds(built((await plan(await playFromDeck('0.0000001'))).r).plan)).toEqual(['playFrom(0.0000001)'])
-  })
+    // Three plan builds: 4.8 s on main's CI run and 5.4 to 5.5 s on two later runs, against bun's 5 s default.
+  }, 30_000)
 
   it('one audio part used as two effect sounds and the transition sound ships one record (X13)', async () => {
     const sound = (id: number) => audioNode(id, '<p:sndTgt r:embed="rIdSnd1" name="a.wav"/>')
