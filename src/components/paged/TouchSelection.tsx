@@ -19,6 +19,7 @@ import { Ban, Check, Copy, Search, Share2, TextSelect } from 'lucide-react'
 import type { TextIndex } from '../../core/search'
 import { hitTest, isEmptyRange, textForRange, type CaretPos, type SelectionRange } from '../../core/selection'
 import type { Transform } from '../../core/zoom'
+import { controls } from '../../i18n/en/controls'
 import { paged } from '../../i18n/en/paged'
 import { useText } from '../../i18n/react'
 import type { Paintable } from '../../render/paint'
@@ -53,7 +54,7 @@ const uiTarget = (target: EventTarget | null): boolean => target instanceof Elem
 
 export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
   const { containerRef, pages, selection } = p
-  const t = useText(paged)
+  const t = useText(paged), c = useText(controls)
   // Handles belong to a selection made by touch: a mouse user keeps the plain highlight.
   const [touchMode, setTouchMode] = useState(false)
   const [index, setIndex] = useState<TextIndex>()
@@ -412,17 +413,17 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
       { top: view.top, height: view.height || el.clientHeight, width: places.width }, Math.min(menuWidth, places.width - 8))
     const state = p.copy?.state
     return (
-      <div ref={menuRef} role="toolbar" aria-label={t('paged.selectionMenu')} data-officeview-ui="selection-menu"
+      <div ref={menuRef} role="toolbar" aria-label={c('controls.selectionMenu')} data-officeview-ui="selection-menu"
         className="ov:absolute ov:z-3 ov:flex ov:items-stretch ov:whitespace-nowrap ov:overflow-x-auto ov:rounded-control ov:bg-dock ov:shadow-popover"
         style={{ height: MENU_HEIGHT, left: at.left, top: at.top, maxWidth: places.width - 8, visibility: menuWidth ? undefined : 'hidden' }}>
         {p.copy && (
           <button type="button" data-officeview-ui="selection-copy" data-state={state === 'done' ? 'copied' : state === 'failed' ? 'blocked' : 'idle'} onClick={p.copy.onCopy} className={item}>
             <Icon icon={state === 'done' ? Check : state === 'failed' ? Ban : Copy} name={state === 'done' ? 'check' : state === 'failed' ? 'ban' : 'copy'} />
-            {state === 'done' ? t('paged.copied') : state === 'failed' ? t('paged.copyBlocked') : t('paged.copy')}
+            {state === 'done' ? t('paged.copied') : state === 'failed' ? t('paged.copyBlocked') : c('controls.copy')}
           </button>
         )}
         <button type="button" data-officeview-ui="selection-select-all" onClick={() => void selectAll()} className={item}>
-          <Icon icon={TextSelect} name="text-select" />{t('paged.selectAll')}
+          <Icon icon={TextSelect} name="text-select" />{c('controls.selectAll')}
         </button>
         {p.find && (
           <button type="button" data-officeview-ui="selection-find" onClick={() => void findSelection()} className={item}>
@@ -431,7 +432,7 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
         )}
         {canShare && (
           <button type="button" data-officeview-ui="selection-share" onClick={() => void share()} className={item}>
-            <Icon icon={Share2} name="share" />{t('paged.share')}
+            <Icon icon={Share2} name="share" />{c('controls.share')}
           </button>
         )}
       </div>
