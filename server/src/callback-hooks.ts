@@ -90,6 +90,7 @@ const POLICY_FIELDS: Record<string, (v: unknown) => boolean> = {
   copy: (v) => v === false || v === 'full' || isCaps(v, 'maxParagraphs', 'maxSessionParagraphs'),
   textA11y: (v) => typeof v === 'boolean',
   notes: (v) => typeof v === 'boolean',
+  python: (v) => typeof v === 'boolean',
   timeZone: (v) => typeof v === 'string' && v.length > 0 && v.length <= 64,
 }
 /**

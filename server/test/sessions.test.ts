@@ -34,7 +34,13 @@ describe('session table', () => {
 
 describe('effective policy (§2 item 5 defaults; Stage-2a forensic)', () => {
   it('defaults are protected and apply the forensic mark', () => {
-    expect(effectivePolicy({ policy: {} })).toEqual({ contentPolicy: 'visible-only', projection: 'final-raster', visibleMark: 'fixed', forensicMark: true, forensicRequested: true, print: { maxPages: null, maxSessionPages: null }, role: 'audience', relaxed: false, copy: false, textA11y: 'off', notes: true })
+    expect(effectivePolicy({ policy: {} })).toEqual({ contentPolicy: 'visible-only', projection: 'final-raster', visibleMark: 'fixed', forensicMark: true, forensicRequested: true, print: { maxPages: null, maxSessionPages: null }, role: 'audience', relaxed: false, copy: false, textA11y: 'off', notes: true, python: true })
+  })
+  it('Python results are allowed unless the policy says no: it can only narrow', () => {
+    expect(effectivePolicy({ policy: { python: false } }).python).toBe(false)
+    expect(effectivePolicy({ policy: { python: true } }).python).toBe(true)
+    expect(effectivePolicy({ policy: { python: 'yes' as never } }).python).toBe(false)
+    expect(effectivePolicy({ policy: { python: false } }).relaxed).toBe(false)
   })
   it('relaxations are flagged', () => {
     expect(effectivePolicy({ policy: { projection: 'relaxed' } }).projection).toBe('commands')

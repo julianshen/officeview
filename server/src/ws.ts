@@ -44,6 +44,9 @@ import { encodeNotesBody, NOTES_ENCODED_CAP, notesBasisLabel } from './notes'
 import { encodePrintBody, planPrint, PRINT_ENCODED_CAP, PRINT_SEND_HIGH_WATER, printArgs, printSizeOk, runPrint, type PrintJob, type PrintSlot } from './print'
 import { IpRates, SessionRates, type RateOverrides } from './rate'
 import { MACROS_NOTICE_CODE } from '../../src/core/macros'
+import { PYTHON_FEATURE, PYTHON_NOTICE_CODE, PYTHON_PARTIAL_CODE, PYTHON_RAN_CODE, PYTHON_RUNNING_CODE, PYTHON_STATE_MESSAGE, type PythonStateMessage } from '../../src/core/python'
+import { pythonDocRef, type PythonOutcome, type PythonRuns } from './python/runs'
+import type { AuditRow } from './audit'
 import { layoutFingerprint, SCALE_BUCKETS, type MarkSpec, type MediaUnitRefs, type NotesPlan, type NotesRaster, type RenderedUnit, type UnitSize } from './render'
 import { SessionTable, type Session } from './sessionTable'
 import { a11yArgs, rangeArg, runA11y, runCopy, runSearch, runSelect, searchArgs, TEXT_MESSAGE_BYTES, type SearchRun, type TextSlot } from './text/ops'
@@ -149,6 +152,14 @@ function chunkFindHits(reqId: number, hits: ReadonlyArray<readonly [number, numb
   return out
 }
 
+/** The manifest's notice for a workbook's Python cells, on a server that runs Python. */
+function pythonNotices(python: AuditRow['python']): string[] {
+  if (!python) return []
+  if (python.shown === 'saved') return [python.state === 'running' ? PYTHON_RUNNING_CODE : PYTHON_NOTICE_CODE]
+  // Mixed: the run stopped before its last cell, or a cell ran and still shows what the file saved.
+  return [python.run.ended !== undefined || python.run.kept > 0 ? PYTHON_PARTIAL_CODE : PYTHON_RAN_CODE]
+}
+
 export interface StreamServerOptions {
   keys: Keys
   originAllowlist: readonly string[]
@@ -177,6 +188,9 @@ export interface StreamServerOptions {
   trustedProxies?: readonly Cidr[]
   /** Audit table over its durable store (default: in-memory). */
   audit?: AuditTable
+  /** Python cells (`OV_PYTHON` other than `off`): the server's runs. Absent: nothing is ever run, and a workbook with
+   * Python cells shows what the file saved. */
+  python?: PythonRuns
   /** TEST-ONLY: wedge each Layer-1 encode (forwarded only by a testHooks pool). */
   encodeHangMs?: number
   /** TEST-ONLY: replaces the print job planner (e.g. to force a too-large refusal). */
@@ -317,7 +331,7 @@ type WS = ServerWebSocket<Conn>
 /** `hidden`: unit indices of hidden slides (pptx under 'full'); the show skips them and notes refuse them. */
 /** `anim` (D5): shown units with timing, a transition or both; `morph` (Task 7): those entered by Morph. */
 /** `media` (piece 5, D19): shown units whose plan ships an audio record or a transition sound. */
-interface DocState { docRef: string; name: string; bytes: Uint8Array; units: UnitSize[]; hidden: ReadonlySet<number>; anim: ReadonlySet<number>; morph: ReadonlySet<number>; media: ReadonlySet<number>; fingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; /** The upload carries macros (never run): the manifest's `macros-not-run` notice. */ macros?: true; refs: number; /** XLSX: the projected (visible) sheet names in tab order (Stage 4a). */ sheets?: readonly string[] }
+interface DocState { docRef: string; name: string; bytes: Uint8Array; units: UnitSize[]; hidden: ReadonlySet<number>; anim: ReadonlySet<number>; morph: ReadonlySet<number>; media: ReadonlySet<number>; fingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; /** The upload carries macros (never run): the manifest's `macros-not-run` notice. */ macros?: true; /** A workbook with Python cells, on a server that runs them: what this document shows, as the audit row records it. */ python?: NonNullable<AuditRow['python']>; /** How the run this session waited for ended, once it has: sent then, and again to a socket that resumes. */ pythonEnded?: 'ready' | 'saved'; refs: number; /** XLSX: the projected (visible) sheet names in tab order (Stage 4a). */ sheets?: readonly string[] }
 
 const isU32 = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 0xffffffff
 
@@ -501,15 +515,21 @@ export function createStreamServer(o: StreamServerOptions) {
     let clock: SheetClock
     try { clock = sheetClockAt(now(), zoneOf(decision) as string) } catch { return close(ws, 'policy-refused') }
     const requestedMode = sheetModeOf(admitted.format, features)
-    const docRef = await docRefOf(o.keys.kDoc, resolved.bytes)
+    const savedRef = await docRefOf(o.keys.kDoc, resolved.bytes)
     if (gone(ws)) return
+    // Python cells: only for a workbook, a viewer whose policy allows it and a client that can react. A workbook
+    // whose run has finished is opened with its results, as a document of its own; otherwise it opens as saved.
+    const runs = o.python && admitted.format === 'xlsx' && policy.python && features.includes(PYTHON_FEATURE) ? o.python : undefined
+    const known: PythonOutcome | undefined = runs?.known(savedRef, policy.contentPolicy)
+    const fresh = known?.state === 'ready' ? known : undefined
+    const docRef = fresh ? pythonDocRef(savedRef, fresh.id) : savedRef
     // Charge the document BEFORE parsing; one that cannot fit is refused at admission.
     if (!ledger.touch(docRef, policy.contentPolicy, resolved.bytes.length)) return close(ws, 'unsupported-format')
     acquireDoc(docRef)
     let committed = false
     try {
       let opened
-      try { opened = admitted.format === 'xlsx' ? await o.pool.open(docRef, resolved.bytes, policy.contentPolicy, { sheetMode: requestedMode }) : await o.pool.open(docRef, resolved.bytes, policy.contentPolicy) } catch (e) {
+      try { opened = admitted.format === 'xlsx' ? await o.pool.open(docRef, resolved.bytes, policy.contentPolicy, { sheetMode: requestedMode, ...(fresh ? { python: fresh.patch } : {}) }) : await o.pool.open(docRef, resolved.bytes, policy.contentPolicy) } catch (e) {
         return close(ws, (e as RenderFailed).refusal === 'unsupported-format' ? 'unsupported-format' : 'auth-failed')
       }
       if (gone(ws)) return
@@ -527,19 +547,36 @@ export function createStreamServer(o: StreamServerOptions) {
       const sid = newSid()
       const token = await issueToken(o.keys.kToken, { docRef, sid, ttlSec: ttl, now: nowSec() })
       if (gone(ws)) return
+      // What this session shows of the workbook's Python, when the server runs Python at all. Saved results with a run
+      // to wait for (`running`), or with none: the viewer's policy, a client that cannot react, or nothing to run.
+      const python: AuditRow['python'] = !o.python || !opened.python ? undefined
+        : fresh ? { shown: 'fresh', run: fresh.report }
+        : !runs ? { shown: 'saved', state: 'not-run', why: policy.python ? 'client' : 'policy' }
+        : known ? { shown: 'saved', state: 'not-run', why: known.state === 'nothing' ? known.why : 'nothing-to-run' }
+        : { shown: 'saved', state: 'running' }
       // Commit synchronously: nothing below awaits, so no close can interleave.
       // The issuance row is durable before anything is committed or sent; a failed write refuses the session.
       const startedAt = nowSec()
       try {
-        audit.record(sid, { ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode })
+        audit.record(sid, { ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode, ...(python ? { python } : {}) })
       } catch { return close(ws, 'policy-refused') }
       table.create({ sid, docRef, ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), role: policy.role, effectivePolicy: policy, activeSocket: ws as never, jti: token.jti, startedAt })
-      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
+      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), ...(python ? { python } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
       sessionRates.set(sid, ws.data.rates)
       ws.data.sid = sid
       committed = true
       sendManifest(ws, reqId, sid, token.token)
       scheduleRenew(ws, sid, token.exp)
+      // The run is the workbook's, not this session's: it goes on if this viewer leaves, and the next open finds it.
+      // This session is told once how it ended, if it is still here.
+      if (runs && python?.shown === 'saved' && python.state === 'running') {
+        void runs.run(savedRef, policy.contentPolicy, resolved.bytes).then((outcome) => {
+          const held = sessionDoc.get(sid), socket = table.get(sid)?.activeSocket as unknown as WS | undefined
+          if (!held) return
+          held.doc.pythonEnded = outcome.state === 'ready' ? 'ready' : 'saved'
+          if (socket?.data) send(socket, { type: PYTHON_STATE_MESSAGE, state: held.doc.pythonEnded } satisfies PythonStateMessage)
+        })
+      }
     } finally { if (!committed) releaseDoc(docRef) }
   }
 
@@ -594,6 +631,8 @@ export function createStreamServer(o: StreamServerOptions) {
     ws.data.sid = s.sid
     ws.data.rates = sessionRates.get(s.sid) ?? ws.data.rates
     sendManifest(ws, reqId, s.sid, token.token)
+    // The run ended while no socket was here, or this socket missed the message: say it again.
+    if (sd.doc.pythonEnded) send(ws, { type: PYTHON_STATE_MESSAGE, state: sd.doc.pythonEnded } satisfies PythonStateMessage)
     scheduleRenew(ws, s.sid, token.exp)
   }
 
@@ -642,7 +681,7 @@ export function createStreamServer(o: StreamServerOptions) {
       // D18: off, `caps` stays piece 4's (absent `caps.media` validates as null, media off).
       recorder: { commands: 'ovsd-1', textMode: 'text', scalesBuckets: [...SCALE_BUCKETS], requiredFaces: p.projection === 'commands' ? requiredFacesOf(pack.faces.map((f) => f.id), pack) : [], projection: p.projection },
       limits: { maxUnitPx: 8192, maxAssetBytes: 8 * 1024 * 1024, wsFrameBytes: FRAGMENT, tilePx: 512 },
-      notices: [...forensicNotices(p), ...(p.relaxed ? ['relaxed-session'] : []), ...(sd.doc.macros ? [MACROS_NOTICE_CODE] : [])],
+      notices: [...forensicNotices(p), ...(p.relaxed ? ['relaxed-session'] : []), ...(sd.doc.macros ? [MACROS_NOTICE_CODE] : []), ...pythonNotices(sd.doc.python)],
       // Stage 4a: tiles mode only; a units-mode manifest is Stage 3's, key for key.
       ...(sd.sheetMode === 'tiles' ? {
         sheetMode: 'tiles' as const,

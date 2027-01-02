@@ -32,6 +32,9 @@ export interface AuthDecision {
     /** Speaker notes in Presenter View (Stage 3c), presenter role only. On by
      * default; anything but `undefined` or `true` turns it off (fail closed, R3). */
     notes?: boolean
+    /** Python cells. With the server's `OV_PYTHON` on, `false` shows this viewer the results the file saved and runs
+     * nothing for them. It can only narrow: `true` does not turn Python on where the server has it off. */
+    python?: boolean
     /** Stage 4a (R9): the IANA zone of the session clock (TODAY() and date rules on tiles). Absent: the server's
      * `sheetTimeZone`. A zone `Intl` rejects closes the open `policy-refused`. Held on the session entry, never in
      * `EffectivePolicy`; a resume that resolves to another zone closes `auth-failed`. */
@@ -66,6 +69,8 @@ export interface EffectivePolicy {
   textA11y: A11yMode
   /** What the developer allowed for notes; only a presenter gets them (`canNotes`). Mutable on resume. */
   notes: boolean
+  /** The viewer may be shown Python results computed by this server (anything but `false`). Fixed for the session. */
+  python: boolean
 }
 export type CopyPolicy = false | { maxParagraphs: number | null; maxSessionParagraphs: number | null }
 export type PrintPolicy = false | { maxPages: number | null; maxSessionPages: number | null }
@@ -130,5 +135,6 @@ export function effectivePolicy(d: AuthDecision): EffectivePolicy {
     print: printPolicy(p.print), role: d.role === 'presenter' ? 'presenter' : 'audience',
     relaxed: contentPolicy !== 'visible-only' || projection !== 'final-raster' || visibleMark === 'off' || !forensicRequested,
     copy, textA11y: a11yMode(copy, p.textA11y), notes: p.notes === undefined || p.notes === true,
+    python: p.python === undefined || p.python === true,
   }
 }
