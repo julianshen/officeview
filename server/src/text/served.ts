@@ -655,7 +655,12 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
       // A caret sits between two characters: the word is the one the character after it is in, so a finger on a
       // word's first letter stays in that word, and a caret past a word's last letter is that word's end.
       const text = (c: CaretPos) => units.get(c.pageIndex)?.lines[c.lineIndex]?.text ?? ''
-      const isWord = (t: string, i: number) => i >= 0 && i < t.length && WORD_CHARS.test(t[i]!)
+      // By whole code points: either half of a surrogate pair is tested as the letter it is part of.
+      const isWord = (t: string, i: number) => {
+        if (i < 0 || i >= t.length) return false
+        const low = (t.charCodeAt(i) & 0xfc00) === 0xdc00 && i > 0
+        return WORD_CHARS.test(String.fromCodePoint(t.codePointAt(low ? i - 1 : i)!))
+      }
       const left = (t: string, i: number) => { while (isWord(t, i - 1)) i--; return i }
       const right = (t: string, i: number) => { while (isWord(t, i)) i++; return i }
       const one = r.anchor.unit === r.focus.unit && r.anchor.x === r.focus.x && r.anchor.y === r.focus.y

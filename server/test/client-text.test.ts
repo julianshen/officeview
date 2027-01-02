@@ -151,6 +151,18 @@ describe('RemoteOfficeDoc text API', () => {
     stop()
   }, 60_000)
 
+  test('words: a letter outside the basic plane is a word character', async () => {
+    const { doc, stop } = await open({ doc: await buildDocx([{ runs: [{ text: 'left \u{20BB7}\u{1D465}ab right' }] }]), policy: capped(5) })
+    let hit: RemoteSearchHit | undefined
+    await doc.search('\u{20BB7}\u{1D465}ab', { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+    const r = hit!.rects[0]!
+    for (const x of [r.x + 0.3, r.x + r.width / 2, r.x + r.width - 0.3]) {
+      const at = { unit: hit!.unit, x, y: r.y + r.height / 2 }
+      expect(await doc.copy({ anchor: at, focus: at, words: true })).toBe('\u{20BB7}\u{1D465}ab')
+    }
+    stop()
+  }, 60_000)
+
   test('copy-quota-exhausted carries the session cap', async () => {
     const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(1, 1) })
     const one = await paragraphs(doc, 1, 1)
