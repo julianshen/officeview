@@ -18,7 +18,7 @@ import { parseRef } from '../../../src/xlsx/parse'
 import { placePythonResult, type PythonPlacement } from '../../../src/xlsx/pythonPlace'
 import { pythonRunPlan, type PythonPlan, type PythonPlanInput, type PythonPlanRefusal, type PythonPlanStep, type PythonRunMode } from '../../../src/xlsx/pythonPlan'
 import type { RunnerConnection, RunnerRefusal } from './client'
-import { CELL_ERRORS, type CellError, type Scalar, type StepArg, type StepResult } from './protocol'
+import { CELL_ERRORS, FRAME_MAX_BYTES, type CellError, type Scalar, type StepArg, type StepResult } from './protocol'
 import { PythonRun, RUN_LIMITS, type RunEnd, type RunLimits } from './run'
 import type { Probe } from './runner'
 
@@ -55,13 +55,20 @@ function scalarOf(cell: XlsxCell | undefined): Scalar {
   return cell.value
 }
 
-/** A rough size of a value on the wire, enough to hold a run to its input budget. */
+/**
+ * The size of a value on the wire, never less than what it takes there: a run is held to its input budget by it, and
+ * a step to the size of one frame.
+ */
 function weight(value: Scalar): number {
   if (value === null) return 5
-  if (typeof value === 'string') return value.length * 3 + 2
-  if (typeof value === 'object') return 24
-  return 20
+  if (typeof value === 'string') return Buffer.byteLength(JSON.stringify(value)) + 1
+  if (typeof value === 'object') return 28
+  if (typeof value === 'boolean') return 6
+  return 26
 }
+
+/** Room left in a step's frame for everything that is not a value an argument carries. */
+const FRAME_SLACK_BYTES = 64 * 1024
 
 export async function runPythonPlan(
   doc: Pick<XlsxDocument, 'sheets'> & { date1904?: boolean },
@@ -108,6 +115,8 @@ export async function runPythonPlan(
   }
 
   let sentCells = 0, sentBytes = 0
+  /** What the step being built may still carry: its values travel in one frame, with its code. */
+  let stepRoom = 0
   const argOf = (given: PythonPlanInput): StepArg => {
     if (given.kind === 'unavailable') return { unavailable: given.why }
     // Tables, defined names and connections are not resolved yet: the script gets an error for that read.
@@ -118,19 +127,21 @@ export async function runPythonPlan(
     if (rows * cols > input.cells - sentCells) return { unavailable: 'too-large' }
     const index = indexOf(sheet), over = fresh.get(sheet)
     const values: Scalar[][] = []
-    let bytes = 0
+    let bytes = 2
     for (let r = given.top; r <= given.bottom; r++) {
+      bytes += 3
       const line: Scalar[] = []
       for (let c = given.left; c <= given.right; c++) {
         const value = over?.has(at(r, c)) ? over.get(at(r, c))! : scalarOf(index.get(at(r, c)))
         bytes += weight(value)
         line.push(value)
       }
-      if (bytes > input.bytes - sentBytes) return { unavailable: 'too-large' }
+      if (bytes > input.bytes - sentBytes || bytes > stepRoom) return { unavailable: 'too-large' }
       values.push(line)
     }
     sentCells += rows * cols
     sentBytes += bytes
+    stepRoom -= bytes
     return { rows, cols, values }
   }
 
@@ -141,6 +152,7 @@ export async function runPythonPlan(
     for (const step of plan.steps) {
       if (run.ended || stopped) break
       const args: Record<string, StepArg> = {}
+      stepRoom = FRAME_MAX_BYTES - FRAME_SLACK_BYTES - Buffer.byteLength(JSON.stringify(step.code)) - 64 * step.inputs.length
       step.inputs.forEach((given, i) => { args[String(i + 2)] = argOf(given) })
       const outcome = await run.cell({ id: step.id, returns: step.returns, code: step.code, args })
       if (!('result' in outcome)) break

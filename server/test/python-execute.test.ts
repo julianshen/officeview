@@ -91,6 +91,24 @@ describe('running a workbook', () => {
     expect(report.steps[2]).toMatchObject({ kind: 'result', result: { type: 'scalar', value: 2 } })
   })
 
+  withLibraries('a read that fits the run budget but not one frame is an error in the script, and the run goes on', async () => {
+    const path = service()
+    // 450,000 long numbers: under the 10 MiB input budget, over the 8 MiB a single step may carry.
+    const count = 450_000
+    const rows = Array.from({ length: count }, (_, row) => ({ index: row, cells: [{ ref: `A${row + 1}`, row, col: 0, value: 1234567890123456, styleIndex: 0 }] }))
+    const doc = { sheets: [{ name: 'Data', rows }] } as unknown as Parameters<typeof runPythonPlan>[0]
+    const all = { kind: 'range' as const, text: `A1:A${count}`, sheet: 'Data', top: 0, left: 0, bottom: count - 1, right: 0 }
+    const some = { kind: 'range' as const, text: 'A1:A10', sheet: 'Data', top: 0, left: 0, bottom: 9, right: 0 }
+    const plan: PythonPlan = { initialization: '', run: true, steps: [
+      { id: 0, sheet: 'Data', ref: 'C1', code: 'xl(%P2%).shape[0]', returns: 'value', inputs: [all], replace: true },
+      { id: 1, sheet: 'Data', ref: 'C2', code: 'xl(%P2%).shape[0]', returns: 'value', inputs: [some], replace: true },
+    ] }
+    const report = await runPythonPlan(doc, plan, () => connectRunner(path))
+    expect(report.ended).toBeUndefined()
+    expect(report.steps[0]).toMatchObject({ kind: 'result', result: { type: 'error' } })
+    expect(report.steps[1]).toMatchObject({ kind: 'result', result: { type: 'scalar', value: 10 } })
+  }, 60_000)
+
   test('with no runner nothing runs, and every cell keeps its saved value', async () => {
     const doc = await fixture(), plan = planOf(doc)
     const report = await runPythonPlan(doc, plan, () => connectRunner(join(tmpdir(), 'ovpy-nothing-here.sock')))

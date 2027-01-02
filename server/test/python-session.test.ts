@@ -129,6 +129,25 @@ describe('Python cells in a session', () => {
     c.close(); again.c.close(); await h.stop()
   }, 60_000)
 
+  test('fresh results are charged with their file: ones that cannot fit the document budget are not shown', async () => {
+    const large: PythonJobResult = { report: REPORT, patch: { sheets: [0], entries: [{ sheet: 0, ref: 'A1', result: { type: 'scalar', value: 'north'.repeat(40_000) } }] } }
+    const { runs, release } = heldRuns(large), audit = audited()
+    // The file fits this budget many times over; the file with its 200 KB of results does not.
+    const h = await start({ doc: await book(), python: runs, audit, documentCacheBytes: 1024 * 1024 })
+    const first = await open(h.url)
+    expect(first.m.notices).toContain('python-running')
+    release()
+    await state(first.c)
+    const second = await open(h.url)
+    expect(second.m.docRef).toBe(first.m.docRef)
+    expect(second.m.notices).toContain('python-not-run')
+    expect(second.m.notices).not.toContain('python-ran')
+    expect(await finds(second.c, 'north')).toEqual([])
+    expect(audit.get(second.m.session.sid)?.python).toEqual({ shown: 'saved', state: 'not-run', why: 'results-too-large' })
+    expect(runs.started).toBe(1)
+    first.c.close(); second.c.close(); await h.stop()
+  }, 60_000)
+
   test('a run cut short is shown as mixed results', async () => {
     const partial = heldRuns({ ...RESULT, report: { ...REPORT, ran: 1, replaced: 1, ended: 'run-timeout' } })
     partial.release()
