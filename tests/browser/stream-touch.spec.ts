@@ -40,7 +40,7 @@ async function wordAt(page: Page, query: string, reveal = false): Promise<{ x: n
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
 }
 
-test('press and hold selects under the finger; the menu copies and selects all; a tap clears', async ({ page }) => {
+test('press and hold selects the word under the finger; the menu copies and selects all; a tap clears', async ({ page }) => {
   await open(page, 'doc=pypptx-test.pptx&copy=full')
   await expect(painted(page)).toHaveCount(1)
   const at = await wordAt(page, 'Presentation')
@@ -60,9 +60,8 @@ test('press and hold selects under the finger; the menu copies and selects all; 
   await page.locator('[data-officeview-ui="selection-copy"]').tap()
   await expect(page.locator('[data-officeview-ui="selection-copy"]')).toHaveText('Copied')
   const part = await page.evaluate(() => navigator.clipboard.readText())
-  expect(part).not.toBe('before')
-  expect('Presentation Title Text').toContain(part.trim())
-  expect(part.trim().length).toBeGreaterThan(0)
+  // The whole word, not a few letters of it (the page is shown well under its own size on a phone).
+  expect(part).toBe('Presentation')
 
   await page.locator('[data-officeview-ui="selection-select-all"]').tap()
   await expect(page.locator('[data-sel]')).not.toHaveCount(1)

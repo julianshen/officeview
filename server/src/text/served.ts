@@ -14,7 +14,7 @@
  * text kept beyond a segment, off the unit (`places`).
  */
 import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
-import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, type CaretPos, type SelectionRange } from '../../../src/core/selection'
+import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, wordRangeAt, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
 import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
 import { setWatermarkMuted } from '../../../src/core/watermark'
@@ -22,7 +22,8 @@ import type { RunDetail } from '../occlusion'
 import { emptyCauses, joinSpans, type WithheldCauses } from './join'
 
 export interface UnitPoint { unit: number; x: number; y: number }                 // page px, scale 1
-export type TextRange = { all: true } | { anchor: UnitPoint; focus: UnitPoint }
+/** `words`: the selection grows to whole words at both ends (a hold and drag by touch). */
+export type TextRange = { all: true } | { anchor: UnitPoint; focus: UnitPoint; words?: true }
 export type TextJob =
   | { op: 'prepare'; unit: number }
   | { op: 'search'; query: string; caseSensitive: boolean; fromUnit: number; toUnit: number; maxMatches: number }
@@ -649,6 +650,18 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
       return hit ? caretPast(lines[hit.lineIndex], hit, p) : isStart ? startOf(p.unit) : endOf(lines, p.unit)
     }
     sel = normalizeRange(resolve(r.anchor, before), resolve(r.focus, !before))
+    if (r.words) {
+      // Whole words at both ends. The client has no text, so a finger's word is found here.
+      const line = (c: CaretPos) => units.get(c.pageIndex)?.lines[c.lineIndex]
+      const a = line(sel.start), z = line(sel.end)
+      sel = { start: a ? { ...sel.start, charIndex: wordRangeAt(a, sel.start.charIndex).start } : sel.start, end: z ? { ...sel.end, charIndex: wordRangeAt(z, sel.end.charIndex).end } : sel.end }
+      // A hold (one point) away from any text selects nothing: the nearest word counts only within its own height.
+      if (r.anchor.unit === r.focus.unit && r.anchor.x === r.focus.x && r.anchor.y === r.focus.y) {
+        const { x, y } = r.anchor
+        const near = rectsForSelectionOnPage(index, r.anchor.unit, sel).some((b) => x >= b.x - b.height && x <= b.x + b.width + b.height && y >= b.y - b.height && y <= b.y + 2 * b.height)
+        if (!near) sel = { start: sel.start, end: sel.start }
+      }
+    }
   }
   const paragraphs = paragraphsIn(index, sel)
   if (job.op === 'select') {

@@ -123,6 +123,31 @@ describe('RemoteOfficeDoc text API', () => {
     stop()
   }, 60_000)
 
+  test('words: one point selects the word under it, two points whole words between them, and a point away from text nothing', async () => {
+    const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(5) })
+    const box = async (q: string) => {
+      let hit: RemoteSearchHit | undefined
+      await doc.search(q, { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+      const r = hit!.rects[0]!
+      return { unit: hit!.unit, x: r.x + r.width / 2, y: r.y + r.height / 2, r }
+    }
+    const alfa = await box('Alfa'), sits = await box('sits')
+    const at = { unit: alfa.unit, x: alfa.x, y: alfa.y }
+    expect(await doc.copy({ anchor: at, focus: at, words: true })).toBe('Alfa')
+    expect(await doc.copy({ anchor: at, focus: at })).toBe('')
+    // The rect of the word is the search hit's rect for it.
+    const word = (await doc.select({ anchor: at, focus: at, words: true })).units[0]!.rects[0]!
+    expect(word.x).toBeCloseTo(alfa.r.x, 1)
+    expect(word.width).toBeCloseTo(alfa.r.width, 1)
+    // Either order of the two points.
+    const to = { unit: sits.unit, x: sits.x, y: sits.y }
+    expect(await doc.copy({ anchor: at, focus: to, words: true })).toBe('Alfa sits')
+    expect(await doc.copy({ anchor: to, focus: at, words: true })).toBe('Alfa sits')
+    // A hold well past the line's end, or far below the text, is on no word.
+    for (const away of [{ ...at, x: at.x + 400 }, { ...at, y: at.y + 500 }]) expect((await doc.select({ anchor: away, focus: away, words: true })).units).toEqual([])
+    stop()
+  }, 60_000)
+
   test('copy-quota-exhausted carries the session cap', async () => {
     const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(1, 1) })
     const one = await paragraphs(doc, 1, 1)

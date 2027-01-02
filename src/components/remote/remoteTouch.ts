@@ -1,7 +1,7 @@
 /**
  * Touch selection geometry for a streamed document. The client has the pages as pictures and no text: a selection
- * is two points the server turns into rects (RemoteText.tsx). So a hold starts from a short span around the finger,
- * not a word, and the handles stand on the ends of the rects the server answered with. Pure: no DOM.
+ * is two points the server turns into rects (RemoteText.tsx). A hold asks the server for the word under the finger,
+ * and the handles stand on the ends of the rects the server answered with. Pure: no DOM.
  */
 import type { RemoteRange, RemoteSearchHit } from '../../stream/remote/remote-doc'
 
@@ -9,8 +9,6 @@ export interface Point { unit: number; x: number; y: number }
 /** One end of the selection on its unit, in page px at scale 1. */
 export interface End { unit: number; x: number; top: number; bottom: number; /** The point the selection was asked for at this end, when it is known. */ point?: Point }
 
-/** Half the width, in page px, of the span a hold selects around the finger: a few letters of body text. */
-export const SEED_HALF_PX = 14
 /** Two points closer than this in y are on one line; their x decides which comes first. */
 const LINE_PX = 9
 
@@ -21,18 +19,10 @@ export function before(a: Point, b: Point): boolean {
   return a.x < b.x
 }
 
-/** The span a hold at `at` selects, inside its unit's width. */
-export function seed(at: Point, unitWidth: number): { start: Point; end: Point } {
-  const clamp = (x: number) => Math.min(unitWidth, Math.max(0, x))
-  return { start: { ...at, x: clamp(at.x - SEED_HALF_PX) }, end: { ...at, x: clamp(at.x + SEED_HALF_PX) } }
-}
-
-/** A hold and drag: the held span stays selected and the range grows to the finger on either side of it. */
-export function extendFromSeed(held: { start: Point; end: Point }, finger: Point): { range: RemoteRange; side: 'start' | 'end' } {
-  if (before(finger, held.start)) return { range: { anchor: held.end, focus: finger }, side: 'start' }
-  if (before(held.end, finger)) return { range: { anchor: held.start, focus: finger }, side: 'end' }
-  return { range: { anchor: held.start, focus: held.end }, side: 'end' }
-}
+/** A hold at `at`: the word under the finger (the server finds it). */
+export const wordAt = (at: Point): RemoteRange => ({ anchor: at, focus: at, words: true })
+/** A hold and drag: whole words from the one held to the one under the finger. */
+export const wordsTo = (held: Point, finger: Point): RemoteRange => ({ anchor: held, focus: finger, words: true })
 
 type Rect = RemoteSearchHit['rects'][number]
 /** The rect of `rects` nearest a point: by line first, then along it. */
@@ -59,7 +49,8 @@ export function selectionEnds(rects: ReadonlyArray<RemoteSearchHit>, range?: Rem
   const drawn = rects.filter((u) => u.rects.length > 0).sort((a, b) => a.unit - b.unit)
   const first = drawn[0], last = drawn[drawn.length - 1]
   if (!first || !last) return undefined
-  if (range && 'anchor' in range) {
+  // Whole words were asked for: the ends are not at the points, so they are read from the rects below.
+  if (range && 'anchor' in range && !range.words) {
     const [a, z] = before(range.focus, range.anchor) ? [range.focus, range.anchor] : [range.anchor, range.focus]
     const ra = nearestRect(drawn.find((u) => u.unit === a.unit)?.rects ?? [], a), rz = nearestRect(drawn.find((u) => u.unit === z.unit)?.rects ?? [], z)
     if (ra && rz) {

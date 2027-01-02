@@ -25,8 +25,9 @@ in git history.
   document, or on a short single page, comes up above the keys too (not while the page is zoomed in). Where the browser has no `visualViewport`, nothing changes.
 - **Selecting text by touch in a streamed document.** Where the server allows copying, press and hold to start a
   selection under the finger and drag to extend it; the finished selection has the two handles, the loupe and a menu
-  with Copy and Select all. The server holds the text, so a hold starts from the few letters under the finger, not a
-  whole word, and the menu has no Find or Share. A tap elsewhere clears the selection. A finger that moves before the
+  with Copy and Select all. A hold selects the word under the finger and a drag after it goes word by word: the
+  server holds the text, so it finds the words (a `select` or `copy` range may carry `words: true`), and a hold away
+  from any text selects nothing. The menu has no Find or Share. A tap elsewhere clears the selection. A finger that moves before the
   hold scrolls, where it used to start a selection.
 - **Zoom in a streamed document.** Two fingers, or Ctrl/Cmd and the wheel, zoom a streamed document up to five times
   its opening size, about the point under the fingers, and the view then scrolls sideways too. Once the zoom rests,

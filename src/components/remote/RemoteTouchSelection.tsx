@@ -19,7 +19,7 @@ import { Icon } from '../Icon'
 import { insetFocusRing } from '../ui/kit'
 import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, MENU_HEIGHT, PRESS_SLOP_PX, edgeScroll, loupePlace, loupeZoom, menuPlace } from '../touchGeometry'
 import type { RemoteTouch } from './RemoteText'
-import { extendFromSeed, fixedPoint, seed, selectionEnds, type End } from './remoteTouch'
+import { fixedPoint, selectionEnds, wordAt, wordsTo, type End } from './remoteTouch'
 
 type Side = 'start' | 'end'
 interface Place { left: number; top: number; height: number }
@@ -92,15 +92,15 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
     const cancel = () => { if (press) { clearTimeout(press.timer); if (press.held) endDrag(); press = null } }
     const hold = (mine: NonNullable<typeof press>) => {
       if (press !== mine || mine.moved) return
-      const { touch, units } = now.current
-      const at = touch.pointIn(mine.unit, mine.x, mine.y), held = seed(at, units[mine.unit]?.w ?? at.x)
+      const { touch } = now.current
+      const held = touch.pointIn(mine.unit, mine.x, mine.y)
       mine.held = true
-      touch.select({ anchor: held.start, focus: held.end })
+      touch.select(wordAt(held))
       loupeAtPoint(mine.x, mine.y, mine.unit)
       let unit = mine.unit
       beginDrag(mine.x, mine.y, (x, y) => {
         unit = now.current.touch.unitAt(x, y, unit)
-        now.current.touch.select(extendFromSeed(held, now.current.touch.pointIn(unit, x, y)).range)
+        now.current.touch.select(wordsTo(held, now.current.touch.pointIn(unit, x, y)))
         loupeAtPoint(x, y, unit)
       })
     }
