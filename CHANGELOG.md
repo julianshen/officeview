@@ -27,7 +27,9 @@ in git history.
   selection under the finger and drag to extend it; the finished selection has the two handles, the loupe and a menu
   with Copy and Select all. A hold selects the word under the finger and a drag after it goes word by word: the
   server holds the text, so it finds the words (a `select` or `copy` range may carry `words: true`), and a hold away
-  from any text selects nothing. The menu has no Find or Share. A tap elsewhere clears the selection. A finger that moves before the
+  from any text selects nothing. The menu has no Find or Share. The server now places each letter where it is drawn:
+  selection and search boxes in a streamed document no longer cut through letters (it placed the letters of a run
+  at equal widths). Text with right-to-left letters on its page is placed as before. A tap elsewhere clears the selection. A finger that moves before the
   hold scrolls, where it used to start a selection.
 - **Zoom in a streamed document.** Two fingers, or Ctrl/Cmd and the wheel, zoom a streamed document up to five times
   its opening size, about the point under the fingers, and the view then scrolls sideways too. Once the zoom rests,

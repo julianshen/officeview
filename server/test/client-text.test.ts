@@ -175,6 +175,22 @@ describe('RemoteOfficeDoc text API', () => {
     stop()
   }, 60_000)
 
+  test('letters are placed where they are drawn, not at equal widths', async () => {
+    const { doc, stop } = await open({ doc: await buildDocx([{ runs: [{ text: 'illicit MWMWMW end' }] }]) })
+    const box = async (q: string) => {
+      let hit: RemoteSearchHit | undefined
+      await doc.search(q, { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+      return hit!.rects[0]!
+    }
+    const narrow = await box('illicit'), wide = await box('MWMWMW'), all = await box('illicit MWMWMW end')
+    // Seven narrow letters take less room than six wide ones; at equal widths they took more.
+    expect(narrow.width).toBeLessThan(wide.width * 0.6)
+    // The words still start where the line does and follow each other.
+    expect(narrow.x).toBeCloseTo(all.x, 1)
+    expect(wide.x).toBeGreaterThan(narrow.x + narrow.width)
+    stop()
+  }, 60_000)
+
   test('copy-quota-exhausted carries the session cap', async () => {
     const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(1, 1) })
     const one = await paragraphs(doc, 1, 1)

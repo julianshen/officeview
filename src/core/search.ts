@@ -11,7 +11,7 @@
 import { setWatermarkMuted } from './watermark'
 import { createLocalTextMeasurer } from './text-metrics'
 import type { HighlightRect } from './overlay'
-import { RECORD_TEXT, spanRangeStretches, type LogicalTextRange, type LogicalTextSource } from './text-recording'
+import { RECORD_TEXT, graphemes, spanRangeStretches, type LogicalTextRange, type LogicalTextSource } from './text-recording'
 export { spanOffsetAt, spanRangeStretches } from './text-recording'
 import { installedCanvasBackend } from './canvas-backend'
 
@@ -106,6 +106,10 @@ export interface SearchOptions {
 export function createRecordingContext(
   base: CanvasRenderingContext2D,
   sink: TextSpan[],
+  /** `measureEdges`: for text recorded without unit edges, the edges this context's own measuring gives
+   * (`measuredEdges`) are put here by placement. The caller decides which to use: on a right-to-left line a span
+   * without edges is read by the line's direction. */
+  options: { measureEdges?: WeakMap<TextPlacement, Float32Array> } = {},
 ): CanvasRenderingContext2D {
   const measure = createLocalTextMeasurer(base)
   const seenLogical = new WeakMap<LogicalTextSource, Set<string>>()
@@ -143,6 +147,10 @@ export function createRecordingContext(
         bottom: baseline + (measuredInk ? ink.descent : localFontSize * .25), transform }
       // Edges are for the band they were measured in: a canonical band is another one.
       if (edges && !canonical && usableEdges(edges, str.length, width)) placement.edges = edges
+      else if (options.measureEdges && !edges && !canonical && !logical?.visual && measured > 0 && width > 0) {
+        const own = measuredEdges(str, (t) => measure(t).width, width / measured)
+        if (own && usableEdges(own, str.length, width)) options.measureEdges.set(placement, own)
+      }
       if (logical?.clip) {
         const clip = logical.clip, cm = clip.transform ?? matrix
         if ([clip.x, clip.y, clip.width, clip.height, cm.a, cm.b, cm.c, cm.d, cm.e, cm.f].every(Number.isFinite) && clip.width >= 0 && clip.height >= 0)
@@ -240,6 +248,31 @@ export function projectTextPoint(transform: TextTransform, x: number, y: number)
 }
 
 /** Edges are kept only when they place every unit inside the band they are for. */
+/** Text whose units a prefix's width does not place: right-to-left letters, and anything joined or reordered by them. */
+export const NOT_PREFIX_PLACED = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+/** The longest text measured unit by unit: past it a unit is placed in proportion, as before. */
+const MEASURED_EDGES_MAX = 2000
+
+/**
+ * Unit edges for left-to-right text nobody shaped, from the widths of its prefixes: a grapheme starts where the text
+ * before it ends. `stretch` fits them to the recorded band (a justified or width-fitted run). Undefined for text a
+ * prefix does not place, and for text too long to measure piece by piece.
+ */
+export function measuredEdges(text: string, widthOf: (text: string) => number, stretch = 1): Float32Array | undefined {
+  if (!text.length || text.length > MEASURED_EDGES_MAX || NOT_PREFIX_PLACED.test(text)) return undefined
+  const edges = new Float32Array(text.length * 2), parts = graphemes(text)
+  let lead = 0
+  for (let i = 0; i < parts.length; i++) {
+    const end = i + 1 < parts.length ? parts[i + 1]!.start : text.length
+    const trail = end === text.length ? widthOf(text) * stretch : widthOf(text.slice(0, end)) * stretch
+    if (!Number.isFinite(trail)) return undefined
+    const to = Math.max(lead, trail)
+    for (let u = parts[i]!.start; u < end; u++) { edges[u * 2] = lead; edges[u * 2 + 1] = to }
+    lead = to
+  }
+  return edges
+}
+
 function usableEdges(edges: ArrayLike<number>, units: number, width: number): boolean {
   if (edges.length !== units * 2 || !units) return false
   const slack = Math.max(.5, width * .01)

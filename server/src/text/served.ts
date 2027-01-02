@@ -13,7 +13,7 @@
  * its segments there (`joinContinued`); that whitespace is the one paragraph
  * text kept beyond a segment, off the unit (`places`).
  */
-import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
+import { NOT_PREFIX_PLACED, createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextPlacement, type TextSpan } from '../../../src/core/search'
 import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, WORD_CHARS, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
 import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
@@ -111,7 +111,8 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
    * the record's cost from its inputs alone (array lengths are read, never
    * copied), against the same running total the sink charges. */
   const preflight = (text: unknown, logical?: LogicalTextRange) => {
-    let n = 256 + String(text).length * 2
+    // Two chars and two measured edges (8 bytes) per unit.
+    let n = 256 + String(text).length * 10
     if (logical) {
       n += 8 * (logical.graphemeBoundaries?.length ?? 0)
       if (logical.source && !sources.has(logical.source)) n += 64 + String(logical.source.text).length * 2
@@ -121,14 +122,21 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     }
     if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
   }
+  const measured = new WeakMap<TextPlacement, Float32Array>()
   setWatermarkMuted(true)
   try {
     tiny.save()
-    try { paint(guardRecording(createRecordingContext(tiny, spans), preflight, setGroup)) } finally { tiny.restore() }
+    try { paint(guardRecording(createRecordingContext(tiny, spans, { measureEdges: measured }), preflight, setGroup)) } finally { tiny.restore() }
   } finally {
     setWatermarkMuted(false)
   }
   if (over) throw new TextBudgetExceeded()
+  // Nothing on the server shapes text, so a run's letters would be placed at equal widths: selection and search
+  // boxes then cut through letters. The measured edges place them. A unit with right-to-left text keeps the old
+  // placing: there a span without edges is read by its line's direction (`onReversedLine`, `caretPast`).
+  if (!spans.some((s) => NOT_PREFIX_PLACED.test(s.text))) {
+    for (const s of spans) { const own = s.placement && measured.get(s.placement); if (own && !s.placement!.edges) s.placement!.edges = own }
+  }
   // A plain array for every later consumer.
   return [...spans]
 }
