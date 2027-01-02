@@ -132,7 +132,22 @@ describe('server with OV_AUTH_URL', () => {
       const m = await c.hello({ token: 'good' }); await c.ready()
       expect(m.session.sid).toMatch(/^[0-9a-f]{12}$/)
       expect(s.stream.audit.get(m.session.sid)?.viewerId).toBe('alice@example.com')
-      c.close()
+      // A dropped socket resumes: the viewer sends its token again, so the host can admit the same viewer.
+      app.seen.length = 0
+      (c.ws as unknown as { terminate(): void }).terminate()
+      await c.closed
+      const again = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
+      const resumed = await again.hello({ token: 'good', resume: { sid: m.session.sid, resumeProof: m.session.token } })
+      expect(resumed.session.sid).toBe(m.session.sid)
+      expect(app.seen.map((r) => r.path)).toEqual(['/authorize'])
+      expect(app.seen[0]!.body).toMatchObject({ token: 'good', resume: { sid: m.session.sid } })
+      (again.ws as unknown as { terminate(): void }).terminate()
+      await again.closed
+      // Without the token the host says no, and the resume is refused.
+      const bare = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
+      await bare.opened()
+      bare.ws.send(JSON.stringify({ reqId: 1, type: 'hello', client: 'officeview/1.0', recVersions: [1], resume: { sid: m.session.sid, resumeProof: resumed.session.token } }))
+      expect((await bare.closed).code).toBe(4003)
       const refused = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
       await refused.opened()
       refused.ws.send(JSON.stringify({ reqId: 1, type: 'hello', client: 'officeview/1.0', recVersions: [1], token: 'bad' }))

@@ -286,6 +286,25 @@ describe('StreamSession (scripted socket)', () => {
     if (u.kind !== 'commands') throw new Error('commands')
     expect(u.assets.size).toBe(1)
   })
+  it('a resume sends the viewer token again beside the session proof; a source without one sends none', async () => {
+    for (const token of ['viewer-secret', undefined]) {
+      const first = new FakeSocket(), second = new FakeSocket()
+      let calls = 0
+      const manifest = { ...exampleManifest(), recorder: { ...exampleManifest().recorder, requiredFaces: [] }, session: { ...exampleManifest().session, token: tokenFor('j1') } }
+      const p = StreamSession.open({ kind: 'stream', url: 'wss://x', ...(token !== undefined ? { token } : {}) }, { client: () => (calls++ === 0 ? first : second) as never })
+      first.open(); await settle()
+      first.frame(1, first.sent[0]!.reqId, encodeManifest(manifest))
+      const s = await p
+      first.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '' }))
+      await settle(400)
+      second.open(); await settle()
+      const hello = second.sent.find((x) => x.type === 'hello') as unknown as { token?: string; resume?: { sid: string; resumeProof: string } }
+      expect(hello.resume).toEqual({ sid: manifest.session.sid, resumeProof: manifest.session.token })
+      expect(hello.token).toBe(token)
+      expect('token' in hello).toBe(token !== undefined)
+      s.close()
+    }
+  })
   it('review 7: a resume whose transport factory throws keeps retrying, then fails', async () => {
     const sock = new FakeSocket()
     let calls = 0

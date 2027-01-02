@@ -6,8 +6,10 @@
  *   POST <OV_AUTH_URL>      authorization: Bearer <OV_AUTH_SECRET>      content-type: application/json
  *   { "v": 1, "token"?: string, "ip": string, "origin": string, "url": string, "resume"?: { "sid": string } }
  *
- * `token` is the viewer's `token` (on a resume whose proof is not the live session token, that proof), `url` the
- * stream URL the viewer opened, query included. The host answers 200 with
+ * `token` is the viewer's `token`, `url` the stream URL the viewer opened, query included. The viewer sends its token
+ * again on a resume, so the host can admit the same viewer; `resume.sid` only says that it is one. (On a resume whose
+ * proof is no longer the live session token, `token` is that proof instead, which a host that did not issue it
+ * refuses.) The host answers 200 with
  *
  *   { "viewerId"?: string, "role"?: "presenter" | "audience", "resumeGranted"?: boolean, "policy"?: { … },
  *     "document"?: { "url": string, "headers"?: { name: value }, "name"?: string } }

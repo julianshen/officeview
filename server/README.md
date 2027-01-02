@@ -87,7 +87,8 @@ content-type: application/json
 
 `token` is the `token` the viewer was given (`<OfficeFile data={{ kind: 'stream', url, token }}>`), and is left out
 when there is none. `url` is the stream URL the viewer opened, so your own query parameters arrive in it. `resume` is
-present only on a resume. Answer `200` with:
+present only when a dropped connection comes back: the viewer sends its token again, so answer as you would at an
+open, for the same viewer (another `viewerId` refuses the resume). Answer `200` with:
 
 ```json
 {
