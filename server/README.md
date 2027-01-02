@@ -194,6 +194,26 @@ your workers need to close; on Kubernetes, `terminationGracePeriodSeconds` of th
 value of `OV_IMAGE` when it is set (the image reference or digest, at most 200 characters). The trace tool renders
 the page again, so it must run from the build that served it.
 
+**What the reader sees.** A viewer whose session is closed with `1012`, or whose resume the server refuses
+because it no longer holds the session (a server that stopped without a drain), opens a new session from the
+same `url` and `token` by itself: it waits half a second, and tries again after 2 and 5 seconds if the new
+server is not up yet. The document comes back at its start, and `onStreamNotice` reports `reopened`. It does this
+once: a new session that ends the same way within a minute stays ended, with the usual message. The viewer's
+`token` must therefore still be valid for a second open; a single-use token ends the view as before.
+
+## Logs
+
+`OV_LOG_FORMAT=json` writes one JSON object per line for a log collector:
+
+```
+{"ts":"2027-01-02T10:00:00.000Z","level":"info","component":"stream","msg":"SIGTERM: draining","signal":"SIGTERM"}
+```
+
+`ts`, `level` (`info`, `warn`, `error`), `component` and `msg` are always present; an event may add fields of its
+own. The default, `text`, is the same line for a person: `[stream] SIGTERM: draining signal=SIGTERM`. In both,
+information goes to stdout and warnings and errors to stderr, and no line carries a token, a secret or a document
+URL. Sessions themselves are recorded in the audit store, not in the log.
+
 ## Chinese, Japanese and Korean text
 
 Install Noto CJK where the server runs. On Debian or Ubuntu:
