@@ -1,0 +1,109 @@
+#!/bin/bash
+# ov-pyjail: the one thing in Python cells that runs as root.
+#
+# Firecracker's jailer must start as root to build a chroot, a cgroup and namespaces before it drops to an
+# unprivileged user, and the runner service must never be root. So the runner asks this helper, through one sudo rule
+# that allows this file and nothing else. The helper does three fixed things to one of a few numbered slots:
+#
+#   ov-pyjail prepare <slot>   build the slot's empty chroot and say where the runner listens for the guest
+#   ov-pyjail start <slot>     become the jailer, which becomes Firecracker as the slot's own user
+#   ov-pyjail kill <slot>      kill everything in the slot's cgroup and remove its chroot
+#
+# The caller chooses a slot number and nothing else. Every path, user and limit comes from /etc/ov-pyjail.conf,
+# which must belong to root. Nothing the caller sends is used as a path, a command or an option.
+#
+# Install: this file as /usr/local/libexec/ov-pyjail, owned by root, mode 0755; /etc/ov-pyjail.conf owned by root,
+# mode 0644; and one line in /etc/sudoers.d/ov-pyjail:
+#   ovpyrunner ALL=(root) NOPASSWD: /usr/local/libexec/ov-pyjail
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+die() { echo "ov-pyjail: $*" >&2; exit 64; }
+
+[ "$(id -u)" -eq 0 ] || die "must run as root, through sudo"
+CONF=/etc/ov-pyjail.conf
+[ -f "$CONF" ] && [ ! -L "$CONF" ] || die "$CONF is missing"
+[ "$(stat -c '%u' "$CONF")" = 0 ] || die "$CONF must belong to root"
+case "$(stat -c '%A' "$CONF")" in ?????-??-?) ;; *) die "$CONF must not be writable by group or others" ;; esac
+JAILER= FIRECRACKER= KERNEL= ROOTFS= BASE= RUNNER_USER= VM_UID_BASE= SLOTS= MEMORY_MIB= PROCESSES= SCRATCH_MB=
+# shellcheck disable=SC1090
+. "$CONF"
+
+number() { case "$2" in ''|*[!0-9]*) die "$1 must be a whole number" ;; esac; }
+for name in VM_UID_BASE SLOTS MEMORY_MIB PROCESSES SCRATCH_MB; do number "$name" "${!name}"; done
+[ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 64 ] || die "SLOTS must be from 1 to 64"
+[ "$VM_UID_BASE" -ge 1000 ] || die "VM_UID_BASE must be 1000 or more"
+for name in JAILER FIRECRACKER KERNEL ROOTFS BASE; do
+  case "${!name}" in /*) ;; *) die "$name must be an absolute path" ;; esac
+done
+# What root will execute or hand to a guest must be root's own: a file the runner could replace would make this
+# helper run the runner's code as root.
+for file in "$JAILER" "$FIRECRACKER" "$KERNEL" "$ROOTFS"; do
+  [ -f "$file" ] && [ ! -L "$file" ] || die "$file is missing"
+  [ "$(stat -c '%u' "$file")" = 0 ] || die "$file must belong to root"
+  case "$(stat -c '%A' "$file")" in ?????-??-?) ;; *) die "$file must not be writable by group or others" ;; esac
+done
+runner_uid=$(id -u "$RUNNER_USER" 2>/dev/null) || die "RUNNER_USER does not exist"
+[ "$runner_uid" -ne 0 ] || die "RUNNER_USER must not be root"
+[ -d "$BASE" ] && [ ! -L "$BASE" ] && [ "$(stat -c '%u' "$BASE")" = 0 ] || die "$BASE must be a directory that belongs to root"
+
+[ "$#" -eq 2 ] || die "usage: ov-pyjail prepare|start|kill <slot>"
+verb=$1 slot=$2
+case "$slot" in ''|*[!0-9]*) die "the slot must be a whole number" ;; esac
+[ "${#slot}" -le 2 ] && [ "$slot" -lt "$SLOTS" ] || die "no such slot"
+slot=$((10#$slot))
+
+exec_name=$(basename "$FIRECRACKER")
+id="slot$slot"
+jail="$BASE/$exec_name/$id"
+root="$jail/root"
+vm_uid=$((VM_UID_BASE + slot))
+cgroup_parent=ovpy
+cgroup="/sys/fs/cgroup/$cgroup_parent/$id"
+
+kill_slot() {
+  if [ -d "$cgroup" ]; then
+    echo 1 > "$cgroup/cgroup.kill" 2>/dev/null || true
+    for _ in $(seq 1 50); do [ -s "$cgroup/cgroup.procs" ] || break; sleep 0.1; done
+    rmdir "$cgroup" 2>/dev/null || true
+  fi
+  # Anything left running as the slot's user is the slot's.
+  pkill -KILL -U "$vm_uid" 2>/dev/null || true
+  if [ -d "$jail" ]; then rm -rf --one-file-system -- "$jail"; fi
+}
+
+case "$verb" in
+  prepare)
+    [ ! -e "$jail" ] || die "slot $slot is in use"
+    mkdir -p "$root/run"
+    # Hard links, not copies: every run shares one read-only kernel and one read-only disk image.
+    ln "$KERNEL" "$root/vmlinux" 2>/dev/null || cp --reflink=auto "$KERNEL" "$root/vmlinux"
+    ln "$ROOTFS" "$root/rootfs.ext4" 2>/dev/null || cp --reflink=auto "$ROOTFS" "$root/rootfs.ext4"
+    cat > "$root/vm.json" <<JSON
+{"boot-source":{"kernel_image_path":"/vmlinux","boot_args":"console=ttyS0 reboot=k panic=1 pci=off ro quiet init=/ovpy/init -- $PROCESSES $SCRATCH_MB"},
+ "drives":[{"drive_id":"rootfs","path_on_host":"/rootfs.ext4","is_root_device":true,"is_read_only":true}],
+ "machine-config":{"vcpu_count":1,"mem_size_mib":$MEMORY_MIB,"smt":false},
+ "vsock":{"guest_cid":3,"uds_path":"/run/v.sock"}}
+JSON
+    chmod 0444 "$root/vm.json"
+    # The one place the runner and the guest's Firecracker both reach: the runner owns it and listens in it, and
+    # the slot's user may connect there. Nobody else may enter.
+    chown "$runner_uid:$vm_uid" "$root/run"
+    chmod 2770 "$root/run"
+    chmod 0711 "$BASE" "$BASE/$exec_name" "$jail" "$root"
+    echo "$root/run"
+    ;;
+  start)
+    [ -d "$root/run" ] || die "slot $slot is not prepared"
+    # An empty network namespace, then the jailer: chroot, a cgroup with hard limits, a new process namespace,
+    # and the slot's own user. The memory limit covers the guest and Firecracker itself.
+    exec unshare --net -- "$JAILER" --id "$id" --exec-file "$FIRECRACKER" --uid "$vm_uid" --gid "$vm_uid" \
+      --chroot-base-dir "$BASE" --new-pid-ns --cgroup-version 2 --parent-cgroup "$cgroup_parent" \
+      --cgroup "memory.max=$(( (MEMORY_MIB + 64) * 1024 * 1024 ))" --cgroup "memory.swap.max=0" --cgroup "pids.max=64" \
+      -- --no-api --config-file /vm.json
+    ;;
+  kill)
+    kill_slot
+    ;;
+  *) die "usage: ov-pyjail prepare|start|kill <slot>" ;;
+esac
