@@ -1,0 +1,193 @@
+/**
+ * `ov-pyrunner`, the runner service (sandbox design, "Architecture"). It is
+ * a separate program from the stream server, run as its own user with no
+ * secrets, and it is the only thing that ever starts a sandbox.
+ *
+ * It listens on a Unix socket. One connection is one run: the service
+ * answers with one frame about itself, then carries bytes between the
+ * connection and a fresh sandbox until either side ends, and destroys the
+ * sandbox on every way out. It never reads the frames it carries: the
+ * stream server decodes them, and treats them as hostile.
+ *
+ * This build holds one sandbox kind, the plain child process behind
+ * `--unsafe-shared-kernel`, which is for development and is no isolation.
+ * The Firecracker kind is not in this build: on a host that would use it,
+ * the service refuses to start and says so.
+ */
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
+
+const encoder = new TextEncoder()
+
+/** The service's own first frame on a connection: what will run the code, or why nothing will. */
+export type RunnerGreeting = ({ step: 'runner' } & Probe) | { step: 'runner'; refused: 'busy' | 'start-failed' }
+
+export function greetingFrame(greeting: RunnerGreeting): Uint8Array {
+  const body = encoder.encode(JSON.stringify(greeting))
+  const out = new Uint8Array(4 + body.length)
+  new DataView(out.buffer).setUint32(0, body.length)
+  out.set(body, 4)
+  return out
+}
+
+/** The Python side as a plain child process with an empty environment. No isolation: development only. */
+export function sharedKernelBackend(python = 'python3', script = join(import.meta.dir, '..', '..', 'python', 'ovpy', 'runner.py')): SandboxBackend {
+  return {
+    async probe() {
+      const out = Bun.spawnSync([python, '-I', '-c', 'import platform; print(platform.python_version())'], { env: {} })
+      if (out.exitCode !== 0) throw new Error(`${python} did not start`)
+      return { kind: 'shared-kernel', version: out.stdout.toString().trim(), image: 'none', unsafe: true }
+    },
+    async start(_limits: SandboxLimits): Promise<StartedSandbox> {
+      const started = Date.now()
+      const proc = Bun.spawn([python, '-I', script], { stdin: 'pipe', stdout: 'pipe', stderr: 'ignore', env: {}, cwd: '/' })
+      const reader = proc.stdout.getReader()
+      return {
+        write(bytes) { proc.stdin.write(bytes); proc.stdin.flush() },
+        async read() { const { value, done } = await reader.read(); return done ? null : value },
+        kill() { proc.kill('SIGKILL') },
+        async usage() { return { ms: Date.now() - started, peakMemoryBytes: null } },
+      }
+    },
+  }
+}
+
+/** Reads what `decideHost` needs. A fact that cannot be read stays null, which counts against the host. */
+export function gatherHostFacts(env: Record<string, string | undefined> = process.env): HostFacts {
+  const serverUid = env.OV_PYRUNNER_SERVER_UID
+  let kvm = false
+  try { accessSync('/dev/kvm', constants.R_OK | constants.W_OK); kvm = true } catch { /* not usable */ }
+  let privileged: boolean | null = null
+  try {
+    const caps = /^CapEff:\s*([0-9a-f]+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))
+    // CAP_SYS_ADMIN is bit 21. A privileged container holds it; an ordinary service user does not.
+    if (caps) privileged = (BigInt(`0x${caps[1]}`) & (1n << 21n)) !== 0n
+  } catch { /* unreadable */ }
+  let dockerSocket: boolean | null = null
+  try { dockerSocket = ['/var/run/docker.sock', '/run/docker.sock'].some(path => existsSync(path)) } catch { /* unreadable */ }
+  const version = (command: string[]) => { try { const out = Bun.spawnSync(command, { env: {} }); return out.exitCode === 0 ? out.stdout.toString().trim() : null } catch { return null } }
+  const firecracker = version(['firecracker', '--version'])
+  const gvisor = version(['runsc', '--version'])
+  return {
+    uid: typeof process.getuid === 'function' ? process.getuid() : null,
+    serverUid: serverUid !== undefined && /^\d+$/.test(serverUid) ? Number(serverUid) : null,
+    envNames: Object.keys(env),
+    kvm,
+    firecracker: firecracker ? { version: firecracker.split('\n')[0] } : null,
+    // How gVisor would be started is the gVisor backend's to say. There is none in this build, so nothing is known.
+    gvisor: gvisor ? { version: /release-\d{8}\.\d+/.exec(gvisor)?.[0] ?? gvisor.split('\n')[0], directfs: null, hostNetwork: null, hostMounts: null, cgroupsOff: null } : null,
+    privileged,
+    dockerSocket,
+  }
+}
+
+export interface ServeOptions {
+  /** The Unix socket path. */
+  listen: string
+  backend: SandboxBackend
+  probe: Probe
+  maxRuns?: number
+  limits?: SandboxLimits
+  /** No connection lives longer than this, whatever either side does. */
+  lifetimeMs?: number
+  /** The most bytes one run may send into its sandbox. */
+  inputMaxBytes?: number
+}
+
+interface Run { sandbox: StartedSandbox | null; release: () => void; timer: ReturnType<typeof setTimeout>; received: number; queue: Uint8Array[]; over: boolean; drained: (() => void) | null }
+
+/** Starts the listener. One connection is one run in one fresh sandbox. */
+export function serve(options: ServeOptions): { stop(): void; busy(): number } {
+  const gate = new RunGate(options.maxRuns ?? 2)
+  const limits = options.limits ?? SANDBOX_LIMITS
+  const lifetime = options.lifetimeMs ?? 45_000, inputMax = options.inputMaxBytes ?? 16 * 1024 * 1024
+  type Conn = import('bun').Socket<{ run: Run | null }>
+
+  const end = (socket: Conn) => {
+    const run = socket.data.run
+    if (!run || run.over) return
+    run.over = true
+    run.drained?.()
+    clearTimeout(run.timer)
+    run.sandbox?.kill()
+    run.release()
+    socket.end()
+  }
+
+  const server = Bun.listen<{ run: Run | null }>({
+    unix: options.listen,
+    socket: {
+      open(socket) {
+        socket.data = { run: null }
+        const release = gate.enter()
+        if (!release) { socket.write(greetingFrame({ step: 'runner', refused: 'busy' })); socket.end(); return }
+        const run: Run = { sandbox: null, release, timer: setTimeout(() => end(socket), lifetime), received: 0, queue: [], over: false, drained: null }
+        socket.data.run = run
+        options.backend.start(limits).then(async sandbox => {
+          if (run.over) { sandbox.kill(); return }
+          run.sandbox = sandbox
+          socket.write(greetingFrame({ step: 'runner', ...options.probe }))
+          for (const chunk of run.queue.splice(0)) await sandbox.write(chunk)
+          for (;;) {
+            const chunk = await sandbox.read()
+            if (chunk === null || run.over) break
+            // A slow connection holds the sandbox's output back; it is not buffered without limit. The lifetime
+            // limit still ends a connection that never drains.
+            for (let sent = 0; sent < chunk.length && !run.over;) {
+              const wrote = socket.write(chunk.subarray(sent))
+              if (wrote < 0) { run.over || end(socket); break }
+              sent += wrote
+              if (sent < chunk.length) await new Promise<void>(resolve => { run.drained = resolve })
+            }
+            if (run.over) break
+          }
+          end(socket)
+        }).catch(() => {
+          if (!run.over) socket.write(greetingFrame({ step: 'runner', refused: 'start-failed' }))
+          end(socket)
+        })
+      },
+      data(socket, chunk) {
+        const run = socket.data.run
+        if (!run || run.over) return
+        run.received += chunk.length
+        if (run.received > inputMax) { end(socket); return }
+        const copy = new Uint8Array(chunk)
+        if (run.sandbox) { try { void run.sandbox.write(copy) } catch { end(socket) } } else run.queue.push(copy)
+      },
+      drain(socket) { const run = socket.data.run, go = run?.drained; if (run && go) { run.drained = null; go() } },
+      close(socket) { end(socket) },
+      error(socket) { end(socket) },
+    },
+  })
+  return { stop() { server.stop(true) }, busy: () => gate.busy }
+}
+
+/** The process exit code for a host that is refused: "configuration error", so a supervisor does not restart it in a loop. */
+export const EXIT_REFUSED = 78
+
+export async function main(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {
+  const options: RunnerOptions = { fallbackGvisor: false, unsafeSharedKernel: false }
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--unsafe-shared-kernel') options.unsafeSharedKernel = true
+    else if (argv[i] === '--fallback' && argv[i + 1] === 'gvisor') { options.fallbackGvisor = true; i++ }
+    else { console.error(`ov-pyrunner: unknown argument ${argv[i]}`); return EXIT_REFUSED }
+  }
+  const listen = env.OV_PYRUNNER_LISTEN
+  if (!listen || !listen.startsWith('/')) { console.error('ov-pyrunner: OV_PYRUNNER_LISTEN must be the absolute path of a Unix socket'); return EXIT_REFUSED }
+  const maxRuns = env.OV_PYRUNNER_MAX_RUNS === undefined ? 2 : Number(env.OV_PYRUNNER_MAX_RUNS)
+  if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 64) { console.error('ov-pyrunner: OV_PYRUNNER_MAX_RUNS must be a whole number from 1 to 64'); return EXIT_REFUSED }
+  const decision = decideHost(gatherHostFacts(env), options)
+  if ('refused' in decision) { console.error(`ov-pyrunner: refusing to start (${decision.refused}): ${decision.detail}`); return EXIT_REFUSED }
+  if (decision.kind !== 'shared-kernel') { console.error(`ov-pyrunner: refusing to start: this host would use ${decision.kind}, and that sandbox kind is not in this build yet`); return EXIT_REFUSED }
+  const backend = sharedKernelBackend()
+  let probe: Probe
+  try { probe = await backend.probe() } catch (error) { console.error(`ov-pyrunner: refusing to start: ${error instanceof Error ? error.message : error}`); return EXIT_REFUSED }
+  console.error('ov-pyrunner: UNSAFE: --unsafe-shared-kernel runs workbook code with no isolation. Development only.')
+  serve({ listen, backend, probe, maxRuns })
+  console.error(`ov-pyrunner: listening on ${listen} (${probe.kind} ${probe.version})`)
+  return -1
+}
+
+if (import.meta.main) { const code = await main(process.argv.slice(2)); if (code >= 0) process.exit(code) }
