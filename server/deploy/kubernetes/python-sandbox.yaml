@@ -1,0 +1,165 @@
+# What a cluster needs before ov-pyrunner --kubernetes will start, and what holds a run's pod in. The runner checks
+# most of this at start and refuses a cluster that lacks it; see "Python cells on Kubernetes" in server/README.md.
+#
+# Names used here: the stream server and its runner live in the namespace `officeview`, under the service account
+# `ov-pyrunner`; sandbox pods live in `officeview-sandboxes`. Change them together.
+#
+# Not in this file, because they are the cluster's own:
+#   - the RuntimeClass (runtimeclass-gvisor.yaml is an example) and the runtime behind it on the sandbox nodes;
+#   - the sandbox node pool: nodes labelled officeview.dev/sandbox=python and tainted
+#     officeview.dev/sandbox=python:NoSchedule, so that nothing but sandbox pods runs there;
+#   - a network plugin that enforces NetworkPolicy. Without one the policy below is only words.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: officeview-sandboxes
+  labels:
+    # A pod here may not be privileged, run as root, use the host's namespaces or mount the host's files, whoever
+    # asks for it. The runner refuses to start when this label is missing.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+# Nothing in, nothing out, for every sandbox pod. The runner speaks to a pod through the API server and the kubelet,
+# which is not pod traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: python-sandbox-deny-all
+  namespace: officeview-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      officeview.dev/python-sandbox: "1"
+  policyTypes: [Ingress, Egress]
+---
+# No pod here gets more than a run is given, and the namespace holds no more than a few runs at once.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: python-sandbox
+  namespace: officeview-sandboxes
+spec:
+  hard:
+    pods: "16"
+    limits.cpu: "16"
+    limits.memory: 8Gi
+    secrets: "0"
+    configmaps: "1"
+    services: "0"
+    persistentvolumeclaims: "0"
+---
+# Only sandboxed pods may be made in the sandbox namespace: a pod without the sandboxed RuntimeClass, with a token,
+# or with anything but one memory-backed scratch volume is refused by the API server itself. This is for the day the
+# runner is taken over: what it can ask the cluster for is still only a sandbox.
+# Set the RuntimeClass name below to the one the runner is given in OV_PYRUNNER_RUNTIME_CLASS.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: officeview-python-sandbox
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  validations:
+    - expression: "has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'gvisor'"
+      message: "a pod in the sandbox namespace must use the sandboxed RuntimeClass"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "a sandbox pod gets no service account token"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir) && has(v.emptyDir.medium) && v.emptyDir.medium == 'Memory')"
+      message: "a sandbox pod mounts nothing but memory-backed scratch"
+    - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
+      message: "nothing is added to a sandbox pod after it starts"
+    - expression: "object.spec.containers.all(c, !has(c.env) && !has(c.envFrom))"
+      message: "a sandbox pod is given no environment"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: officeview-python-sandbox
+spec:
+  policyName: officeview-python-sandbox
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: officeview-sandboxes
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: officeview
+---
+# The runner's identity. Its token is mounted into the runner's container only, never the stream server's.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ov-pyrunner
+  namespace: officeview
+automountServiceAccountToken: false
+---
+# All the runner may do: make a pod, look at it, attach to it and delete it, in the sandbox namespace, and read the
+# two things it checks at start. It may not list or watch pods, run a command in one, read a log, or read a Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ov-pyrunner
+  namespace: officeview-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create", "get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["officeview-sandboxes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ov-pyrunner
+  namespace: officeview-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: ov-pyrunner
+    namespace: officeview
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ov-pyrunner
+---
+# Two things that belong to no namespace, read at start: which runtime the RuntimeClass names, and whether the
+# sandbox nodes are there and tainted.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ov-pyrunner-checks
+rules:
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ov-pyrunner-checks
+subjects:
+  - kind: ServiceAccount
+    name: ov-pyrunner
+    namespace: officeview
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ov-pyrunner-checks

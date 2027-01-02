@@ -1,0 +1,36 @@
+#!/usr/local/bin/python3 -I
+"""The first and only program of a sandbox pod on Kubernetes: it becomes the Python side of a run.
+
+The pod's RuntimeClass gives it a kernel of its own (a Kata microVM or gVisor). The cluster has already made it an
+unprivileged user on a read-only root, with a small memory-backed scratch at /tmp and no way to gain privileges, so
+there is nothing to give up here. The runner service speaks to this program over its standard input and output,
+through the Kubernetes API. Output written before the runner is attached would be lost, so this waits for one byte
+from the runner before anything is said.
+
+Argument: the process limit.
+"""
+import os
+import resource
+import shutil
+import sys
+
+SCRATCH = '/tmp'
+START = b'\x01'
+
+
+def main():
+    processes = int(sys.argv[1]) if len(sys.argv) > 1 else 64
+    if os.getuid() == 0 or os.geteuid() == 0:
+        sys.exit('pod-init: refusing to run as root')
+    # Standard error is not attached: it goes to the pod's log, which nobody reads back into the server.
+    if os.read(0, 1) != START:
+        sys.exit('pod-init: the runner did not start the run')
+    resource.setrlimit(resource.RLIMIT_NPROC, (processes, processes))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    # The font cache was built with the image. Matplotlib wants its directory writable, so it is copied to scratch.
+    shutil.copytree('/ovpy/mpl', SCRATCH + '/mpl')
+    os.chdir(SCRATCH)
+    os.execve(sys.executable, [sys.executable, '-I', '/ovpy/ovpy/runner.py'], {'HOME': SCRATCH, 'TMPDIR': SCRATCH, 'MPLCONFIGDIR': SCRATCH + '/mpl'})
+
+
+main()
