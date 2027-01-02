@@ -109,10 +109,20 @@ export function pythonPlanInput(text: string, home: string, sheets: ReadonlyMap<
   return { kind: 'range', text, sheet: sheet.name, top: Math.min(a[0], b[0]), left: Math.min(a[1], b[1]), bottom: Math.max(a[0], b[0]), right: Math.max(a[1], b[1]) }
 }
 
-function cellOf(sheet: XlsxSheet | undefined, ref: string): XlsxCell | undefined {
-  if (!sheet) return undefined
-  for (const row of sheet.rows) for (const cell of row.cells) if (cell.ref === ref) return cell
-  return undefined
+/** Finds cells by reference, reading each sheet once however many Python cells it holds. */
+function cellFinder(): (sheet: XlsxSheet | undefined, ref: string) => XlsxCell | undefined {
+  const indexes = new Map<XlsxSheet, Map<string, XlsxCell>>()
+  return (sheet, ref) => {
+    if (!sheet) return undefined
+    let index = indexes.get(sheet)
+    if (!index) {
+      index = new Map()
+      // The first cell with a reference wins, as a scan from the top would find it.
+      for (const row of sheet.rows) for (const cell of row.cells) if (!index.has(cell.ref)) index.set(cell.ref, cell)
+      indexes.set(sheet, index)
+    }
+    return index.get(ref)
+  }
 }
 
 /** Builds the run plan of a parsed workbook, or says why it has none. Nothing is executed. */
@@ -123,6 +133,7 @@ export function pythonRunPlan(doc: Pick<XlsxDocument, 'sheets' | 'python'>, mode
   if (python.cellCount > python.cells.length) return { refused: 'too-many-cells' }
   if (python.cells.some(cell => cell.missingScript || cell.script >= python.scripts.length)) return { refused: 'missing-script' }
   const sheets = new Map(doc.sheets.map(sheet => [sheet.name.toLowerCase(), sheet]))
+  const cellOf = cellFinder()
   const steps = python.cells.map((cell, id): PythonPlanStep => {
     const saved = cellOf(sheets.get(cell.sheet.toLowerCase()), cell.ref)
     const unfinished = saved?.valueIsError === true && typeof saved.value === 'string' && UNFINISHED.has(saved.value)
