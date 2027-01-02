@@ -35,6 +35,8 @@ function hostApp() {
 
 const app = hostApp()
 afterAll(() => app.server.stop(true))
+/** Ends the socket without a close handshake, as a lost network does (the server sees 1006). */
+const drop = (c: Client) => (c.ws as unknown as { terminate(): void }).terminate()
 const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } })
 const req = (extra: object = {}) => ({ headers: new Headers({ origin: 'https://app.example' }), ip: '203.0.113.9', url: new URL('ws://s/stream?doc=42'), ...extra })
 const hooks = (over: object = {}) => {
@@ -134,14 +136,14 @@ describe('server with OV_AUTH_URL', () => {
       expect(s.stream.audit.get(m.session.sid)?.viewerId).toBe('alice@example.com')
       // A dropped socket resumes: the viewer sends its token again, so the host can admit the same viewer.
       app.seen.length = 0
-      (c.ws as unknown as { terminate(): void }).terminate()
+      drop(c)
       await c.closed
       const again = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
       const resumed = await again.hello({ token: 'good', resume: { sid: m.session.sid, resumeProof: m.session.token } })
       expect(resumed.session.sid).toBe(m.session.sid)
       expect(app.seen.map((r) => r.path)).toEqual(['/authorize'])
       expect(app.seen[0]!.body).toMatchObject({ token: 'good', resume: { sid: m.session.sid } })
-      (again.ws as unknown as { terminate(): void }).terminate()
+      drop(again)
       await again.closed
       // Without the token the host says no, and the resume is refused.
       const bare = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
