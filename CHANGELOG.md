@@ -10,6 +10,20 @@ in git history.
 
 ## [Unreleased]
 
+## [0.16.0] - 2027-01-02
+
+### Upgrading from 0.15.0
+
+No export, prop or message id is removed, but a host on 0.15.0 will see these changes.
+
+- **Touch selection starts with a hold.** A finger dragged across a page scrolls and no longer selects text; a hold or a double tap selects. Mouse selection is unchanged. This closes the known issue of 0.15.0.
+- **A workbook with Python in Excel cells shows a notice line and a Python button.** `pythonNotice={false}` hides both. No Python runs.
+- **Two fingers on a streamed document zoom the document**, where they used to start the browser's own page zoom.
+- **Streamed page images and sheet tiles arrive as lossless WebP.** The viewer and the server can be upgraded in either order, and `streamImages="png"` keeps PNG.
+- **Hosts that run the stream server:** the per-session memory limit is 128 MiB (was 96 MiB). A resume is refused unless it comes from the path and query its session was opened with. `detect` cannot trace a sheet tile served by an older build and says so. The new settings (`OV_AUTH_URL`, `OV_HOOKS`, `OV_TRUSTED_PROXIES`, `OV_WORKERS`, `OV_MAX_SOCKETS`, `OV_RENDER_CACHE_MB`, `OV_DOCUMENT_CACHE_MB`) are optional: unset, the server runs as it did.
+
+Not in this version: running Python cells. The repository holds the first parts of it (the run plan, the runner protocol and the Python side under `server/python`), but nothing starts them, and the npm package holds no code for it.
+
 ### Added
 
 - **Stream server: settings for running it as it ships.** `OV_AUTH_URL` (with `OV_AUTH_SECRET` and `OV_DOC_HOSTS`)
@@ -858,6 +872,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.16.0]: https://github.com/julianshen/officeview/releases/tag/v0.16.0
 [0.15.0]: https://github.com/julianshen/officeview/releases/tag/v0.15.0
 [0.14.0]: https://github.com/julianshen/officeview/releases/tag/v0.14.0
 [0.13.0]: https://github.com/julianshen/officeview/releases/tag/v0.13.0
