@@ -196,6 +196,8 @@ function RemoteUnitsView({
     let sharp: number[] = []
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     const buckets = () => doc.manifest.recorder.scalesBuckets
+    // The canvases outlive a document (a session opened again keeps them): none counts as painted by this one yet.
+    for (const c of canvases.current) if (c) delete c.dataset.painted
     // One paint of a unit at a time: an earlier, coarser answer must not land on its canvas after a sharper one.
     const busy = new Map<number, Promise<void>>()
     const paint = (i: number): Promise<void> => {

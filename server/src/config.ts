@@ -179,7 +179,7 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   const metricsPort = intSetting(env, 'OV_METRICS_PORT', 1, 65535)
   if (metricsPort !== undefined && metricsPort === port) throw new ConfigError('bad-arg', 'OV_METRICS_PORT must differ from the stream port')
   const drainSeconds = intSetting(env, 'OV_DRAIN_SECONDS', 0, 3600) ?? 30
-  const logFormat = env.OV_LOG_FORMAT || 'text'
+  const logFormat = env.OV_LOG_FORMAT ?? 'text'
   if (logFormat !== 'text' && logFormat !== 'json') throw new ConfigError('bad-arg', 'OV_LOG_FORMAT must be text or json')
   const image = env.OV_IMAGE || undefined
   if (image !== undefined && !/^[\x21-\x7e]{1,200}$/.test(image)) throw new ConfigError('bad-arg', 'OV_IMAGE must be at most 200 printable characters without spaces')

@@ -450,13 +450,19 @@ export class StreamSession {
   static async open(source: StreamSource, o: SessionOptions = {}): Promise<StreamSession> {
     const s = new StreamSession(source, o)
     if (o.signal?.aborted) throw abortError()
-    o.signal?.addEventListener('abort', () => s.close(), { once: true })
+    // Taken off again when the session ends: a host that opens session after session on one signal (a reopen)
+    // would otherwise keep every ended one alive through it.
+    const onAbort = () => s.close()
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    void s.ended.then(() => o.signal?.removeEventListener('abort', onAbort))
     const manifest = await s.connect(source.token !== undefined ? { token: source.token } : {})
     s.manifest = manifest
     s.token = manifest.session.token
     for (const n of manifest.notices) o.onNotice?.({ code: n })
     s.missingFaces = await s.resolveFaces(manifest)
-    if (s.state === 'closed') throw abortError()
+    // Ended while the fonts were resolving: the session's own failure (a restarting server, say) is the answer,
+    // and a caller that closed it gets the abort.
+    if (s.state === 'closed') throw s.failure ?? abortError()
     s.ready()
     s.setState('open')
     return s
@@ -1770,7 +1776,9 @@ export class StreamSession {
 
   /** Next bounded resume attempt, or the terminal failure once they are spent. */
   private scheduleResume() {
-    if (this.resumeAttempt >= RESUME_BACKOFF_MS.length) return this.end(new StreamSessionError('connect-failed'))
+    // The server cannot be reached to resume (it stopped without a drain and is not back yet, or the network is
+    // down): the session is gone from here, and a new one may open once it can be reached.
+    if (this.resumeAttempt >= RESUME_BACKOFF_MS.length) return this.end(new StreamSessionError('connect-failed', 'connect-failed', { reopen: true }))
     const delay = RESUME_BACKOFF_MS[this.resumeAttempt++]!
     setTimeout(() => { if (this.state === 'resuming') void this.resume() }, delay)
   }

@@ -11,7 +11,7 @@ import { callbackHooks } from './callback-hooks'
 import { loadConfig } from './config'
 import { demoHooks } from './demo-hooks'
 import { deriveKeys } from './keys'
-import { configureLog, errorText, log } from './log'
+import { errorText, log, setLogFormat } from './log'
 import { loadHooksModule } from './module-hooks'
 import { startOpsServer, type OpsSnapshot } from './ops'
 import { createMediaServices, MEDIA_ENABLED_DEFAULT } from './media/services'
@@ -21,7 +21,7 @@ import { createStreamServer } from './ws'
 
 export async function startServer(argv: readonly string[], env: Record<string, string | undefined> = process.env) {
   const config = loadConfig(env, argv)
-  configureLog(config.logFormat)
+  setLogFormat(config.logFormat)
   if (config.ephemeral) log('warn', 'stream', 'EPHEMERAL KEY — sessions die with this process')
   const origins = config.originAllowlist.length ? config.originAllowlist : config.demo ? ['http://localhost:5173'] : []
   if (!origins.length) throw new Error('no allowed origin: pass --origin or OV_STREAM_ORIGINS')
@@ -88,7 +88,13 @@ export async function startServer(argv: readonly string[], env: Record<string, s
 }
 
 if (import.meta.main) {
-  const s = await startServer(process.argv.slice(2))
+  // A start that fails says so in the log's own format: a collector reading JSON lines gets one, not a stack trace.
+  const s = await startServer(process.argv.slice(2)).catch((e: unknown) => {
+    if (process.env.OV_LOG_FORMAT !== 'json') throw e
+    setLogFormat('json')
+    log('error', 'stream', 'failed to start', { error: errorText(e) })
+    process.exit(1)
+  })
   log('info', 'stream', `ws://localhost:${s.server.port}/stream?doc=<file> · origins ${s.origins.join(', ')}`, { port: s.server.port })
   if (s.ops) log('info', 'ops', `http://localhost:${s.ops.port}/healthz /readyz /metrics`, { port: s.ops.port })
   // A platform stops the process with SIGTERM (Ctrl-C sends SIGINT): drain, then stop. A second signal stops now.

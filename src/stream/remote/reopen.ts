@@ -30,7 +30,7 @@ export function reopenOnRestart(first: RemoteOfficeDoc, open: () => Promise<Remo
         let next: RemoteOfficeDoc
         try { next = await open() } catch (err) {
           // Only "could not connect" is worth another try; a refusal is the server's answer.
-          if ((err as { code?: unknown } | undefined)?.code === 'connect-failed') continue
+          if (shown() === doc && (err as { code?: unknown } | undefined)?.code === 'connect-failed') continue
           return
         }
         if (shown() !== doc) { next.close(); return }
@@ -38,8 +38,9 @@ export function reopenOnRestart(first: RemoteOfficeDoc, open: () => Promise<Remo
         // The quiet time runs from here, not from the restart: an open that itself took a minute must not leave the
         // new session free to be reopened at once.
         lastReopen = performance.now()
-        swap(next)
+        // Watched before it is shown: a host callback that throws in `swap` must not leave it unwatched.
         watch(next)
+        swap(next)
         return
       }
     })

@@ -343,6 +343,30 @@ describe('StreamSession (scripted socket)', () => {
     closeWith(d.first, 4005)
     expect((await d.s.ended)?.reopen).toBeUndefined()
   })
+  it('a server restart (1012) while the open is still resolving fonts rejects the open as one to try again, not as an abort', async () => {
+    const manifest = { ...exampleManifest(), session: { ...exampleManifest().session, token: tokenFor('j1') } }
+    expect(manifest.recorder.requiredFaces.length).toBeGreaterThan(0)
+    const sock = new FakeSocket()
+    let faces!: (missing: string[]) => void
+    const p = StreamSession.open({ kind: 'stream', url: 'wss://x' }, { client: () => sock as never, faces: () => new Promise((r) => { faces = r }) })
+    sock.open(); await settle()
+    sock.frame(1, sock.sent[0]!.reqId, encodeManifest(manifest))
+    await settle()
+    sock.dispatchEvent(Object.assign(new Event('close'), { code: 1012, reason: '' }))
+    faces([])
+    await expect(p).rejects.toMatchObject({ code: 'connect-failed', reopen: true })
+  })
+  it('a session that ends takes its listener off the host signal', async () => {
+    const manifest = { ...exampleManifest(), recorder: { ...exampleManifest().recorder, requiredFaces: [] }, session: { ...exampleManifest().session, token: tokenFor('j1') } }
+    const sock = new FakeSocket(), controller = new AbortController()
+    const removed = vi.spyOn(controller.signal, 'removeEventListener')
+    const p = StreamSession.open({ kind: 'stream', url: 'wss://x' }, { client: () => sock as never, signal: controller.signal })
+    sock.open(); await settle()
+    sock.frame(1, sock.sent[0]!.reqId, encodeManifest(manifest))
+    const s = await p
+    s.close(); await settle()
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
   it('review 7: a resume whose transport factory throws keeps retrying, then fails', async () => {
     const sock = new FakeSocket()
     let calls = 0
@@ -356,7 +380,8 @@ describe('StreamSession (scripted socket)', () => {
     await settle(2200)
     expect(calls).toBe(4)
     expect(closedWith?.code).toBe('connect-failed')
-    expect(await s.ended).toMatchObject({ code: 'connect-failed' })
+    // The server could not be reached to resume: a new session may open once it can be.
+    expect(await s.ended).toMatchObject({ code: 'connect-failed', reopen: true })
   })
 })
 

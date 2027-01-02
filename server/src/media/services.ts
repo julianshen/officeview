@@ -18,7 +18,7 @@ import { probeFfmpeg, type FfmpegInfo } from './ffmpeg'
 import { createSessionMediaQueue, type SessionMediaQueue, type SessionMediaQueueOptions } from './queue'
 import { createMediaTemp, type MediaTemp } from './temp'
 import { transcode } from './transcode'
-import { log } from '../log'
+import { errorText, log } from '../log'
 
 /** D18: media in streamed shows is on now that the client plays it (Task 11); the startup probe still fails closed. */
 export const MEDIA_ENABLED_DEFAULT = true
@@ -54,7 +54,7 @@ export async function createMediaServices(o: { env: Record<string, string | unde
   if (o.enabled) {
     const probe = await probeFfmpeg({ OV_FFMPEG: o.env.OV_FFMPEG, OV_FFPROBE: o.env.OV_FFPROBE, OV_MEDIA: o.env.OV_MEDIA })
     if (probe.ok) {
-      try { temp = await createMediaTemp(t?.root); info = probe.info } catch (e) { log('warn', 'media', `unavailable: ${(e as Error).message}`) }
+      try { temp = await createMediaTemp(t?.root); info = probe.info } catch (e) { log('warn', 'media', `unavailable: ${errorText(e)}`) }
     } else log('warn', 'media', `unavailable: ffmpeg probe ${probe.reason}`)
   }
   const admission = createMediaAdmission({ slots: t?.slots ?? mediaSlots(), queue: t?.queue ?? MEDIA_QUEUE })

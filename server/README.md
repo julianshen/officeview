@@ -195,9 +195,10 @@ value of `OV_IMAGE` when it is set (the image reference or digest, at most 200 c
 the page again, so it must run from the build that served it.
 
 **What the reader sees.** A viewer whose session is closed with `1012`, or whose resume the server refuses
-because it no longer holds the session (a server that stopped without a drain), opens a new session from the
-same `url` and `token` by itself: it waits half a second, and tries again after 2 and 5 seconds if the new
-server is not up yet. The document comes back at its start, and `onStreamNotice` reports `reopened`. It does this
+because it no longer holds the session (a server that stopped without a drain), or who cannot reach the server
+to resume at all, opens a new session from the same `url` and `token` by itself: it waits half a second, and tries again after 2 and 5 seconds if the new
+server is not up yet. A paged document keeps its place and returns to its opening zoom, a sheet comes back at its start, and
+`onStreamNotice` reports `reopened`. It does this
 once: a new session that ends the same way within a minute stays ended, with the usual message. The viewer's
 `token` must therefore still be valid for a second open; a single-use token ends the view as before.
 
@@ -212,7 +213,9 @@ once: a new session that ends the same way within a minute stays ended, with the
 `ts`, `level` (`info`, `warn`, `error`), `component` and `msg` are always present; an event may add fields of its
 own. The default, `text`, is the same line for a person: `[stream] SIGTERM: draining signal=SIGTERM`. In both,
 information goes to stdout and warnings and errors to stderr, and no line carries a token, a secret or a document
-URL. Sessions themselves are recorded in the audit store, not in the log.
+URL. A line is always one line: text replaces control characters with a space and quotes a field value that has
+a space, a quote or an `=`; JSON escapes them. With `OV_LOG_FORMAT=json`, a server that fails to start says so in
+one JSON line (`"msg":"failed to start"`) and exits with status 1. Sessions themselves are recorded in the audit store, not in the log.
 
 ## Chinese, Japanese and Korean text
 

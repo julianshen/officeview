@@ -162,7 +162,7 @@ export function useOfficeFile(
       loaded = next
       setState({ status: 'ready', document: next })
       latest.current.onStreamNotice?.({ code: 'reopened' })
-    }))
+    }), () => {})
     // onProtection: protection events from a cancelled load are dropped: the ref
     // below always points at the latest render's callback, which would otherwise
     // tag the old policy with the current data (see the source-tagged state
