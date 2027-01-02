@@ -123,6 +123,22 @@ describe('callback hooks', () => {
   })
 })
 
+describe('a document over the cap', () => {
+  it('has its download cancelled when the declared size alone refuses it', async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({ pull(c) { c.enqueue(new Uint8Array(1024)) }, cancel() { cancelled = true } })
+    const answer = JSON.stringify({ viewerId: "a", document: { url: 'https://files.example/big.pptx' } })
+    const fetcher = (async (input: string | URL | Request) => String(input).endsWith('/authorize')
+      ? new Response(answer, { headers: { 'content-type': 'application/json' } })
+      : new Response(body, { headers: { 'content-length': '4096' } })) as typeof fetch
+    const h = callbackHooks({ url: 'https://host.example/authorize', secret: SECRET, docHosts: ['files.example'], docMaxBytes: 2048, fetch: fetcher, log: () => {} })
+    const decision = await h.authorize(req())
+    expect(decision).not.toBeNull()
+    expect(await h.resolveDocument(req(), decision!)).toBeNull()
+    expect(cancelled).toBe(true)
+  })
+})
+
 describe('server with OV_AUTH_URL', () => {
   const env = (over: Record<string, string> = {}) => ({ OV_STREAM_KEY: btoa('k'.repeat(32)), OV_AUDIT_DB: ':memory:', OV_MEDIA: 'off', OV_AUTH_URL: `${app.base}/authorize`, OV_AUTH_SECRET: SECRET, OV_DOC_HOSTS: app.host, ...over })
 

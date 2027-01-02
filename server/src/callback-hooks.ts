@@ -100,7 +100,8 @@ export function allowedDocumentUrl(url: string, docHosts: readonly string[]): UR
 /** Reads at most `limit` bytes; undefined when the body is longer or cannot be read. */
 async function readCapped(res: Response, limit: number): Promise<Uint8Array | undefined> {
   const declared = res.headers.get('content-length')
-  if (declared !== null && Number(declared) > limit) return undefined
+  // Cancelled, not just dropped: otherwise the store keeps sending a body nobody reads.
+  if (declared !== null && Number(declared) > limit) { await res.body?.cancel().catch(() => {}); return undefined }
   if (!res.body) return new Uint8Array(0)
   const reader = res.body.getReader(), chunks: Uint8Array[] = []
   let total = 0
