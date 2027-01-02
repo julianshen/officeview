@@ -17,8 +17,12 @@ import { OfficePackage } from '../../../src/core/zip'
 import { parseXlsx } from '../../../src/xlsx/parse'
 import { placePythonResult, type PythonPlacement } from '../../../src/xlsx/pythonPlace'
 import type { PythonPlanRefusal, PythonRunMode } from '../../../src/xlsx/pythonPlan'
-import type { XlsxDocument } from '../../../src/xlsx/types'
+import type { XlsxDocument, XlsxSheet } from '../../../src/xlsx/types'
+import { cellSourceRow } from '../../../src/xlsx/view/sheetCells'
+import { buildSheetGeometry } from '../../../src/xlsx/view/viewport'
 import { projectPackage } from '../policy'
+import { baseCoverage } from '../sheet/coverage'
+import { holdsContent } from '../sheet/snapshot'
 import { connectRunner, type RunnerConnection } from './client'
 import { runWorkbookPython, type InputLimits, type WorkbookPythonReport } from './execute'
 import type { RunLimits } from './run'
@@ -68,6 +72,20 @@ const shownAt = (doc: XlsxDocument, sheet: number, ref: string) => {
   return ''
 }
 
+/**
+ * The cells of a sheet a `visible-only` viewer is given by no other answer: those under a drawing, which the sheet
+ * snapshot blanks (`blankCovered`). A script run for that viewer must not read them either, or a fresh result would
+ * show what the blanking withholds. `'unknown'` when the sheet's coverage cannot be worked out.
+ */
+export function withheldCells(sheet: XlsxSheet): ReadonlySet<number> | 'unknown' {
+  const coverage = baseCoverage(sheet, buildSheetGeometry(sheet))
+  if (coverage.kind !== 'known') return 'unknown'
+  const cells = new Set<number>()
+  if (coverage.count === 0) return cells
+  for (const row of sheet.rows) for (const cell of row.cells) if (holdsContent(cell) && coverage.covered(cellSourceRow(row, cell), cell.col)) cells.add(cell.row * 16_384 + cell.col)
+  return cells
+}
+
 export async function runPythonJob(
   bytes: Uint8Array,
   contentPolicy: 'visible-only' | 'full',
@@ -86,6 +104,7 @@ export async function runPythonJob(
   const sheetIndex = new Map(doc.sheets.map((sheet, i) => [sheet.name.toLowerCase(), i]))
   const out = await runWorkbookPython(doc, mode, connect, {
     ...(options.limits ? { limits: options.limits } : {}), ...(options.input ? { input: options.input } : {}),
+    ...(contentPolicy === 'visible-only' ? { withheld: withheldCells } : {}),
     record(step, result) {
       const sheet = sheetIndex.get(step.sheet.toLowerCase())
       if (sheet === undefined) return false

@@ -85,6 +85,14 @@ export async function runPythonPlan(
      * saved cells with the fresh results laid over them.
      */
     place?: (step: PythonPlanStep, result: StepResult) => readonly number[]
+    /**
+     * The cells of a sheet that this viewer may not read although they are in the workbook (the `visible-only`
+     * policy: cells under a drawing, whose values no other answer gives), as `row * 16384 + col`, or `'unknown'`
+     * when that cannot be told for the sheet. A read that takes in such a cell, or any read of an `'unknown'` sheet,
+     * is an error in the script: it never gets the value, and never a blank in its place. Asked again for a sheet
+     * after a result changed its shape.
+     */
+    withheld?: (sheet: XlsxSheet) => ReadonlySet<number> | 'unknown'
     /** Handed a function that ends the run after the current step. */
     stop?: (end: () => void) => void
   } = {},
@@ -109,6 +117,13 @@ export async function runPythonPlan(
     }
     return index
   }
+  const withheldSets = new Map<XlsxSheet, ReadonlySet<number> | 'unknown'>()
+  const withheldOf = (sheet: XlsxSheet) => {
+    if (!options.withheld) return undefined
+    let cells = withheldSets.get(sheet)
+    if (!cells) withheldSets.set(sheet, cells = options.withheld(sheet))
+    return cells
+  }
   /** Fresh results, by sheet and cell: what a later step reads in place of the saved value. */
   const fresh = new Map<XlsxSheet, Map<number, Scalar>>()
   const place = (sheet: XlsxSheet, row: number, col: number, value: Scalar) => {
@@ -127,6 +142,8 @@ export async function runPythonPlan(
     const sheet = sheets.get(given.sheet.toLowerCase())
     if (!sheet) return { unavailable: 'missing-sheet' }
     const rows = given.bottom - given.top + 1, cols = given.right - given.left + 1
+    const hidden = withheldOf(sheet)
+    if (hidden === 'unknown') return { unavailable: 'unsupported' }
     if (rows * cols > input.cells - sentCells) return { unavailable: 'too-large' }
     const index = indexOf(sheet), over = fresh.get(sheet)
     const values: Scalar[][] = []
@@ -135,6 +152,7 @@ export async function runPythonPlan(
       bytes += 3
       const line: Scalar[] = []
       for (let c = given.left; c <= given.right; c++) {
+        if (hidden?.has(at(r, c))) return { unavailable: 'unsupported' }
         const value = over?.has(at(r, c)) ? over.get(at(r, c))! : scalarOf(index.get(at(r, c)))
         bytes += weight(value)
         line.push(value)
@@ -163,7 +181,7 @@ export async function runPythonPlan(
 
       if (!step.replace) continue
       if (options.place) {
-        for (const index of options.place(step, outcome.result)) { const changed = doc.sheets[index]; if (changed) indexes.delete(changed) }
+        for (const index of options.place(step, outcome.result)) { const changed = doc.sheets[index]; if (changed) { indexes.delete(changed); withheldSets.delete(changed) } }
         continue
       }
       // What later steps read from this cell, and from the cells a grid spills into.
@@ -203,6 +221,8 @@ export async function runWorkbookPython(
   connect: () => Promise<RunnerConnection>,
   options: {
     limits?: RunLimits; input?: InputLimits; clock?: { now(): number }
+    /** See `runPythonPlan`. */
+    withheld?: (sheet: XlsxSheet) => ReadonlySet<number> | 'unknown'
     /** Asked before a result is placed. False: the result is not placed, and the run ends there. */
     record?: (step: PythonPlanStep, result: PythonPlacement) => boolean
     /** What the cell shows, as any text that differs when it differs: read before a result is placed, and handed to `placed`. */

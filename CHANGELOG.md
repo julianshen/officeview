@@ -28,6 +28,7 @@ in git history.
 - A picture or an object from a fresh run is not drawn: that cell keeps what the file saved, and the line says the results are mixed.
 - A chart, a sparkline or a picture that reads Python cells is drawn from the saved results.
 - `xl()` reads cells and ranges. A table, a defined name or a connection is an error in the script.
+- For a viewer with the `visible-only` policy, a script cannot read a cell that lies under a drawing (the cells whose values search and copy also withhold), nor any cell of a sheet whose coverage cannot be worked out: that read is an error in the script.
 - A formula that tests a Python error value such as `#PYTHON!` with `ISERROR` sees text. This is also true of saved results.
 
 ## [0.16.0] - 2027-01-02

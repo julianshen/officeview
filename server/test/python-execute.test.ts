@@ -7,8 +7,9 @@ import { parseXlsx } from '../../src/xlsx/parse'
 import { pythonRunPlan, type PythonPlan } from '../../src/xlsx/pythonPlan'
 import { connectRunner, decodeGreeting } from '../src/python/client'
 import { runPythonPlan, runWorkbookPython } from '../src/python/execute'
-import { workbookBytes } from './python-workbook'
-import { applyPythonPatch, runPythonJob } from '../src/python/job'
+import { withPythonCells, workbookBytes } from './python-workbook'
+import { unfilledShapeOverText, unresolvedAnchor } from './sheet-fixtures'
+import { applyPythonPatch, runPythonJob, withheldCells } from '../src/python/job'
 import { encodeFrame } from '../src/python/protocol'
 import { serve, sharedKernelBackend } from '../src/python/pyrunner'
 import type { Probe } from '../src/python/runner'
@@ -233,4 +234,35 @@ describe('a run as a patch', () => {
     applyPythonPatch(doc, { sheets: [0], entries: [{ sheet: 0, ref: 'A1', result: { type: 'scalar', value: 9 } }, { sheet: 3, ref: 'A1', result: { type: 'scalar', value: 9 } }, { sheet: 0, ref: 'Z9', result: { type: 'grid', rows: 1, cols: 2, values: [[1, 2]] } }] })
     expect(shown(doc)).toEqual({ A1: 1, B1: 2 })
   })
+})
+
+describe('what a script may read for a viewer who sees only what is shown', () => {
+  // Row 1 gains two Python cells beyond the fixture's A:D: one reads B2, the other A1.
+  const CELLS = `<c r="F1"><f>_xlfn._xlws.PY(0,0,B2)</f><v>1</v></c><c r="G1"><f>_xlfn._xlws.PY(1,0,A1)</f><v>2</v></c>`
+  const SCRIPTS = ['str(xl(%P2%)) + "!"', 'str(xl(%P2%)) + "!"']
+  const results = (out: Awaited<ReturnType<typeof runPythonJob>>) => {
+    if ('refused' in out) throw new Error(out.refused)
+    return Object.fromEntries(out.patch.entries.map(entry => [entry.ref, entry.result.type === 'scalar' ? entry.result.value : entry.result.type]))
+  }
+
+  test('the cells under a drawing are the ones the sheet snapshot blanks; a sheet whose coverage is unknown is said to be', async () => {
+    const covered = await parseXlsx(await OfficePackage.load(await unfilledShapeOverText()))
+    expect([...withheldCells(covered.sheets[0])]).toEqual([1 * 16_384 + 1])
+    const unknown = await parseXlsx(await OfficePackage.load(await unresolvedAnchor()))
+    expect(withheldCells(unknown.sheets[0])).toBe('unknown')
+  })
+
+  withLibraries('a read of a cell under a drawing is an error in the script; with the full policy it is read', async () => {
+    const path = service(), bytes = await withPythonCells(await unfilledShapeOverText(), CELLS, SCRIPTS)
+    const shown = results(await runPythonJob(bytes, 'visible-only', 'always', path))
+    expect(shown).toEqual({ F1: 'error', G1: 'CELL-1-1!' })
+    expect(JSON.stringify(shown)).not.toContain('COVERED')
+    expect(results(await runPythonJob(bytes, 'full', 'always', path))).toEqual({ F1: 'COVERED-B2!', G1: 'CELL-1-1!' })
+  }, 60_000)
+
+  withLibraries('on a sheet whose coverage cannot be told, every read is an error in the script', async () => {
+    const path = service(), bytes = await withPythonCells(await unresolvedAnchor(), CELLS, SCRIPTS)
+    expect(results(await runPythonJob(bytes, 'visible-only', 'always', path))).toEqual({ F1: 'error', G1: 'error' })
+    expect(results(await runPythonJob(bytes, 'full', 'always', path))).toEqual({ F1: 'UNRES-2-2!', G1: 'UNRES-1-1!' })
+  }, 60_000)
 })

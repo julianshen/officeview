@@ -13,3 +13,21 @@ export async function workbookBytes(rows: string, scripts: string[]) {
   zip.file('xl/python.xml', `<?xml version="1.0"?><python xmlns="${PYTHON_NAMESPACE}"><pythonScripts>${scripts.map(code => `<pythonScript><code>${code.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pythonScript>`).join('')}</pythonScripts></python>`)
   return zip.generateAsync({ type: 'uint8array' })
 }
+
+/**
+ * A workbook some other fixture built, with Python cells added to the first row of its first sheet: `cells` is their
+ * `<c>` markup, `scripts` their code.
+ */
+export async function withPythonCells(bytes: Uint8Array, cells: string, scripts: string[]) {
+  const zip = await JSZip.loadAsync(bytes)
+  const edit = async (path: string, change: (text: string) => string) => {
+    const before = await zip.file(path)!.async('string'), after = change(before)
+    if (after === before) throw new Error(`${path}: nothing to change`)
+    zip.file(path, after)
+  }
+  await edit('[Content_Types].xml', text => text.replace('</Types>', '<Override PartName="/xl/python.xml" ContentType="application/vnd.ms-excel.python+xml"/></Types>'))
+  await edit('xl/_rels/workbook.xml.rels', text => text.replace('</Relationships>', `<Relationship Id="rIdPython" Type="${PYTHON_RELATIONSHIP}" Target="python.xml"/></Relationships>`))
+  await edit('xl/worksheets/sheet1.xml', text => text.replace('</row>', `${cells}</row>`))
+  zip.file('xl/python.xml', `<?xml version="1.0"?><python xmlns="${PYTHON_NAMESPACE}"><pythonScripts>${scripts.map(code => `<pythonScript><code>${code.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pythonScript>`).join('')}</pythonScripts></python>`)
+  return zip.generateAsync({ type: 'uint8array' })
+}

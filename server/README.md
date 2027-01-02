@@ -1146,6 +1146,13 @@ What a viewer sees:
    recently used first out), and later viewers get them at once. A run that
    reached no sandbox is tried again by the next open.
 
+What a script may read: only the workbook as that content policy shows it.
+Under `visible-only` the hidden sheets, rows and columns are not there, and a
+cell that lies under a drawing (one whose value search and copy also
+withhold) cannot be read: `xl()` raises an error for a range that takes one
+in, and for any range on a sheet whose coverage cannot be worked out. The
+script is never handed a blank in such a cell's place.
+
 Who gets fresh results: a workbook, opened by a client that lists the
 `python@1` feature (the viewer sends it with the sheet features), for a
 viewer whose `authorize` decision does not say `policy.python: false`.
