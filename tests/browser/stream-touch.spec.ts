@@ -43,10 +43,17 @@ async function wordAt(page: Page, query: string, reveal = false): Promise<{ x: n
 test('press and hold selects the word under the finger; the menu copies and selects all; a tap clears', async ({ page }) => {
   await open(page, 'doc=pypptx-test.pptx&copy=full')
   await expect(painted(page)).toHaveCount(1)
+  // A host page with content above the viewer: nothing the viewer is placed against starts at the page's top.
+  await page.addStyleTag({ content: 'body { padding-top: 170px !important; }' })
   const at = await wordAt(page, 'Presentation')
   const f = await finger(page)
   await f.hold(at.x, at.y)
   await expect(page.locator('[data-officeview-ui="selection-loupe"]')).toBeVisible()
+  // The loupe sits just above the finger, wherever the host put the viewer on its page.
+  const lens = (await page.locator('[data-officeview-ui="selection-loupe"]').boundingBox())!
+  expect(lens.y + lens.height).toBeLessThanOrEqual(at.y)
+  expect(lens.y + lens.height).toBeGreaterThan(at.y - 60)
+  expect(lens.x).toBeLessThanOrEqual(at.x); expect(lens.x + lens.width).toBeGreaterThanOrEqual(at.x)
   await expect(page.locator('[data-sel]').first()).toBeVisible()
   await f.up()
   await expect(handles(page)).toHaveCount(2)
