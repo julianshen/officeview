@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { measuredEdges } from '../src/core/search'
+import { measuredEdges } from '../src/core/measured-edges'
 
 /** A stand-in measurer: `i` and `l` are 2 wide, every other unit 10. */
 const widthOf = (t: string) => Array.from(t).reduce((w, c) => w + (c === 'i' || c === 'l' ? 2 : 10), 0)

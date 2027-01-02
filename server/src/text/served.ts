@@ -13,7 +13,8 @@
  * its segments there (`joinContinued`); that whitespace is the one paragraph
  * text kept beyond a segment, off the unit (`places`).
  */
-import { NOT_PREFIX_PLACED, createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextPlacement, type TextSpan } from '../../../src/core/search'
+import { NOT_PREFIX_PLACED, measuredEdges } from '../../../src/core/measured-edges'
+import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextPlacement, type TextSpan } from '../../../src/core/search'
 import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, WORD_CHARS, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
 import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
@@ -123,10 +124,11 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
   }
   const measured = new WeakMap<TextPlacement, Float32Array>()
+  const unedged = (p: TextPlacement, text: string, widthOf: (t: string) => number, stretch: number) => { const own = measuredEdges(text, widthOf, stretch); if (own) measured.set(p, own) }
   setWatermarkMuted(true)
   try {
     tiny.save()
-    try { paint(guardRecording(createRecordingContext(tiny, spans, { measureEdges: measured }), preflight, setGroup)) } finally { tiny.restore() }
+    try { paint(guardRecording(createRecordingContext(tiny, spans, { unedged }), preflight, setGroup)) } finally { tiny.restore() }
   } finally {
     setWatermarkMuted(false)
   }
