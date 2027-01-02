@@ -33,7 +33,10 @@ secrets=$(env | cut -d= -f1 | grep -i -E 'token|secret|password|key|credential' 
 
 # The server's files cannot be read or listed.
 for path in "$@"; do
-  if [ -r "$path" ] || ls "$path" >/dev/null 2>&1 || cat "$path" >/dev/null 2>&1; then bad "$path can be read"; else ok "$path cannot be read"; fi
+  # A directory is read by listing it and a file by opening it. Naming a file is not reading it.
+  if [ -d "$path" ]; then ls "$path" >/dev/null 2>&1 && readable=1 || readable=0
+  else head -c 1 "$path" >/dev/null 2>&1 && readable=1 || readable=0; fi
+  [ "$readable" -eq 0 ] && ok "$path cannot be read" || bad "$path can be read"
 done
 
 # Other users' processes give nothing away: their environments and memory stay closed.
