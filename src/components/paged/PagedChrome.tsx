@@ -34,6 +34,7 @@ import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTra
 import { matchInView, useMatchReveal, type Cover } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
 import { TouchSelection, type TouchSelectionProps } from './TouchSelection'
+import { keepFieldInView, keyboardInset } from './keyboardInset'
 
 export { PagedToolbar } from './PagedToolbar'
 export { PagedStatus } from './PagedStatus'
@@ -133,12 +134,30 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
     const c = card.getBoundingClientRect(), r = el.getBoundingClientRect()
     return c.bottom > r.top && c.left < r.right ? { left: c.left - r.left, bottom: c.bottom - r.top } : null
   }
-  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest, cover, coverRev)
+  // An on-screen keyboard covers the pages' lower part while Find is typed in: a match under it is not in view.
+  const keyboard = () => keyboardInset(containerRef.current)
+  useEffect(() => {
+    const viewport = typeof window === 'undefined' ? null : window.visualViewport
+    if (!viewport) return
+    let last = 0
+    const changed = () => {
+      const next = keyboard()
+      if (next !== last) { last = next; setCoverRev((n) => n + 1) }
+      keepFieldInView(containerRef.current, viewport)
+    }
+    viewport.addEventListener('resize', changed)
+    viewport.addEventListener('scroll', changed)
+    return () => { viewport.removeEventListener('resize', changed); viewport.removeEventListener('scroll', changed) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef])
+  useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest, cover, coverRev, keyboard)
+  // A search made from the selection menu shows Find (a compact one expands) without taking focus.
+  const [openFind, setOpenFind] = useState(0)
   const { trackingRef } = p
   // Published in an effect, never during render, so a StrictMode remount restores it.
   useEffect(() => {
     if (!trackingRef) return
-    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m, cover()) }
+    trackingRef.current = { ...tracking, inView: (m) => !!containerRef.current && matchInView(containerRef.current, p.layout, p.transform, m, cover(), keyboard()) }
     return () => { trackingRef.current = null }
   })
   useEffect(() => { p.onTracking?.() }, [tracking.current])
@@ -204,9 +223,10 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   // Blank until the language is ready.
   const notice = problem && c(problem === 'too-large' ? 'controls.printTooLarge' : 'controls.printFailed')
   return <>
-    {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
+    {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} openFindRequest={openFind} />}
     {ready && <PageCharts pages={p.pages} kind={kind} selectable={!!p.copy} />}
-    {ready && p.touch && <TouchSelection {...p.touch} containerRef={containerRef} pages={p.pages} copy={p.copy} transform={p.transform} displayWidth={p.layout.displayWidth} />}
+    {ready && p.touch && <TouchSelection {...p.touch} containerRef={containerRef} pages={p.pages} copy={p.copy} transform={p.transform} displayWidth={p.layout.displayWidth}
+      find={search && p.showToolbar ? (text) => { search.onQuery(text); setOpenFind((n) => n + 1) } : undefined} />}
     <div data-ov-print-notice="" data-officeview-chrome="" lang={said?.tag}
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>
@@ -220,7 +240,7 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
 // The headless print/guard service never mounts the word counter. Hiding the
 // toolbar unmounts this subtree and runs its cleanup. Page tracking and match
 // reveal stay in PagedChrome, which the visible viewer mounts either way.
-function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void; onCoverChange(): void }): ReactElement {
+function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrint(): void; onCoverChange(): void; openFindRequest: number }): ReactElement {
   // The Find card can be closed without ending Find: it stays away for that query, and comes back with a new
   // query or with Ctrl/Cmd+F.
   const [closedFor, setClosedFor] = useState<string | null>(null)
@@ -278,6 +298,7 @@ function VisibleChrome(p: PagedChromeProps & { tracking: PageTracking; beginPrin
         focusSearchRequest={p.focusSearchRequest}
         onEscapeToDocument={() => containerRef.current?.focus()}
         onFindShortcut={() => setClosedFor(null)}
+        openFindRequest={p.openFindRequest}
         overSpine={p.spine?.docked}
       />
       {p.spine?.shown && p.spine.slot && createPortal(

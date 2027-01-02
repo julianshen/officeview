@@ -80,6 +80,25 @@ export interface RemoteFind {
   setActive(i: number): void
 }
 
+/** A point of a unit, in page px at scale 1. */
+export interface UnitPoint { unit: number; x: number; y: number }
+/** The selection as touch selection reads and drives it (RemoteTouchSelection.tsx). */
+export interface RemoteTouch {
+  /** The server's rects for the selection, per unit, in document order. */
+  rects: ReadonlyArray<RemoteSearchHit>
+  selected(): boolean
+  /** The range last asked for (the rects may still be an earlier answer's). */
+  range(): RemoteRange | undefined
+  select(range: RemoteRange): void
+  clear(): void
+  /** Copies the selection; resolves true once the text is on the clipboard. */
+  copy(): Promise<boolean>
+  /** Client px to page px of unit `i`, clamped to the unit. */
+  pointIn(i: number, clientX: number, clientY: number): UnitPoint
+  /** The unit under a client point, else `fallback`. */
+  unitAt(clientX: number, clientY: number, fallback: number): number
+}
+
 export interface RemoteText {
   /** The search bar (null while closed), to mount under a positioned, non-scrolling ancestor. */
   bar: ReactElement | null
@@ -88,8 +107,10 @@ export interface RemoteText {
   message: string | undefined
   /** Handles the view's text shortcuts; true when the event was consumed. */
   onKeyDown(e: KeyboardEvent): boolean
-  /** Starts a selection drag on unit `i`; undefined when copy is off (no handler is attached). */
+  /** Starts a selection drag on unit `i`; undefined when copy is off (no handler is attached). A finger never drags: it scrolls, and selects by a hold (RemoteTouchSelection). */
   onPointerDown: ((i: number, e: ReactPointerEvent<HTMLElement>) => void) | undefined
+  /** What selecting by touch drives; undefined when copy is off. */
+  touch: RemoteTouch | undefined
   boxes(i: number): UnitBoxes
   /** Unit `i` entered (`true`) or left the viewport. Entering requests its a11y
    * text once per mode (again after a failure); a no-op request when a11y is off. */
@@ -316,7 +337,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     return hit && root.current?.contains(hit) ? Number(hit.getAttribute('data-unit-wrap')) : fallback
   }
   const onPointerDown = can.copy ? (i: number, e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || e.pointerType === 'touch') return
     // No native text selection or image drag; the view takes focus for Ctrl/Cmd+A/C.
     e.preventDefault()
     root.current?.focus({ preventScroll: true })
@@ -352,22 +373,23 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     window.addEventListener('pointercancel', up)
   } : undefined
 
-  const copy = () => {
+  const copy = (): Promise<boolean> => {
     const r = range.current, lifetime = life.current
     // One copy at a time: a Ctrl/Cmd+C while one is in flight sends nothing.
-    if (!r || !lifetime || copying.current) return
+    if (!r || !lifetime || copying.current) return Promise.resolve(false)
     copying.current = true
     const version = selVersion.current
     const live = () => !lifetime.signal.aborted && version === selVersion.current
     const settle = () => { if (!lifetime.signal.aborted) copying.current = false }
-    doc.copy(r).then(
+    return doc.copy(r).then(
       async (text) => {
-        if (!live()) return
+        if (!live()) return false
         // The helper re-checks before the native write and before its fallback.
         const out = await copyText(text, { allowed: live, signal: lifetime.signal })
         if (live()) setMessage(() => (out === 'failed' ? COPY_FAILED : undefined))
+        return live() && out !== 'failed'
       },
-      (e) => { if (live()) setMessage(() => copyFailure(e, doc.manifest.caps.copy)) },
+      (e) => { if (live()) setMessage(() => copyFailure(e, doc.manifest.caps.copy)); return false },
     ).finally(settle)
   }
 
@@ -464,7 +486,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
     }
     if (!can.copy || inField(e.target)) return false
     if (k === 'a') { e.preventDefault(); select({ all: true }); return true }
-    if (k === 'c' && range.current) { e.preventDefault(); copy(); return true }
+    if (k === 'c' && range.current) { e.preventDefault(); void copy(); return true }
     return false
   }
 
@@ -478,7 +500,8 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const at = (u: number) => { let b = byUnit.get(u); if (!b) byUnit.set(u, b = { hits: [], active: [], sel: [] }); return b }
   hits.forEach((h, k) => { const b = at(h.unit); for (const r of h.rects) { b.hits.push(r); if (k === current) b.active.push(r) } })
   for (const s of sel) at(s.unit).sel.push(...s.rects)
-  return { bar, find, message: message?.(t), onKeyDown, onPointerDown, boxes: (i) => byUnit.get(i) ?? NO_BOXES, a11yVisible, layer }
+  const touch: RemoteTouch | undefined = can.copy ? { rects: sel, selected: () => !!range.current, range: () => range.current ?? undefined, select, clear: clearSelection, copy, pointIn, unitAt } : undefined
+  return { bar, find, message: message?.(t), onKeyDown, onPointerDown, touch, boxes: (i) => byUnit.get(i) ?? NO_BOXES, a11yVisible, layer }
 }
 
 const pct = (v: number, of: number) => `${(v * 100) / of}%`
@@ -497,10 +520,10 @@ function Box({ r, w, h, kind, active }: { r: HighlightRect; w: number; h: number
  * with the empty overlay boxes on top and, beside them, the screen-reader
  * layer (`layer`, absolutely positioned: the wrapper's box stays the canvas's).
  */
-export function UnitWrap({ index, w, h, boxes, onPointerDown, layer, children }: { index: number; w: number; h: number; boxes: UnitBoxes; onPointerDown?: (i: number, e: ReactPointerEvent<HTMLElement>) => void; layer?: ReactNode; children: ReactNode }): ReactElement {
+export function UnitWrap({ index, w, h, width, boxes, onPointerDown, layer, children }: { index: number; w: number; h: number; /** Its width on screen when the view is zoomed. */ width?: number; boxes: UnitBoxes; onPointerDown?: (i: number, e: ReactPointerEvent<HTMLElement>) => void; layer?: ReactNode; children: ReactNode }): ReactElement {
   const has = boxes.hits.length + boxes.sel.length > 0
   return (
-    <div data-unit-wrap={index} style={{ position: 'relative', width: w, maxWidth: '100%' }}
+    <div data-unit-wrap={index} style={width === undefined ? { position: 'relative', width: w, maxWidth: '100%' } : { position: 'relative', width, flex: 'none' }}
       {...(onPointerDown ? { onPointerDown: (e: ReactPointerEvent<HTMLElement>) => onPointerDown(index, e) } : {})}>
       {children}
       {has ? (

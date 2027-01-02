@@ -148,8 +148,10 @@ the field in the identity bar, and Fit, Copy and Print move into a "More" menu.
 **Selecting by touch.** On a page, press and hold a word to select it, and keep
 the finger down to drag the selection further; a finger that moves before the
 hold scrolls as usual. A finished selection has a handle at each end to adjust
-it and a Copy button beside it, and a loupe above the finger shows the text the
-finger covers. A double tap still selects a word, and a tap elsewhere clears
+it and a menu beside it (Copy, Select all, Find for the selected text, and
+Share where the browser offers it), and a loupe above the finger shows the text
+the finger covers. While the on-screen keyboard is up, Find brings each match
+into the part of the page the keyboard leaves in view. A double tap still selects a word, and a tap elsewhere clears
 the selection. In the spreadsheet viewer a tap selects a cell, and the two
 handles on the selection's corners drag it into a range. Near the top or bottom
 edge the document scrolls under the finger. A mouse sees none of this.
@@ -764,7 +766,13 @@ What a reader gets, when the server allows it:
 - workbooks as tiles, with selection, keyboard navigation, column and row
   resizing, find and copy, and, on a server that supports it, sort and filter.
 
-There is no zoom in a streamed document. The `watermark` prop is ignored: the
+A streamed document zooms with two fingers, or with Ctrl/Cmd and the wheel, up
+to five times its opening size; once the fingers rest, the pages in view are
+drawn again at a sharper scale the server offers. Where the server allows
+copying, a finger selects as on a local page: press and hold, drag, adjust with
+the two handles, and Copy or Select all from the menu. The server holds the
+text, so a hold starts from the few letters under the finger, not a whole word,
+and the menu has no Find or Share. The `watermark` prop is ignored: the
 server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
 resumes the same session within the server's grace period (30 seconds in the

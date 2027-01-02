@@ -123,6 +123,51 @@ for (const vp of [{ label: 'phone 390x844', viewport: { width: 390, height: 844 
       expect(copied.split('\n')[1]).toBe(LINE(1))
     })
 
+    test('the menu by the selection: it fits the screen, Select all keeps it in reach, Find searches for the selection', async ({ page }) => {
+      await open(page, 'Touch.docx')
+      const text = await firstText(page), f = await finger(page)
+      await f.hold(text.x, text.y)
+      await f.up()
+      const menu = page.locator('[data-officeview-ui="selection-menu"]')
+      await expect(menu).toBeVisible()
+      await expect(menu.getByRole('button')).toHaveText(await page.evaluate(() => typeof navigator.share === 'function') ? ['Copy', 'Select all', 'Find', 'Share'] : ['Copy', 'Select all', 'Find'])
+      const inPane = async () => {
+        const m = (await menu.boundingBox())!, pane = (await region(page).boundingBox())!
+        expect(m.x).toBeGreaterThanOrEqual(pane.x)
+        expect(m.x + m.width).toBeLessThanOrEqual(pane.x + pane.width + 0.5)
+        expect(m.y).toBeGreaterThanOrEqual(pane.y)
+        expect(m.y + m.height).toBeLessThanOrEqual(pane.y + pane.height)
+        expect(m.height).toBeGreaterThanOrEqual(44)
+      }
+      await inPane()
+
+      // Select all: the selection runs far past the screen, and the menu stays on it.
+      await menu.getByRole('button', { name: 'Select all' }).tap()
+      await expect(handle(page, 'start')).toHaveCount(1)
+      await inPane()
+      await copyButton(page).tap()
+      await expect(copyButton(page)).toHaveAttribute('data-state', 'copied')
+      const all = (await clipboard(page))!.split('\n')
+      expect(all[0]).toBe(LINE(0))
+      expect(all[all.length - 1]).toBe(LINE(139))
+
+      // Find: back to one word, then search for it.
+      await region(page).evaluate((el) => { el.scrollTop = 0 })
+      await f.down(text.x, text.y + 300)
+      await f.up()
+      await expect(handles(page)).toHaveCount(0)
+      await f.hold(text.x, text.y)
+      await f.up()
+      await copyButton(page).tap()
+      const word = (await clipboard(page))!
+      await menu.getByRole('button', { name: 'Find' }).tap()
+      const field = page.locator('input[type="search"]')
+      await expect(field).toHaveValue(word)
+      await expect(field).not.toBeFocused()
+      await expect(handles(page)).toHaveCount(0)
+      await expect(page.getByTestId('officeview-search-status')).toContainText(/\d/)
+    })
+
     test('a hold alone copies the one word; a tap elsewhere puts the selection away', async ({ page }) => {
       await open(page, 'Touch.docx')
       const text = await firstText(page), f = await finger(page)

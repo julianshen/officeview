@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { IndexLine, TextIndex } from '../src/core/search'
-import { LOUPE, caretBox, edgeScroll, extendFromWord, loupePlace, loupeZoom, moveEnd, wordAt } from '../src/components/paged/touchSelect'
+import { LOUPE, MENU_HEIGHT, allRange, caretBox, edgeScroll, extendFromWord, findQuery, loupePlace, loupeZoom, menuPlace, moveEnd, wordAt } from '../src/components/paged/touchSelect'
 
 /** A line of 10px-wide characters starting at x=100. */
 function line(text: string, top: number, rtl = false): IndexLine {
@@ -104,5 +104,49 @@ describe('edgeScroll', () => {
   })
   test('a pane too short to have a middle never scrolls by itself', () => {
     expect(edgeScroll(5, 0, 100)).toBe(0)
+  })
+})
+
+describe('allRange', () => {
+  test('runs from the first character of the first page to the last of the last', () => {
+    expect(allRange(index)).toEqual({ start: at(0, 0, 0), end: at(1, 0, 14) })
+  })
+  test('skips pages and lines without text at either end; nothing for a document without text', () => {
+    const blank = (top: number) => line('', top)
+    const padded: TextIndex = { pages: [{ index: 0, lines: [] }, { index: 1, lines: [blank(80), line('only words', 100), blank(120)] }, { index: 2, lines: [blank(100)] }] }
+    expect(allRange(padded)).toEqual({ start: at(1, 1, 0), end: at(1, 1, 10) })
+    expect(allRange({ pages: [{ index: 0, lines: [blank(100)] }] })).toBeUndefined()
+  })
+})
+
+describe('findQuery', () => {
+  test('is the text on one line, trimmed, and no longer than 200 characters', () => {
+    expect(findQuery('  alpha\n beta\t gamma ')).toBe('alpha beta gamma')
+    expect(findQuery(' \n ')).toBe('')
+    expect(findQuery('word '.repeat(80))).toHaveLength(199)
+  })
+})
+
+describe('menuPlace', () => {
+  const view = { top: 1000, height: 600, width: 390 }
+  const word = { start: { left: 100, top: 1300 }, end: { left: 160, bottom: 1316 } }
+  test('stands above a selection in view, centred on a one-line selection', () => {
+    expect(menuPlace(word, view, 200)).toEqual({ left: 30, top: 1300 - MENU_HEIGHT - 10 })
+  })
+  test('goes under the end when there is no room above the start', () => {
+    const top = { start: { left: 100, top: 1010 }, end: { left: 160, bottom: 1026 } }
+    expect(menuPlace(top, view, 200).top).toBe(1026 + 35)
+  })
+  test('a selection past both edges of the view (Select all) keeps the menu at the top of the view, centred', () => {
+    const all = { start: { left: 40, top: 20 }, end: { left: 300, bottom: 5000 } }
+    expect(menuPlace(all, view, 200)).toEqual({ left: 95, top: 1008 })
+  })
+  test('stays inside the pane at either side, whatever the selection\'s place', () => {
+    expect(menuPlace({ start: { left: 5, top: 1300 }, end: { left: 15, bottom: 1316 } }, view, 200).left).toBe(4)
+    expect(menuPlace({ start: { left: 370, top: 1300 }, end: { left: 385, bottom: 1316 } }, view, 200).left).toBe(186)
+  })
+  test('a selection scrolled out of view keeps its menu with it', () => {
+    const gone = { start: { left: 100, top: 100 }, end: { left: 160, bottom: 116 } }
+    expect(menuPlace(gone, view, 200).top).toBe(100 - MENU_HEIGHT - 10)
   })
 })

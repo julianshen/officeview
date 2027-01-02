@@ -4,27 +4,28 @@
  * - Press and hold a word to select it; keep the finger down and drag to grow the selection.
  * - A finished selection has a handle at each end. Dragging a handle moves that end.
  * - While the finger moves an end, a loupe above it shows the text under the finger, which the finger covers.
- * - A Copy button stands by the selection; a tap elsewhere clears it.
+ * - A menu stands by the selection: Copy, Select all, Find (this text) and Share. A tap elsewhere clears the selection.
  *
  * The pages scroll natively (`touch-action: pan-y`), and a browser decides that at touchstart. So the hold is
  * timed here, and once it has started a selection the touchmoves are cancelled, which is what keeps the page from
  * scrolling under the finger. Until then every move is the browser's, so scrolling and pinching are unchanged.
  *
- * The handles and the Copy button are portalled into the scroll container, so they scroll with the pages. The loupe is
+ * The handles and the menu are portalled into the scroll container, so they scroll with the pages. The loupe is
  * a canvas, so it lives in the viewer's wrapper: every canvas in the scroll container is a page.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Ban, Check, Copy } from 'lucide-react'
+import { Ban, Check, Copy, Search, Share2, TextSelect } from 'lucide-react'
 import type { TextIndex } from '../../core/search'
-import { hitTest, isEmptyRange, type CaretPos, type SelectionRange } from '../../core/selection'
+import { hitTest, isEmptyRange, textForRange, type CaretPos, type SelectionRange } from '../../core/selection'
 import type { Transform } from '../../core/zoom'
+import { controls } from '../../i18n/en/controls'
 import { paged } from '../../i18n/en/paged'
 import { useText } from '../../i18n/react'
 import type { Paintable } from '../../render/paint'
 import { Icon } from '../Icon'
-import { focusRing } from '../ui/kit'
-import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, PRESS_SLOP_PX, caretBox, edgeScroll, extendFromWord, loupePlace, loupeZoom, moveEnd, wordAt } from './touchSelect'
+import { insetFocusRing } from '../ui/kit'
+import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, MENU_HEIGHT, PRESS_SLOP_PX, allRange, caretBox, edgeScroll, extendFromWord, findQuery, loupePlace, loupeZoom, menuPlace, moveEnd, wordAt } from './touchSelect'
 
 export interface TouchSelectionProps {
   containerRef: RefObject<HTMLDivElement | null>
@@ -34,6 +35,8 @@ export interface TouchSelectionProps {
   /** The text index, built on first use. */
   index(): Promise<TextIndex>
   copy?: { state: 'idle' | 'done' | 'failed'; onCopy(): void }
+  /** Searches the document for a text (the menu's Find). Absent when the viewer shows no Find bar. */
+  find?(text: string): void
   transform: Transform
   /** The pages' displayed width: a change moves every handle. */
   displayWidth: number
@@ -46,17 +49,20 @@ interface Loupe { caret: CaretPos; side: Side }
 
 const KNOB = 14
 const QUIET = ['-webkit-touch-callout', '-webkit-user-select', 'user-select']
-const BUBBLE_HEIGHT = 44
 
 const uiTarget = (target: EventTarget | null): boolean => target instanceof Element && !!target.closest('[data-officeview-ui], button, input')
 
 export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
   const { containerRef, pages, selection } = p
-  const t = useText(paged)
+  const t = useText(paged), c = useText(controls)
   // Handles belong to a selection made by touch: a mouse user keeps the plain highlight.
   const [touchMode, setTouchMode] = useState(false)
   const [index, setIndex] = useState<TextIndex>()
-  const [places, setPlaces] = useState<{ start: Place; end: Place; width: number; viewTop: number }>()
+  const [places, setPlaces] = useState<{ start: Place; end: Place; width: number }>()
+  // The part of the scrolled content in view, which the menu stays inside.
+  const [view, setView] = useState({ top: 0, height: 0 })
+  const [menuWidth, setMenuWidth] = useState(0)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const [loupe, setLoupe] = useState<Loupe>()
   const [dragging, setDragging] = useState(false)
   const loupeRef = useRef<HTMLCanvasElement | null>(null)
@@ -264,7 +270,7 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
         return at && { left: at.x - c.left - el.clientLeft + el.scrollLeft, top: at.top - c.top - el.clientTop + el.scrollTop, height: at.bottom - at.top }
       }
       const start = place(selection.start, 'start'), end = place(selection.end, 'end')
-      const next = start && end ? { start, end, width: el.clientWidth, viewTop: el.scrollTop } : undefined
+      const next = start && end ? { start, end, width: el.clientWidth } : undefined
       setPlaces(was => JSON.stringify(was) === JSON.stringify(next) ? was : next)
     }
     measure()
@@ -274,6 +280,46 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, key, index, p.transform, p.displayWidth, pages])
+
+  useLayoutEffect(() => {
+    const el = containerRef.current
+    if (!shown || !el) return
+    let frame = 0
+    const read = () => { frame = 0; setView(was => was.top === el.scrollTop && was.height === el.clientHeight ? was : { top: el.scrollTop, height: el.clientHeight }) }
+    const later = () => { if (!frame) frame = requestAnimationFrame(read) }
+    read()
+    el.addEventListener('scroll', later, { passive: true })
+    const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(later)
+    ro?.observe(el)
+    return () => { if (frame) cancelAnimationFrame(frame); el.removeEventListener('scroll', later); ro?.disconnect() }
+  }, [shown, containerRef])
+  useLayoutEffect(() => {
+    const width = menuRef.current?.offsetWidth ?? 0
+    if (width !== menuWidth) setMenuWidth(width)
+  })
+
+  // ---- the menu's actions ----
+  const selectAll = async () => {
+    const all = allRange(await readIndex())
+    if (all) now.current.select(all)
+  }
+  const selectedText = async (): Promise<string> => {
+    const built = await readIndex(), sel = now.current.selection
+    return sel ? textForRange(built, sel) : ''
+  }
+  const findSelection = async () => {
+    const query = findQuery(await selectedText())
+    if (!query) return
+    now.current.find?.(query)
+    // The matches are highlighted now, this one among them.
+    now.current.select(undefined)
+  }
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+  const share = async () => {
+    const text = await selectedText()
+    if (!text) return
+    try { await navigator.share({ text }) } catch { /* the reader closed the share sheet, or the browser refused */ }
+  }
 
   const handleDown = (pressed: Side) => (e: ReactPointerEvent<HTMLDivElement>) => {
     const built = indexRef.current, sel = now.current.selection
@@ -360,20 +406,36 @@ export function TouchSelection(p: TouchSelectionProps): ReactElement | null {
       <span style={{ position: 'absolute', left: (HANDLE_TARGET_PX - KNOB) / 2, top: (HANDLE_TARGET_PX - KNOB) / 2, width: KNOB, height: KNOB, borderRadius: '50%', background: 'var(--ov-color-accent)', boxShadow: '0 0 0 2px var(--ov-color-surface)' }} />
     </div>
   )
-  // The Copy button stands above the selection's start, or under its end when the start is at the top of the view.
-  const bubble = places && p.copy && !dragging ? (() => {
-    const above = places.start.top - BUBBLE_HEIGHT - 10
-    const fits = above >= places.viewTop + 4
-    const oneLine = Math.abs(places.start.top - places.end.top) < 1
-    const centre = oneLine ? (places.start.left + places.end.left) / 2 : fits ? places.start.left : places.end.left
-    const state = p.copy.state
+  const item = `ov:flex ov:items-center ov:gap-1.5 ov:shrink-0 ov:min-w-11 ov:border-0 ov:bg-transparent ov:text-on-dock ov:text-sm ov:px-3 ov:cursor-pointer ${insetFocusRing}`
+  const bubble = places && !dragging ? (() => {
+    const at = menuPlace(
+      { start: places.start, end: { left: places.end.left, bottom: places.end.top + places.end.height } },
+      { top: view.top, height: view.height || el.clientHeight, width: places.width }, Math.min(menuWidth, places.width - 8))
+    const state = p.copy?.state
     return (
-      <button type="button" data-officeview-ui="selection-copy" data-state={state === 'done' ? 'copied' : state === 'failed' ? 'blocked' : 'idle'} onClick={p.copy.onCopy}
-        className={`ov:absolute ov:z-3 ov:flex ov:items-center ov:gap-2 ov:whitespace-nowrap ov:border-0 ov:rounded-control ov:bg-dock ov:text-on-dock ov:text-sm ov:shadow-popover ov:px-3 ov:cursor-pointer ${focusRing}`}
-        style={{ height: BUBBLE_HEIGHT, left: Math.min(Math.max(centre, 76), Math.max(76, places.width - 76)), top: fits ? above : places.end.top + places.end.height + HANDLE_TARGET_PX / 2 + KNOB / 2 + 6, transform: 'translateX(-50%)' }}>
-        <Icon icon={state === 'done' ? Check : state === 'failed' ? Ban : Copy} name={state === 'done' ? 'check' : state === 'failed' ? 'ban' : 'copy'} />
-        {state === 'done' ? t('paged.copied') : state === 'failed' ? t('paged.copyBlocked') : t('paged.copySelection')}
-      </button>
+      <div ref={menuRef} role="toolbar" aria-label={c('controls.selectionMenu')} data-officeview-ui="selection-menu"
+        className="ov:absolute ov:z-3 ov:flex ov:items-stretch ov:whitespace-nowrap ov:overflow-x-auto ov:rounded-control ov:bg-dock ov:shadow-popover"
+        style={{ height: MENU_HEIGHT, left: at.left, top: at.top, maxWidth: places.width - 8, visibility: menuWidth ? undefined : 'hidden' }}>
+        {p.copy && (
+          <button type="button" data-officeview-ui="selection-copy" data-state={state === 'done' ? 'copied' : state === 'failed' ? 'blocked' : 'idle'} onClick={p.copy.onCopy} className={item}>
+            <Icon icon={state === 'done' ? Check : state === 'failed' ? Ban : Copy} name={state === 'done' ? 'check' : state === 'failed' ? 'ban' : 'copy'} />
+            {state === 'done' ? t('paged.copied') : state === 'failed' ? t('paged.copyBlocked') : c('controls.copy')}
+          </button>
+        )}
+        <button type="button" data-officeview-ui="selection-select-all" onClick={() => void selectAll()} className={item}>
+          <Icon icon={TextSelect} name="text-select" />{c('controls.selectAll')}
+        </button>
+        {p.find && (
+          <button type="button" data-officeview-ui="selection-find" onClick={() => void findSelection()} className={item}>
+            <Icon icon={Search} name="search" />{t('paged.find')}
+          </button>
+        )}
+        {canShare && (
+          <button type="button" data-officeview-ui="selection-share" onClick={() => void share()} className={item}>
+            <Icon icon={Share2} name="share" />{c('controls.share')}
+          </button>
+        )}
+      </div>
     )
   })() : null
   return <>

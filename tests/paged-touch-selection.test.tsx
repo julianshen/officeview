@@ -12,7 +12,7 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 })
 
-async function mount(props: { allowCopy?: boolean } = {}) {
+async function mount(props: { allowCopy?: boolean; showSearch?: boolean } = {}) {
   const doc = await parseDocx(await OfficePackage.load(await buildDocx([
     { runs: [{ text: 'alpha beta gamma' }] },
     { runs: [{ text: 'second line of text' }] },
@@ -52,7 +52,7 @@ describe('<OfficeDoc> text selection by touch', () => {
     fireEvent.pointerUp(canvas, touch(1, 160, 104))
     await waitFor(() => expect(handles(container)).toHaveLength(2))
     expect(loupe(container)).toBeNull()
-    expect(bubble(container)?.textContent).toBe('Copy selection')
+    expect(bubble(container)?.textContent).toBe('Copy')
     expect(await copied(container)).toBe('beta')
     await waitFor(() => expect(bubble(container)?.getAttribute('data-state')).toBe('copied'))
   })
@@ -203,6 +203,60 @@ describe('<OfficeDoc> text selection by touch', () => {
     const swipe = new Event('touchmove', { bubbles: true, cancelable: true })
     canvas.dispatchEvent(swipe)
     expect(swipe.defaultPrevented).toBe(false)
+  })
+
+  test('the menu by the selection: Select all takes the whole document, and Copy then copies it', async () => {
+    const { container, canvas } = await mount()
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(bubble(container)).toBeTruthy())
+    const menu = container.querySelector('[data-officeview-ui="selection-menu"]') as HTMLElement
+    expect(menu.getAttribute('role')).toBe('toolbar')
+    expect(menu.getAttribute('aria-label')).toBe('Selection')
+    expect(Array.from(menu.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['Copy', 'Select all', 'Find'])
+    fireEvent.click(menu.querySelector('[data-officeview-ui="selection-select-all"]')!)
+    await waitFor(async () => expect(await copied(container)).toBe('alpha beta gamma\nsecond line of text'))
+    expect(handles(container)).toHaveLength(2)
+  })
+
+  test('Find in the menu searches for the selected text, shows Find without focusing it, and puts the selection away', async () => {
+    const { container, canvas } = await mount()
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(bubble(container)).toBeTruthy())
+    fireEvent.click(container.querySelector('[data-officeview-ui="selection-find"]')!)
+    await waitFor(() => expect((container.querySelector('input[type="search"]') as HTMLInputElement | null)?.value).toBe('beta'))
+    await waitFor(() => expect(handles(container)).toHaveLength(0))
+    expect(bubble(container)).toBeNull()
+    expect(document.activeElement).not.toBe(container.querySelector('input[type="search"]'))
+    await waitFor(() => expect(container.querySelector('[data-testid="officeview-search-status"]')?.textContent).toMatch(/1/))
+  })
+
+  test('Share is offered only where the browser can share, and hands it the selected text', async () => {
+    const share = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true })
+    try {
+      const { container, canvas } = await mount()
+      await holdBeta(canvas, container)
+      fireEvent.pointerUp(canvas, touch(1, 160, 104))
+      await waitFor(() => expect(bubble(container)).toBeTruthy())
+      fireEvent.click(container.querySelector('[data-officeview-ui="selection-share"]')!)
+      await waitFor(() => expect(share).toHaveBeenCalledWith({ text: 'beta' }))
+      // A closed share sheet rejects: nothing breaks, and the selection stays.
+      share.mockRejectedValueOnce(new DOMException('closed', 'AbortError'))
+      fireEvent.click(container.querySelector('[data-officeview-ui="selection-share"]')!)
+      await waitFor(() => expect(share).toHaveBeenCalledTimes(2))
+      expect(handles(container)).toHaveLength(2)
+    } finally { delete (navigator as { share?: unknown }).share }
+  })
+
+  test('a viewer without Find has no Find in the menu', async () => {
+    const { container, canvas } = await mount({ showSearch: false })
+    await holdBeta(canvas, container)
+    fireEvent.pointerUp(canvas, touch(1, 160, 104))
+    await waitFor(() => expect(bubble(container)).toBeTruthy())
+    expect(container.querySelector('[data-officeview-ui="selection-find"]')).toBeNull()
+    expect(container.querySelector('[data-officeview-ui="selection-share"]')).toBeNull()
   })
 
   test('overlapping handles of a short word: a press takes the handle whose knob it is nearer, not the one on top', async () => {

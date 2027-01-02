@@ -7,7 +7,8 @@
  * (RemotePrint.tsx), never these canvases. Stage 3c presents a streamed deck
  * (Present button, F5, the `present()` handle): the eager start in present.ts
  * over this view's show host, then the lazy remote show (stream/remote/show.ts).
- * There is no zoom.
+ * Two fingers, or Ctrl/Cmd and the wheel, zoom the view (RemoteZoom.ts); a finger held on the text selects it
+ * (RemoteTouchSelection.tsx).
  * With copy and text a11y both off the view says so once (`stream.textOff`).
  * Stage 4a: a tiles-mode session (`document.sheets` set) is routed, before any
  * units-mode hook runs, to the lazy RemoteSheetView (the interactive sheet
@@ -25,6 +26,9 @@ import { accentVars, themeRootProps, useAppearance, type Accent, type ThemeMode 
 import { Icon } from '../Icon'
 import { remoteButtonCls, useRemotePrint } from './RemotePrint'
 import { UnitWrap, useRemoteText, type RemoteFind } from './RemoteText'
+import { RemoteTouchSelection } from './RemoteTouchSelection'
+import { SHARP_KEPT, sharpBucket, shrinkCanvas, useRemoteZoom } from './RemoteZoom'
+import { bucketFor } from '../../stream/remote/remote-doc'
 import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
@@ -71,6 +75,8 @@ export interface RemoteDocViewProps {
  * print controls, hit/selection boxes, screen-reader layer, status line, all
  * marked data-ov-remote-chrome) never prints. Owned by this view, so local
  * documents' print behaviour is untouched. */
+/** A line of the view's own words stays in sight while a zoomed page scrolls sideways under it. */
+const STAY: CSSProperties = { position: 'sticky', left: 0 }
 const PRINT_CSS = '@media print { [data-ov-remote-chrome] { display: none !important; } }'
 /** The floating Print/Present row: its 8 px offset (`ov:top-2`) plus one kit control, 44 px on a coarse pointer. */
 const CONTROL_ROW_HEIGHT = 'ov:h-[calc(8px+var(--ov-control-height))] ov:coarse:h-[calc(8px+max(var(--ov-control-height),44px))]'
@@ -177,31 +183,63 @@ function RemoteUnitsView({
     void doc.ended.then((e) => { if (live && e) setEnded(e.code) })
     return () => { live = false }
   }, [doc])
+  // The zoom has rested: the units in view are asked for again, sharper (the effect below sets this per document).
+  const sharpen = useRef<() => void>(() => {})
+  const zoom = useRemoteZoom(scroller, doc, pageGapPx, () => sharpen.current())
+  const zoomNow = useRef(zoom.zoom)
+  zoomNow.current = zoom.zoom
   useEffect(() => {
-    const painted = new Set<number>(), ac = new AbortController()
+    /** Each painted unit's scale bucket; `sharp` lists those above the opening bucket, the latest last. */
+    const painted = new Map<number, number>(), inView = new Set<number>(), ac = new AbortController()
+    let sharp: number[] = []
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+    const buckets = () => doc.manifest.recorder.scalesBuckets
+    // One paint of a unit at a time: an earlier, coarser answer must not land on its canvas after a sharper one.
+    const busy = new Map<number, Promise<void>>()
     const paint = (i: number): Promise<void> => {
-      const c = canvases.current[i]
-      if (!c || painted.has(i)) return Promise.resolve()
-      painted.add(i)
-      return doc.paint(i, 1, dpr, c, ac.signal).then(() => {
+      const next = (busy.get(i) ?? Promise.resolve()).then(() => (ac.signal.aborted ? undefined : paintNow(i)))
+      busy.set(i, next)
+      return next
+    }
+    const paintNow = (i: number): Promise<void> => {
+      const c = canvases.current[i], u = units[i]
+      if (!c || !u) return Promise.resolve()
+      const base = bucketFor(1, dpr, buckets())
+      // At zoom 1 a unit is painted once, as the view opens; zoomed, at the bucket for the size it has on screen.
+      const bucket = zoomNow.current > 1 ? sharpBucket(c.getBoundingClientRect().width / u.w, dpr, buckets(), u) : base
+      const had = painted.get(i)
+      if (had !== undefined && had >= bucket) return Promise.resolve()
+      painted.set(i, bucket)
+      return doc.paint(i, bucket === base ? 1 : bucket / dpr, dpr, c, ac.signal).then(() => {
         if (ac.signal.aborted) return
         c.dataset.painted = '1'
-      }, () => { painted.delete(i) })
+        if (bucket <= base) return
+        sharp = [...sharp.filter((j) => j !== i), i]
+        // A sharper picture is kept for the few units last looked at; an older one out of view gets its first size back.
+        const old = sharp.find((j) => !inView.has(j))
+        if (sharp.length > SHARP_KEPT && old !== undefined) {
+          const oc = canvases.current[old], was = painted.get(old)
+          if (oc && was) shrinkCanvas(oc, Math.round(oc.width * base / was))
+          painted.set(old, base)
+          sharp = sharp.filter((j) => j !== old)
+        }
+      }, () => { if (had === undefined) painted.delete(i); else painted.set(i, had) })
     }
-    if (typeof IntersectionObserver !== 'function') { units.forEach((_, i) => { paint(i); a11yVisible.current(i, true) }); return () => ac.abort() }
+    sharpen.current = () => { for (const i of inView) void paint(i) }
+    if (typeof IntersectionObserver !== 'function') { units.forEach((_, i) => { inView.add(i); paint(i); a11yVisible.current(i, true) }); return () => ac.abort() }
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const i = Number((e.target as HTMLElement).dataset.unit)
         // Screen-reader text follows only the units actually in view (each 'unit'-mode answer is audited).
         a11yVisible.current(i, e.isIntersecting)
+        if (e.isIntersecting) inView.add(i); else inView.delete(i)
         if (!e.isIntersecting) continue
         // The unit entering view and its neighbours.
         for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < units.length) paint(j)
       }
     }, { rootMargin: '200px' })
     for (const c of canvases.current) if (c) io.observe(c)
-    return () => { io.disconnect(); ac.abort() }
+    return () => { sharpen.current = () => {}; io.disconnect(); ac.abort() }
   }, [doc, units])
   return (
     // The screen canvases never print, by any path (browser menu included):
@@ -229,33 +267,36 @@ function RemoteUnitsView({
       <style data-ov-print-guard="">{remotePrintGuard(instance)}</style>
       <style>{PRINT_CSS}</style>
       <div ref={scroller} data-officeview-root="" role="document" aria-label={title ?? doc.manifest.name} tabIndex={0}
-        style={{ overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)' }}>
+        // Two fingers are this view's zoom, not the browser's zoom of the whole page. Positioned: the selection's handles
+        // and menu are placed in its content and scroll with it.
+        style={{ position: 'relative', overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)', touchAction: 'pan-x pan-y' }}>
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh' }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh', ...STAY }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
-        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS}>{showFailed ? coreText(showFailed) : present.notice}</div> : null}
-        {ended ? <div role="alert" data-stream-error={ended} lang={tag} className={REMOTE_ALERT_CLS}>{t('stream.ended')}</div> : null}
+        {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS} style={STAY}>{showFailed ? coreText(showFailed) : present.notice}</div> : null}
+        {ended ? <div role="alert" data-stream-error={ended} lang={tag} className={REMOTE_ALERT_CLS} style={STAY}>{t('stream.ended')}</div> : null}
         {/* The floating controls stay at the top of the scroller (zero height: opening Find moves nothing). Under the
             Print/Present row, the search bar floats one row lower (under the whole bar once it wraps), so on a narrow view
             it never covers those buttons. */}
         {text.bar || print.ui ? (
-          <div ref={findTop.float} data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, height: 0, zIndex: 6 }}>
+          <div ref={findTop.float} data-ov-remote-chrome="" style={{ position: 'sticky', top: 0, left: 0, height: 0, zIndex: 6 }}>
             {print.ui}
             {text.bar && print.ui ? <div className={`ov:absolute ov:inset-x-0 ${CONTROL_ROW_TOP}`} style={findTop.top === undefined ? undefined : { top: findTop.top }}>{text.bar}</div> : text.bar}
           </div>
         ) : null}
         {/* The Print/Present row's own space, so it covers neither the notice nor the first unit at rest. */}
         {print.ui ? <div ref={findTop.spacer} aria-hidden="true" data-ov-remote-chrome="" className={CONTROL_ROW_HEIGHT} /> : null}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: pageGapPx, padding: pageGapPx }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: pageGapPx, padding: pageGapPx, ...zoom.column }}>
           {units.map((u, i) => (
-            <UnitWrap key={i} index={i} w={u.w} h={u.h} boxes={text.boxes(i)} layer={text.layer(i)} {...(text.onPointerDown ? { onPointerDown: text.onPointerDown } : {})}>
+            <UnitWrap key={i} index={i} w={u.w} h={u.h} {...(zoom.zoom > 1 ? { width: zoom.unitWidth(u)! } : {})} boxes={text.boxes(i)} layer={text.layer(i)} {...(text.onPointerDown ? { onPointerDown: text.onPointerDown } : {})}>
               <canvas data-unit={i} ref={(el) => { canvases.current[i] = el }} aria-hidden="true"
-                style={{ display: 'block', width: u.w, maxWidth: '100%', height: 'auto', aspectRatio: `${u.w} / ${u.h}`, background: '#fff', boxShadow: 'var(--ov-shadow-page, 0 1px 3px rgba(0,0,0,.2))' }} />
+                style={{ display: 'block', width: zoom.unitWidth(u) ?? u.w, maxWidth: zoom.zoom > 1 ? 'none' : '100%', height: 'auto', aspectRatio: `${u.w} / ${u.h}`, background: '#fff', boxShadow: 'var(--ov-shadow-page, 0 1px 3px rgba(0,0,0,.2))' }} />
             </UnitWrap>
           ))}
         </div>
+        {text.touch ? <RemoteTouchSelection scroller={scroller} units={units} touch={text.touch} zoom={zoom.zoom} /> : null}
       </div>
       {/* The show host (slideshow spec 4.1): always mounted, empty and hidden, inside the theme root. */}
       <div ref={present.host} data-officeview-show="" tabIndex={-1} style={{ visibility: 'hidden' }} />

@@ -14,10 +14,12 @@ import type { PagedLayout } from './usePageTracking'
 type Span = { top: number; y: number; height: number; x: number; width: number }
 
 /** The viewport in content px: native scroll and transform pan on each axis map through contentYAt. */
-function viewBox(el: HTMLElement, transform: Transform) {
+function viewBox(el: HTMLElement, transform: Transform, inset = 0) {
+  // What an on-screen keyboard covers at the bottom is not in view, unless it leaves too little to show a line in.
+  const height = el.clientHeight - inset >= 48 ? el.clientHeight - inset : el.clientHeight
   const v = { scrollTop: el.scrollTop, panY: transform.panY, zoom: transform.zoom, padding: PAGE_PADDING_PX }
   const h = { scrollTop: el.scrollLeft, panY: transform.panX, zoom: transform.zoom, padding: PAGE_PADDING_PX }
-  return { top: contentYAt(0, v), bottom: contentYAt(el.clientHeight, v), left: contentYAt(0, h), right: contentYAt(el.clientWidth, h) }
+  return { top: contentYAt(0, v), bottom: contentYAt(height, v), left: contentYAt(0, h), right: contentYAt(el.clientWidth, h) }
 }
 
 /** What lies over the viewport's top right corner (the Find card), in the container's client px. */
@@ -39,9 +41,9 @@ const fitsY = (b: ReturnType<typeof viewBox>, m: Span, top = b.top) => m.y >= to
 const fitsX = (b: ReturnType<typeof viewBox>, m: Span) => m.x >= b.left && m.x + m.width <= b.right
 
 /** Whether the whole of the match's first rect is inside the viewer's viewport, and clear of `cover`. */
-export function matchInView(el: HTMLElement, layout: PagedLayout, transform: Transform, match: SearchMatch, cover?: Cover | null): boolean {
+export function matchInView(el: HTMLElement, layout: PagedLayout, transform: Transform, match: SearchMatch, cover?: Cover | null, inset = 0): boolean {
   if (!layout.specs[match.pageIndex]) return false
-  const b = viewBox(el, transform), m = matchSpan(layout, match)
+  const b = viewBox(el, transform, inset), m = matchSpan(layout, match)
   return fitsY(b, m, clearTop(el, transform, b, m, cover)) && fitsX(b, m)
 }
 
@@ -70,11 +72,13 @@ export function useMatchReveal(
   /** What covers the viewport's top right corner now; `coverRev` changes when its box does. */
   cover?: () => Cover | null,
   coverRev = 0,
+  /** CSS px of the viewport's bottom that an on-screen keyboard covers now; `coverRev` changes when it does. */
+  inset?: () => number,
 ): void {
   useEffect(() => {
     const el = container.current
     if (!el || !match || !layout.specs[match.pageIndex]) return
-    const b = viewBox(el, transform), m = matchSpan(layout, match)
+    const b = viewBox(el, transform, inset?.() ?? 0), m = matchSpan(layout, match)
     const top = clearTop(el, transform, b, m, cover?.())
     const inY = fitsY(b, m, top), inX = fitsX(b, m)
     if (inY && inX) return
