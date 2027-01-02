@@ -82,6 +82,26 @@ describe('<OfficeFile data={StreamSource}>', () => {
     view.unmount()
     expect(fresh.close).toHaveBeenCalledTimes(1)
   })
+  it('Python: told before the first open has finished, the second open waits for it and is the one left showing', async () => {
+    const saved = fakeDoc('saved'), fresh = fakeDoc('fresh'), src = stream()
+    const first = deferred<RemoteOfficeDoc>()
+    h.open.mockReset(); h.open.mockReturnValueOnce(first.p).mockResolvedValueOnce(fresh)
+    const view = render(<OfficeFile data={src} />)
+    await waitFor(() => expect(h.open).toHaveBeenCalledTimes(1))
+    // The run ends while the first open is still resolving: nothing is opened beside it.
+    ;(h.open.mock.calls[0]![1] as { onNotice: (n: { code: string }) => void }).onNotice({ code: 'python-ready' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.open).toHaveBeenCalledTimes(1)
+    first.ok(saved)
+    await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh'))
+    expect(h.open).toHaveBeenCalledTimes(2)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh')
+    expect(saved.close).toHaveBeenCalledTimes(1)
+    expect(fresh.close).not.toHaveBeenCalled()
+    view.unmount()
+    expect(fresh.close).toHaveBeenCalledTimes(1)
+  })
   it('Python: the view says what the session says of the Python cells, and a host can turn the line off', async () => {
     const lines: Array<[string, string]> = [
       ['python-running', 'Python is running on the server. Saved results are shown until it finishes.'],

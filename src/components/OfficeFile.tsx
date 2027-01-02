@@ -154,10 +154,16 @@ export function useOfficeFile(
     // open that is told the same keeps what it shows, and so does a source that cannot be opened again (the line in
     // the view then says fresh results are ready).
     let reopened = false
+    /** Settles once the first open has been shown (true) or has failed (false). */
+    let settled: Promise<boolean> | undefined
     const reopen = (src: StreamSource) => {
       if (reopened) return
       reopened = true
-      openRemote(src).then((document) => {
+      // After the first open has been shown, never beside it: an open that is still resolving when the run ends
+      // would otherwise finish second and put the saved results back over the fresh ones.
+      const first = settled ?? Promise.resolve(true)
+      first.then((shown) => shown && !cancelled ? openRemote(src) : undefined).then((document) => {
+        if (!document) return
         if (cancelled) { release(document); return }
         const shown = loaded
         loaded = document
@@ -198,21 +204,23 @@ export function useOfficeFile(
     const pending = isStreamSource(source) ? openRemote(source)
       : isThenable(source) ? source.then(load)
         : loadLocal(source)
-    pending
+    settled = pending
       .then((document) => {
         // A worker-backed (or remote) document belongs to this load: released with it.
-        if (cancelled) { release(document); return }
+        if (cancelled) { release(document); return false }
         loaded = document
         setState({ status: 'ready', document })
-        if (isRemote(document)) return
+        if (isRemote(document)) return true
         const notices = documentNotices(document)
         if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, latest.current.messages) ?? notices, lang: x?.tag }))
+        return true
       })
       .catch((e: unknown) => {
-        if (cancelled) return
+        if (cancelled) return false
         const message = e instanceof Error ? e.message : String(e)
         const kind = e instanceof ImportRefusal ? { code: e.code, reason: e.reason } : (e as Error | undefined)?.name === 'StreamSessionError' && { code: (e as { code: StreamErrorCode }).code }
         worded((x) => setState({ status: 'error', message: x?.error(e, latest.current.messages) ?? message, lang: x?.tag, ...kind }))
+        return false
       })
     return () => {
       cancelled = true
