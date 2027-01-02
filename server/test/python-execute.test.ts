@@ -153,6 +153,8 @@ describe('a workbook with its results placed', () => {
     expect(report.ended).toBeUndefined()
     expect(report).toMatchObject({ replaced: 3, failed: 0, kept: 0 })
     expect(shown(doc)).toEqual({ A1: 7, B1: 14, C1: 15, A3: 7, B3: 14, A4: 15, B4: 100, D1: 136 })
+    // The results went into the workbook as they came: the report says what kind each was, and holds none of them.
+    expect(report.steps.map(step => step.kind === 'result' ? [step.type, step.result] : step.kind)).toEqual([['scalar', undefined], ['scalar', undefined], ['grid', undefined]])
   })
 
   withLibraries('a failed script and a blocked spill are errors in their cells, and the run goes on', async () => {

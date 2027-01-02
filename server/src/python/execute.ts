@@ -28,7 +28,10 @@ export const INPUT_LIMITS: InputLimits = { cells: 2_000_000, bytes: 10 * 1024 * 
 
 export type StepOutcome =
   /** The sandbox answered, with a value or with the script's own error. */
-  | { kind: 'result'; result: StepResult; ms: number }
+  | { kind: 'result'; type: StepResult['type']; ms: number
+      /** The value itself: only when nothing took it as it came (no `place`). A run that places its results keeps
+       * none of them here, so what it holds does not grow with every picture and grid the workbook returns. */
+      result?: StepResult }
   /** The run ended at this step or before it reached it: the cell keeps what the file saved. */
   | { kind: 'not-run' }
 
@@ -156,7 +159,7 @@ export async function runPythonPlan(
       step.inputs.forEach((given, i) => { args[String(i + 2)] = argOf(given) })
       const outcome = await run.cell({ id: step.id, returns: step.returns, code: step.code, args })
       if (!('result' in outcome)) break
-      steps[step.id] = { kind: 'result', result: outcome.result, ms: outcome.ms }
+      steps[step.id] = { kind: 'result', type: outcome.result.type, ms: outcome.ms, ...(options.place ? {} : { result: outcome.result }) }
 
       if (!step.replace) continue
       if (options.place) {
