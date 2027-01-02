@@ -390,7 +390,7 @@ jobs:
           # `sg`: the group the CI user was just given, which its running shell does not have yet.
           sg ovpy -c "$(command -v bun) test test/python-firecracker.test.ts" 2>&1 | tee "$RUNNER_TEMP/fc/tests.log"
           # A run that skipped any of these has proved nothing.
-          grep -q "^ *11 pass" "$RUNNER_TEMP/fc/tests.log"
+          grep -q "^ *13 pass" "$RUNNER_TEMP/fc/tests.log"
           ! grep -q "[1-9][0-9]* skip" "$RUNNER_TEMP/fc/tests.log"
           ! grep -q "[1-9][0-9]* fail" "$RUNNER_TEMP/fc/tests.log"
 

@@ -53,6 +53,75 @@ export function firecrackerConfig(options: FirecrackerOptions, limits: SandboxLi
   }
 }
 
+/** The most bytes of a guest's output held for a reader that has not taken them yet. Two of the largest frames. */
+export const GUEST_OUTPUT_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * The runner's end of a guest's one connection: a Unix socket the guest's Firecracker connects to.
+ *
+ * What the guest sends is held until it is read, and a guest can send faster than anyone reads: its workbook code
+ * can write to the channel directly. So the held bytes have a ceiling, and a guest that passes it is not slowed
+ * down but ended, through `overflow`. Its memory limit bounds the guest; this bounds what it can make the host hold.
+ */
+export function guestChannel(path: string, overflow: () => void, maxBytes = GUEST_OUTPUT_MAX_BYTES) {
+  const chunks: Array<Uint8Array | null> = [], waiters: Array<(chunk: Uint8Array | null) => void> = []
+  let held = 0, closed = false, over = false
+  const give = (chunk: Uint8Array | null) => {
+    if (closed) return
+    if (chunk === null) closed = true
+    const waiter = waiters.shift()
+    if (waiter) { waiter(chunk); return }
+    if (chunk) {
+      held += chunk.length
+      if (held > maxBytes) {
+        // Everything held is dropped: the run is over, and nothing of it is worth the memory.
+        over = true; closed = true; chunks.length = 0; held = 0
+        overflow()
+        return
+      }
+    }
+    chunks.push(chunk)
+  }
+  let guest: import('bun').Socket | null = null
+  let connected!: () => void
+  const connection = new Promise<void>(resolve => { connected = resolve })
+  const pending: Uint8Array[] = []
+  const flush = () => {
+    while (guest && pending.length) {
+      const wrote = guest.write(pending[0])
+      if (wrote < 0) return
+      if (wrote < pending[0].length) { pending[0] = pending[0].subarray(wrote); return }
+      pending.shift()
+    }
+  }
+  const listener = Bun.listen<undefined>({
+    unix: path,
+    socket: {
+      open(socket) { if (guest) { socket.end(); return } guest = socket; connected() },
+      data(socket, chunk) { if (socket === guest) give(new Uint8Array(chunk)) },
+      drain(socket) { if (socket === guest) flush() },
+      close(socket) { if (socket === guest) give(null) },
+      error(socket) { if (socket === guest) give(null) },
+    },
+  })
+  return {
+    connection,
+    /** What the runner service bounds: how much one run may send in. */
+    write(bytes: Uint8Array) { if (closed || !guest) return; pending.push(bytes); flush() },
+    read(): Promise<Uint8Array | null> {
+      if (chunks.length) { const chunk = chunks.shift()!; if (chunk) held -= chunk.length; return Promise.resolve(chunk) }
+      return closed ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve))
+    },
+    /** Stops listening, drops the guest, and ends every read. */
+    close() {
+      listener.stop(true)
+      if (!closed) { closed = true; chunks.length = 0; held = 0 }
+      for (const waiter of waiters.splice(0)) waiter(null)
+    },
+    get overflowed() { return over },
+  }
+}
+
 export function firecrackerBackend(options: FirecrackerOptions): SandboxBackend {
   return {
     async probe(): Promise<Probe> {
@@ -66,51 +135,26 @@ export function firecrackerBackend(options: FirecrackerOptions): SandboxBackend 
       // A short path: a Unix socket's name has little room.
       const dir = mkdtempSync(join(tmpdir(), 'ovfc-'))
       const vsock = join(dir, 'v.sock')
-      const chunks: Array<Uint8Array | null> = [], waiters: Array<(chunk: Uint8Array | null) => void> = []
-      const give = (chunk: Uint8Array | null) => { const waiter = waiters.shift(); if (waiter) waiter(chunk); else chunks.push(chunk) }
-      let guest: import('bun').Socket | null = null
-      let connected!: () => void
-      const connection = new Promise<void>(resolve => { connected = resolve })
       let dead = false
-      // What the guest has not taken yet. The runner service bounds how much one run may send in.
-      const pending: Uint8Array[] = []
-      const flush = () => {
-        while (guest && pending.length) {
-          const wrote = guest.write(pending[0])
-          if (wrote < 0) return
-          if (wrote < pending[0].length) { pending[0] = pending[0].subarray(wrote); return }
-          pending.shift()
-        }
-      }
-
-      // Firecracker hands a connection the guest opens to port P to the Unix socket `<uds_path>_P`.
-      const listener = Bun.listen({
-        unix: `${vsock}_${GUEST_PORT}`,
-        socket: {
-          open(socket) { if (guest) { socket.end(); return } guest = socket; connected() },
-          data(socket, chunk) { if (socket === guest) give(new Uint8Array(chunk)) },
-          drain(socket) { if (socket === guest) flush() },
-          close(socket) { if (socket === guest) give(null) },
-          error(socket) { if (socket === guest) give(null) },
-        },
-      })
-      writeFileSync(join(dir, 'vm.json'), JSON.stringify(firecrackerConfig(options, limits, vsock)), { mode: 0o600 })
-      const proc = Bun.spawn([options.binary, '--no-api', '--config-file', join(dir, 'vm.json')], {
-        stdin: 'ignore', stdout: options.consoleLog ? Bun.file(options.consoleLog) : 'ignore', stderr: options.consoleLog ? Bun.file(options.consoleLog) : 'ignore', env: {}, cwd: dir,
-      })
       const kill = () => {
         if (dead) return
         dead = true
-        proc.kill('SIGKILL')
-        listener.stop(true)
-        give(null)
+        proc?.kill('SIGKILL')
+        channel.close()
         rmSync(dir, { recursive: true, force: true })
       }
+      // Firecracker hands a connection the guest opens to port P to the Unix socket `<uds_path>_P`.
+      const channel = guestChannel(`${vsock}_${GUEST_PORT}`, () => kill())
+      let proc: ReturnType<typeof Bun.spawn> | null = null
+      writeFileSync(join(dir, 'vm.json'), JSON.stringify(firecrackerConfig(options, limits, vsock)), { mode: 0o600 })
+      proc = Bun.spawn([options.binary, '--no-api', '--config-file', join(dir, 'vm.json')], {
+        stdin: 'ignore', stdout: options.consoleLog ? Bun.file(options.consoleLog) : 'ignore', stderr: options.consoleLog ? Bun.file(options.consoleLog) : 'ignore', env: {}, cwd: dir,
+      })
       void proc.exited.then(kill)
 
       let timer: ReturnType<typeof setTimeout> | undefined
       const booted = await Promise.race([
-        connection.then(() => true),
+        channel.connection.then(() => true),
         proc.exited.then(() => false),
         new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), options.bootMs ?? 8_000) }),
       ])
@@ -118,12 +162,8 @@ export function firecrackerBackend(options: FirecrackerOptions): SandboxBackend 
       if (!booted) { kill(); throw new Error('the microVM did not boot and connect') }
 
       return {
-        write(bytes) {
-          if (dead || !guest) return
-          pending.push(bytes)
-          flush()
-        },
-        read() { return chunks.length ? Promise.resolve(chunks.shift()!) : dead ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve)) },
+        write(bytes) { if (!dead) channel.write(bytes) },
+        read: channel.read,
         kill,
         async usage() { return { ms: Date.now() - started, peakMemoryBytes: null } },
       }
@@ -182,34 +222,19 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
       if (prepared.exitCode !== 0) { busy.delete(slot); throw new Error(`the jail was not prepared: ${prepared.stderr.trim()}`) }
       const dir = prepared.stdout.trim()
 
-      const chunks: Array<Uint8Array | null> = [], waiters: Array<(chunk: Uint8Array | null) => void> = []
-      const give = (chunk: Uint8Array | null) => { const waiter = waiters.shift(); if (waiter) waiter(chunk); else chunks.push(chunk) }
-      let guest: import('bun').Socket | null = null
-      let connected!: () => void
-      const connection = new Promise<void>(resolve => { connected = resolve })
       let dead = false
-      const pending: Uint8Array[] = []
-      const flush = () => {
-        while (guest && pending.length) {
-          const wrote = guest.write(pending[0])
-          if (wrote < 0) return
-          if (wrote < pending[0].length) { pending[0] = pending[0].subarray(wrote); return }
-          pending.shift()
-        }
+      const kill = () => {
+        if (dead) return
+        dead = true
+        channel.close()
+        // The helper kills the slot's cgroup and removes its chroot. The runner cannot signal the jailed process
+        // itself: it runs as another user.
+        void release(slot)
       }
       const path = join(dir, `v.sock_${GUEST_PORT}`)
-      let listener: { stop(force?: boolean): void }
+      let channel: ReturnType<typeof guestChannel>
       try {
-        listener = Bun.listen<undefined>({
-          unix: path,
-          socket: {
-            open(socket) { if (guest) { socket.end(); return } guest = socket; connected() },
-            data(socket, chunk) { if (socket === guest) give(new Uint8Array(chunk)) },
-            drain(socket) { if (socket === guest) flush() },
-            close(socket) { if (socket === guest) give(null) },
-            error(socket) { if (socket === guest) give(null) },
-          },
-        })
+        channel = guestChannel(path, () => kill())
         // The directory passes its group, the slot's user, to the socket. That user may connect; nobody else.
         chmodSync(path, 0o660)
       } catch (error) { void release(slot); throw error }
@@ -224,21 +249,12 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         for (;;) { const { value, done } = await reader.read(); if (done) break; tail = (tail + decoder.decode(value, { stream: true })).slice(-2000) }
       }
       const drained = Promise.all([keep(proc.stdout), keep(proc.stderr)]).catch(() => {})
-      const kill = () => {
-        if (dead) return
-        dead = true
-        listener.stop(true)
-        // The helper kills the slot's cgroup and removes its chroot. The runner cannot signal the jailed process
-        // itself: it runs as another user.
-        give(null)
-        void release(slot)
-      }
       // The helper's process ending says nothing: the jailer moves Firecracker into a new process namespace and
       // exits. The microVM is known alive by its connection, and dead when that closes or a limit passes.
 
       let timer: ReturnType<typeof setTimeout> | undefined
       const booted = await Promise.race([
-        connection.then(() => true),
+        channel.connection.then(() => true),
         new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), options.bootMs ?? 8_000) }),
       ])
       clearTimeout(timer)
@@ -249,8 +265,8 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
       }
 
       return {
-        write(bytes) { if (dead || !guest) return; pending.push(bytes); flush() },
-        read() { return chunks.length ? Promise.resolve(chunks.shift()!) : dead ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve)) },
+        write(bytes) { if (!dead) channel.write(bytes) },
+        read: channel.read,
         kill,
         async usage() { return { ms: Date.now() - started, peakMemoryBytes: null } },
       }

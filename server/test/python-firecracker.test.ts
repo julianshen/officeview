@@ -8,7 +8,10 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { firecrackerBackend, firecrackerConfig } from '../src/python/firecracker'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { firecrackerBackend, firecrackerConfig, guestChannel } from '../src/python/firecracker'
 import { PythonRun } from '../src/python/run'
 import { SANDBOX_LIMITS, type StartedSandbox } from '../src/python/runner'
 import { connect } from './python-connect'
@@ -24,6 +27,50 @@ describe('the microVM a run gets', () => {
     expect(Object.keys(config).sort()).toEqual(['boot-source', 'drives', 'machine-config', 'vsock'])
     expect(config['boot-source'].boot_args).toContain(' ro ')
     expect(config['boot-source'].boot_args).toEndWith('init=/ovpy/init -- 64 64')
+  })
+})
+
+describe('the channel to a guest', () => {
+  const socketDir = () => mkdtempSync(join(tmpdir(), 'ovch-'))
+
+  test('a guest that sends more than is read is ended, and what it sent is dropped', async () => {
+    const dir = socketDir(), path = join(dir, 'v.sock_1024')
+    let overflowed = 0
+    const channel = guestChannel(path, () => { overflowed++; channel.close() }, 256 * 1024)
+    const guest = await Bun.connect({ unix: path, socket: { data() {}, drain() {}, close() {}, error() {} } })
+    await channel.connection
+    // Nobody reads. The guest keeps sending.
+    const block = new Uint8Array(64 * 1024)
+    for (let i = 0; i < 40 && !overflowed; i++) { guest.write(block); await Bun.sleep(10) }
+    expect(overflowed).toBe(1)
+    expect(channel.overflowed).toBe(true)
+    expect(await channel.read()).toBeNull()
+    guest.end()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('a guest that is read keeps its place under the ceiling', async () => {
+    const dir = socketDir(), path = join(dir, 'v.sock_1024')
+    let overflowed = 0
+    const channel = guestChannel(path, () => { overflowed++ }, 256 * 1024)
+    const guest = await Bun.connect({ unix: path, socket: { data() {}, drain() {}, close() {}, error() {} } })
+    await channel.connection
+    let got = 0
+    const reading = (async () => { for (;;) { const chunk = await channel.read(); if (!chunk) break; got += chunk.length } })()
+    for (let i = 0; i < 40; i++) { guest.write(new Uint8Array(32 * 1024)); await Bun.sleep(5) }
+    await Bun.sleep(50)
+    expect(overflowed).toBe(0)
+    expect(got).toBeGreaterThan(256 * 1024)
+    // A second connection is not the guest: it is dropped, and the first stays.
+    const other = await Bun.connect({ unix: path, socket: { data() {}, drain() {}, close() {}, error() {} } })
+    other.write(new Uint8Array(8))
+    await Bun.sleep(50)
+    channel.close()
+    await reading
+    expect(got).toBe(40 * 32 * 1024)
+    expect(await channel.read()).toBeNull()
+    guest.end(); other.end()
+    rmSync(dir, { recursive: true, force: true })
   })
 })
 

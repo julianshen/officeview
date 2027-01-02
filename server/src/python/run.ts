@@ -54,6 +54,7 @@ export class PythonRun {
   private waiting: ((frame: Uint8Array | null) => void) | null = null
   private over: { ended: RunEnd; detail: string } | null = null
   private deadline = 0
+  private runTimer: ReturnType<typeof setTimeout> | undefined
   hello: Hello | null = null
 
   private constructor(private readonly sandbox: Sandbox, private readonly limits: RunLimits, private readonly clock: RunClock) {}
@@ -65,6 +66,9 @@ export class PythonRun {
   static async open(sandbox: Sandbox, init: { code: string; date1904: boolean }, limits: RunLimits = RUN_LIMITS, clock: RunClock = Date): Promise<PythonRun> {
     const run = new PythonRun(sandbox, limits, clock)
     run.deadline = clock.now() + limits.runMs
+    // The run's limit holds whether or not a step is waiting: start-up code that never returns, or threads a cell
+    // left running, are stopped at the limit even if no further cell is ever sent.
+    run.runTimer = setTimeout(() => { run.end('run-timeout', `the run passed ${limits.runMs} ms`) }, limits.runMs)
     const greeting = run.expect(Math.min(limits.helloMs, limits.runMs), 'no-hello')
     void run.pump()
     const frame = await greeting
@@ -133,6 +137,7 @@ export class PythonRun {
   private end(ended: RunEnd, detail: string): { ended: RunEnd; detail: string } {
     if (!this.over) {
       this.over = { ended, detail }
+      clearTimeout(this.runTimer)
       this.sandbox.kill()
       const give = this.waiting
       this.waiting = null

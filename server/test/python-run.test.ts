@@ -54,6 +54,19 @@ describe('a run against the Python side', () => {
     expect(box.killed()).toBe(true)
   })
 
+  test('the run limit holds with no cell waiting', async () => {
+    const box = child(), run = await PythonRun.open(box, { code: 'while True: pass', date1904: false }, { runMs: 400, cellMs: 10_000, helloMs: 10_000 })
+    expect(run.ended).toBeNull()
+    await Bun.sleep(700)
+    expect(run.ended).toMatchObject({ ended: 'run-timeout' })
+    expect(box.killed()).toBe(true)
+    // A run that was closed in time leaves no timer behind to fire later.
+    const other = child(), quick = await PythonRun.open(other, INIT, { runMs: 300, cellMs: 10_000, helloMs: 10_000 })
+    quick.close()
+    await Bun.sleep(500)
+    expect(quick.ended).toMatchObject({ ended: 'exited', detail: 'the run was closed' })
+  })
+
   test('start-up code that never returns is caught by the first cell', async () => {
     const box = child(), run = await PythonRun.open(box, { code: 'while True: pass', date1904: false }, FAST)
     expect(await run.cell(step(0, '1'))).toMatchObject({ ended: 'cell-timeout' })
