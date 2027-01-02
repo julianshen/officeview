@@ -1130,7 +1130,7 @@ export class Pool {
 
   stats() {
     return {
-      workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed })),
+      workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed, loaded: s.worker.loaded })),
       reserved: this.admission.reserved, running: this.admission.runningCount, queued: this.admission.queued,
       prep: { ...this.prep, bound: this.slots.length * SHOW_BUILD_BYTES },
       retired: this.retired, recycled: this.recycled, encodes: this.encodes, sheetPreps: this.sheetPreps, unitsPrepares: this.unitsPrepares, viewReleases: this.viewReleases, affinity: Object.fromEntries(this.affinity), unitSizes: this.unitSizes.size,

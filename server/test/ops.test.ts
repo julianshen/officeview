@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { resolve } from 'node:path'
+import type { Database } from 'bun:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { AuditStore } from '../src/audit-store'
 import { ConfigError, loadConfig } from '../src/config'
 import { startServer } from '../src/main'
 import { metricsText, type OpsSnapshot } from '../src/ops'
@@ -53,6 +57,26 @@ describe('operations settings', () => {
   })
 })
 
+describe('audit store readiness probe', () => {
+  it('passes on a store with room and leaves nothing behind; fails on one at its page limit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ov-probe-')), store = AuditStore.open(join(dir, 'audit.db'))
+    try {
+      const db = (store as unknown as { db: Database }).db
+      const tables = () => db.query("SELECT count(*) AS n FROM sqlite_master WHERE name = 'ov_ready_probe'").get() as { n: number }
+      store.probeWritable(); store.probeWritable()
+      expect(tables().n).toBe(0)
+      // No page can be added: taking the write lock still works, a write does not.
+      const pages = (db.query('PRAGMA page_count').get() as { page_count: number }).page_count
+      db.exec(`PRAGMA max_page_count = ${pages}`)
+      db.exec('BEGIN IMMEDIATE'); db.exec('ROLLBACK')
+      expect(() => store.probeWritable()).toThrow()
+      // The failed probe released its lock.
+      db.exec('BEGIN IMMEDIATE'); db.exec('ROLLBACK')
+      expect(tables().n).toBe(0)
+    } finally { store.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
 describe('operations port and shutdown', () => {
   it('without OV_METRICS_PORT nothing listens, and the stream port still answers only /stream', async () => {
     const s = await startServer(['--demo', '--port', '0', '--doc-dir', corpusDir], { OV_MEDIA: 'off' })
@@ -68,7 +92,16 @@ describe('operations port and shutdown', () => {
     try {
       const get = (path: string, init?: RequestInit) => fetch(`http://localhost:${port}${path}`, init)
       expect(await (await get('/healthz')).text()).toBe('ok\n')
-      expect((await get('/readyz')).status).toBe(200)
+      // Ready only once a render worker has loaded, not merely started: until then it says why.
+      const answers: string[] = []
+      for (let i = 0; i < 200; i++) {
+        const r = await get('/readyz'), text = await r.text()
+        answers.push(`${r.status} ${text.trim()}`)
+        if (r.status === 200) break
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      expect(answers.at(-1)).toBe('200 ready')
+      for (const early of answers.slice(0, -1)) expect(early).toBe('503 not ready: no-render-worker')
       expect((await get('/stream')).status).toBe(404)
       expect((await get('/metrics', { method: 'POST' })).status).toBe(405)
       const before = await (await get('/metrics')).text()

@@ -43,7 +43,7 @@ export async function startServer(argv: readonly string[], env: Record<string, s
     return {
       version: SERVER_VERSION, draining: s.draining, sockets: s.sockets, sessions: s.sessions, documents: s.docs,
       renderCache: s.cache,
-      pool: { workers: s.pool.workers.filter((w) => !w.closed).length, running: s.pool.running, queued: s.pool.queued, reservedBytes: s.pool.reserved, recycled: s.pool.recycled, retired: s.pool.retired },
+      pool: { workers: s.pool.workers.filter((w) => !w.closed && w.loaded).length, running: s.pool.running, queued: s.pool.queued, reservedBytes: s.pool.reserved, recycled: s.pool.recycled, retired: s.pool.retired },
       sessionsOpened: s.counters.sessionsOpened, closes: s.counters.closes, upgradesRefused: s.counters.upgradesRefused,
     }
   }
@@ -51,7 +51,8 @@ export async function startServer(argv: readonly string[], env: Record<string, s
    * whose row cannot be written is refused anyway. */
   const notReady = (): string | undefined => {
     if (stream.draining) return 'draining'
-    if (!pool.stats().workers.some((w) => !w.closed)) return 'no-render-worker'
+    // Loaded, not only started: a worker whose load stalls holds its slot and can render nothing.
+    if (!pool.stats().workers.some((w) => !w.closed && w.loaded)) return 'no-render-worker'
     try { store.probeWritable() } catch { return 'audit-store-not-writable' }
     return undefined
   }

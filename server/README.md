@@ -170,7 +170,7 @@ the public port still answers only `/stream`. Unset, nothing listens.
 | Route | Answer |
 |---|---|
 | `GET /healthz` | `200` while the process answers |
-| `GET /readyz` | `200` when a new session can be served. `503` with the reason otherwise: `draining`, `no-render-worker`, or `audit-store-not-writable` |
+| `GET /readyz` | `200` when a new session can be served. `503` with the reason otherwise: `draining`, `no-render-worker` (none has finished loading, which is also the answer for the first moments after start), or `audit-store-not-writable` (a trial write, rolled back, failed) |
 | `GET /metrics` | Prometheus text |
 
 Metrics, all prefixed `officeview_`: `sockets`, `sessions`, `documents`, `render_cache_entries`,
