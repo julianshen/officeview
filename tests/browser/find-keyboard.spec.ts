@@ -79,3 +79,16 @@ for (const name of ['Long.docx', 'Short.docx']) {
     await expect(room).toHaveCount(0)
   })
 }
+
+test('a viewer that grows with its pages (a host that sets no height) gets no room, and does not grow', async ({ page }) => {
+  await open(page, 'Long.docx')
+  await page.addStyleTag({ content: 'html, body, #root { height: auto !important; display: block !important; }' })
+  const pane = page.locator('[data-officeview-root]')
+  // The pane is as tall as its pages now: nothing scrolls inside it.
+  await expect.poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+  const before = await pane.evaluate((el) => el.clientHeight)
+  await findZebra(page)
+  await page.waitForTimeout(600)
+  await expect(page.locator('[data-officeview-ui="keyboard-room"]')).toHaveCount(0)
+  expect(await pane.evaluate((el) => el.clientHeight)).toBe(before)
+})
