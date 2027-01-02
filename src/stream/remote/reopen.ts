@@ -23,9 +23,7 @@ export function reopenOnRestart(first: RemoteOfficeDoc, open: () => Promise<Remo
   const watch = (doc: RemoteOfficeDoc) => {
     void doc.ended.then(async (e) => {
       if (!e?.reopen || shown() !== doc) return
-      const nowMs = performance.now()
-      if (nowMs - lastReopen < REOPEN_QUIET_MS) return
-      lastReopen = nowMs
+      if (performance.now() - lastReopen < REOPEN_QUIET_MS) return
       for (const delay of REOPEN_DELAYS_MS) {
         await new Promise<void>((r) => setTimeout(r, delay))
         if (shown() !== doc) return
@@ -37,6 +35,9 @@ export function reopenOnRestart(first: RemoteOfficeDoc, open: () => Promise<Remo
         }
         if (shown() !== doc) { next.close(); return }
         doc.close()
+        // The quiet time runs from here, not from the restart: an open that itself took a minute must not leave the
+        // new session free to be reopened at once.
+        lastReopen = performance.now()
         swap(next)
         watch(next)
         return
