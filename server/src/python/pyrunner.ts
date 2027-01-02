@@ -146,7 +146,9 @@ export function serve(options: ServeOptions): { stop(): void; busy(): number } {
             if (run.over) break
           }
           end(socket)
-        }).catch(() => {
+        }).catch(error => {
+          // For the operator's log only. The client learns that the start failed, not why.
+          console.error(`ov-pyrunner: a sandbox did not start: ${error instanceof Error ? error.message : error}`)
           if (!run.over) socket.write(greetingFrame({ step: 'runner', refused: 'start-failed' }))
           end(socket)
         })
@@ -203,7 +205,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       // The deployment's way: the root helper puts each microVM in a chroot, a cgroup and a user of its own.
       if (!jail.startsWith('/') || !existsSync(jail)) { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_JAIL must be the absolute path of the ov-pyjail helper'); return EXIT_REFUSED }
       const version = gatherHostFacts(env).firecracker?.version ?? 'unknown'
-      backend = jailedFirecrackerBackend({ helper: ['sudo', '-n', jail], slots: maxRuns, version, image })
+      backend = jailedFirecrackerBackend({ helper: ['/usr/bin/sudo', '-n', jail], slots: maxRuns, version, image })
     } else if (options.withoutJailer) {
       const kernel = env.OV_PYRUNNER_KERNEL
       if (!kernel || !kernel.startsWith('/') || !existsSync(kernel)) { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_KERNEL must be the absolute path of an existing file'); return EXIT_REFUSED }

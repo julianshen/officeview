@@ -105,7 +105,9 @@ describe('the runner service', () => {
   test('a sandbox that cannot start is reported, and frees its place', async () => {
     const path = socketPath(), service = serve({ listen: path, backend: { probe: async () => PROBE, start: async () => { throw new Error('no') } }, probe: PROBE, maxRuns: 1 })
     stops.push(service.stop)
-    for (let i = 0; i < 2; i++) { const c = await connect(path); expect(c.greeting).toEqual({ step: 'runner', refused: 'start-failed' }); await c.closed }
+    const real = console.error
+    console.error = () => {}
+    try { for (let i = 0; i < 2; i++) { const c = await connect(path); expect(c.greeting).toEqual({ step: 'runner', refused: 'start-failed' }); await c.closed } } finally { console.error = real }
   })
 })
 
