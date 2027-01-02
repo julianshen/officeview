@@ -53,6 +53,7 @@ import { drawNotes, NOTES_WIDTH_CSS, planNotes, readSlideNotes } from './notes'
 import type { PptxDocument } from '../../src/pptx/types'
 import { decodeImageAsset } from '../../src/core/images'
 import { detectMacros } from '../../src/core/macros'
+import { applyPythonPatch, type PythonPatch } from './python/job'
 import { createDiagnosticSink } from '../../src/slideshow/diagnostics'
 import { readShowIndex } from '../../src/slideshow/read/deck'
 import { shapeResolver } from '../../src/slideshow/read/resolve'
@@ -363,7 +364,12 @@ export class DocumentHost {
     return math ? { ...this.paintOptions, mathFont: math.read } : this.paintOptions
   }
 
-  async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode } = {}): Promise<OpenResult> {
+  /**
+   * `python`: the results of a Python run of this workbook (`python/job.ts`), put on it as it is read. The caller gives
+   * such an open its own `docRef`, so its entry, and everything cached from it, is apart from the workbook as saved.
+   * Nothing is run here.
+   */
+  async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode; python?: PythonPatch } = {}): Promise<OpenResult> {
     const sheetMode = o.sheetMode ?? 'units'
     const contentPolicyId = contentPolicy === 'full' ? 'full@1' : 'visible-only@1'
     // One read of the math font decides both the key and what this open's equations are painted with.
@@ -378,15 +384,19 @@ export class DocumentHost {
       const macros = (await detectMacros(original, admitted.format)) !== undefined
       // R5: a tiles-mode XLSX open builds no paintables; its units are sized from the sheet metrics alone.
       const lazy = admitted.format === 'xlsx' && sheetMode === 'tiles'
+      // A workbook shown with a run's results is read once, with its formulas evaluated (a fresh result is placed and
+      // its readers recalculated, which the saved-values parse cannot do); tiles and units both show that one reading.
+      const patch = admitted.format === 'xlsx' ? o.python : undefined
+      const patched = async (p: OfficePackage): Promise<XlsxDocument> => { const read = await parseXlsx(p, this.regionOption()); applyPythonPatch(read, patch!); return read }
       // Part D (D2): only this open's saved-values parse consumes seeds; the dropCache below discards the rest, so the
       // deferred engine parse, units opens and a joining tiles open's re-projection read the bytes.
       const projected = await projectPackage(original, admitted.format, contentPolicy, { seedXml: lazy })
       // A2: a tiles open parses once, under 'cached' (F1: tiles paint saved values, S4 §6.2 step 7); the engine-values
       // parse waits for the first units use. The routing is the same, so a content-type dispatch to another parser still refuses here.
       const region = this.regionOption()
-      const parsed = await detectAndParse(projected.pkg, lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true, ...region }) : (p) => parseXlsx(p, region))
-      if (!lazy) this.engineParses++
-      const savedParse = lazy ? parsed as XlsxDocument : undefined
+      const parsed = await detectAndParse(projected.pkg, patch ? patched : lazy ? (p) => parseXlsx(p, { valuePolicy: 'cached', shareCellStyles: true, ...region }) : (p) => parseXlsx(p, region))
+      if (!lazy || patch) this.engineParses++
+      const savedParse = lazy || patch ? parsed as XlsxDocument : undefined
       const xlsx = admitted.format === 'xlsx' ? parsed as XlsxDocument : undefined
       // Read while the parse's own reads of these parts are cached (`dropCache` below).
       const cjk = await readCjkDefaults(projected.pkg, admitted.format)
@@ -437,7 +447,7 @@ export class DocumentHost {
           mediaUnits.length = 0
         }
       }
-      const opened = { key, docRef, cjk, ...(macros ? { macros: true as const } : {}), ...(math ? { mathFont: math } : {}), ...(paintables ? { paintables } : {}), ...(xlsx ? { ...(lazy ? { projectedPkg: projected.pkg } : { parsed: xlsx }), sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
+      const opened = { key, docRef, cjk, ...(macros ? { macros: true as const } : {}), ...(math ? { mathFont: math } : {}), ...(paintables ? { paintables } : {}), ...(xlsx ? { ...(lazy && !patch ? { projectedPkg: projected.pkg } : { parsed: xlsx }), sheets: Object.freeze(xlsx.sheets.map((s) => s.name)) } : {}), ...(savedParse ? { savedParse } : {}), raw, hidden, anim, morph, mediaUnits, ...(notes ? { notes } : {}), ...(show ? { show } : {}), units, fingerprint, contentPolicyId: projected.contentPolicyId, diagnostics: projected.diagnostics, format: admitted.format } as Omit<OpenDoc, 'media'> as OpenDoc
       opened.media = this.mediaTableFor(opened)
       if (show) show.media = opened.media
       doc = opened

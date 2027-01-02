@@ -1,4 +1,5 @@
 /** Render worker (§9.2): one DocumentHost per Bun Worker; one job at a time. */
+import type { PythonPatch } from '../python/job'
 import { markLayerRaster, markRaster, markRasterWebp, transcodeWebp, type LayerCrop } from '../mark/mark-raster'
 import { DocumentHost, PaintablesUnbuilt, RenderRefusal, type MarkSpec, type NotesJob, type Projection, type SheetMode } from '../render'
 import type { FfmpegInfo } from '../media/ffmpeg'
@@ -37,7 +38,7 @@ export type WorkerRequest =
   /** Piece 5 (D21): the projected part written 0600 into `dir` (the media dir) as `name` (the pool's choice, so it can
    * delete the file if no reply comes); the caller adopts it. */
   | { type: 'media-part'; id: number; docKey: string; partPath: string; dir: string; name?: string }
-  | { type: 'open'; id: number; docRef: string; bytes: Uint8Array; contentPolicy: 'visible-only' | 'full'; servedCacheBytes?: number; /** Stage 4a (R5): absent = `'units'`. */ sheetMode?: SheetMode }
+  | { type: 'open'; id: number; docRef: string; bytes: Uint8Array; contentPolicy: 'visible-only' | 'full'; servedCacheBytes?: number; /** Stage 4a (R5): absent = `'units'`. */ sheetMode?: SheetMode; /** The results of a Python run, put on the workbook as it is read. */ python?: PythonPatch }
   | { type: 'render'; id: number; docKey: string; unitIndex: number; scale: number; projection: Projection; mark: MarkSpec; missingFaces?: string[]; hangMs?: number; crash?: boolean }
   | { type: 'drop'; id: number; docKey: string }
   /** Large-open speed Part A, Task 4: build the entry's paintables (a tiles-created XLSX entry's lazy engine parse) ahead
@@ -136,7 +137,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     else if (m.type === 'media-refs') result = await host.mediaRefs(m.docKey, m.unit)
     else if (m.type === 'media-part') result = await host.mediaPart(m.docKey, m.partPath, m.dir, m.name)
-    else if (m.type === 'open') { if (m.servedCacheBytes !== undefined) host.setServedCacheBytes(m.servedCacheBytes); result = await host.open(m.docRef, m.bytes, m.contentPolicy, m.sheetMode ? { sheetMode: m.sheetMode } : {}) }
+    else if (m.type === 'open') { if (m.servedCacheBytes !== undefined) host.setServedCacheBytes(m.servedCacheBytes); result = await host.open(m.docRef, m.bytes, m.contentPolicy, { ...(m.sheetMode ? { sheetMode: m.sheetMode } : {}), ...(m.python ? { python: m.python } : {}) }) }
     else if (m.type === 'drop') { host.drop(m.docKey); result = null }
     else if (m.type === 'units-prepare') { await host.ensurePaintables(m.docKey); result = null }
     // A prepare without a grant is refused (grant 0) — the pool always sends one.

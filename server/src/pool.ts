@@ -8,6 +8,7 @@
  * fonts (the throwing registrar in render.ts), so the 64 MiB font-budget
  * recycle trigger cannot fire yet; the page trigger is live.
  */
+import type { PythonPatch } from './python/job'
 import { randomBytes } from 'node:crypto'
 import { unlinkSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
@@ -170,6 +171,8 @@ export class Pool {
   private slots: Slot[] = []
   private affinity = new Map<string, number>()             // docRef → slot index
   private sources = new Map<string, Uint8Array>()          // docRef → bytes (re-open after recycle)
+  /** By `docRef`: the Python results a document is opened with. */
+  private readonly patches = new Map<string, PythonPatch>()
   private nextId = 1
   private retired = 0
   private recycled = 0
@@ -405,7 +408,8 @@ export class Pool {
     if (docKey && !force) return { docKey }
     const bytes = this.sources.get(docRef)
     if (!bytes) throw new RenderFailed('document not registered')
-    const reply = await this.post(slot, { type: 'open', id: this.nextId++, docRef, bytes, contentPolicy: policy, sheetMode, ...(this.servedCacheBytes !== undefined ? { servedCacheBytes: this.servedCacheBytes } : {}) }, this.openDeadlineMs)
+    const python = this.patches.get(docRef)
+    const reply = await this.post(slot, { type: 'open', id: this.nextId++, docRef, bytes, contentPolicy: policy, sheetMode, ...(python ? { python } : {}), ...(this.servedCacheBytes !== undefined ? { servedCacheBytes: this.servedCacheBytes } : {}) }, this.openDeadlineMs)
     if (reply === 'timeout') { await this.replace(slot); this.retired++; throw new RenderTimeout() }
     if (!reply.ok) throw new RenderFailed(reply.error, reply.refusal)
     const open = reply.result as OpenResult
@@ -436,9 +440,12 @@ export class Pool {
   }
 
   /** Registers the bytes and parses on the docRef's worker. */
-  async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode } = {}): Promise<OpenResult> {
+  /** `python`: a Python run's results for this workbook. The caller opens it under a `docRef` of its own, apart from the
+   * workbook as saved; the patch is kept with the bytes, so a worker that opens the document again shows the same. */
+  async open(docRef: string, bytes: Uint8Array, contentPolicy: 'visible-only' | 'full', o: { sheetMode?: SheetMode; python?: PythonPatch } = {}): Promise<OpenResult> {
     if (this.disposed) throw new RenderFailed('pool disposed')
     this.sources.set(docRef, bytes)
+    if (o.python) this.patches.set(docRef, o.python); else this.patches.delete(docRef)
     this.dropShowRefusals(docRef)
     const slot = this.pick(docRef)
     return this.exclusive(slot, async () => (await this.ensureOpen(slot, docRef, contentPolicy, true, o.sheetMode ?? 'units')).open!)
@@ -1115,6 +1122,7 @@ export class Pool {
     // next ensureOpen re-parses and regenerates it), so does dropParsed.
     this.unitSizes.delete(`${docRef}|visible-only`); this.unitSizes.delete(`${docRef}|full`)
     this.sources.delete(docRef)
+    this.patches.delete(docRef)
     this.affinity.delete(docRef)
     this.dropShowRefusals(docRef)
   }
