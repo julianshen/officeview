@@ -44,6 +44,9 @@ export interface AuditRow {
   /** Stage 4a: the sid's sheet mode, fixed at open (`'tiles'` only for an XLSX client that sent `sheet-tiles@1`). A row
    * stored before Stage 4a has none (units). */
   sheetMode?: 'units' | 'tiles'
+  /** The build that served the session: its version, and the container image when the deployment names one
+   * (`OV_IMAGE`). The trace tool must re-render with the same build. A row stored before this has none. */
+  server?: { version: string; image?: string }
 }
 /** `notes` is whether this sid may get speaker notes (`canNotes`: presenter role and policy), Stage 3c. `media`
  * (piece 5): whether the sid is served media in shows (`can.media`). */

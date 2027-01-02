@@ -10,6 +10,13 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Stream server: health, metrics and a clean shutdown.** `OV_METRICS_PORT` opens a second port with `/healthz`,
+  `/readyz` and Prometheus `/metrics`. On SIGTERM the server stops taking new sockets, serves open sessions for
+  `OV_DRAIN_SECONDS` (default 30), closes the rest with code 1012 and exits. Each audit row now records the server
+  version, and the image named in `OV_IMAGE`. See `server/README.md`.
+
 ## [0.16.0] - 2027-01-02
 
 ### Upgrading from 0.15.0

@@ -12,8 +12,10 @@ import { loadConfig } from './config'
 import { demoHooks } from './demo-hooks'
 import { deriveKeys } from './keys'
 import { loadHooksModule } from './module-hooks'
+import { startOpsServer, type OpsSnapshot } from './ops'
 import { createMediaServices, MEDIA_ENABLED_DEFAULT } from './media/services'
 import { Pool } from './pool'
+import { SERVER_VERSION } from './version'
 import { createStreamServer } from './ws'
 
 export async function startServer(argv: readonly string[], env: Record<string, string | undefined> = process.env) {
@@ -34,19 +36,51 @@ export async function startServer(argv: readonly string[], env: Record<string, s
   // gets no media config, so its workers never probe.
   const media = await createMediaServices({ env: config.media, enabled: MEDIA_ENABLED_DEFAULT })
   const pool = new Pool({ ...(config.limits.workers !== undefined ? { workers: config.limits.workers } : {}), ...(media.info ? { media: { info: media.info, dir: media.temp.dir } } : {}), ...(config.officeMath ? { officeMath: true } : {}), ...(config.region ? { region: config.region } : {}) })
-  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, trustedProxies: config.trustedProxies, ...(config.limits.maxSockets !== undefined ? { maxSockets: config.limits.maxSockets } : {}), ...(config.limits.renderCacheBytes !== undefined ? { renderCacheBytes: config.limits.renderCacheBytes } : {}), ...(config.limits.documentCacheBytes !== undefined ? { documentCacheBytes: config.limits.documentCacheBytes } : {}), ...hooks })
+  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, serverInfo: { version: SERVER_VERSION, ...(config.image ? { image: config.image } : {}) }, trustedProxies: config.trustedProxies, ...(config.limits.maxSockets !== undefined ? { maxSockets: config.limits.maxSockets } : {}), ...(config.limits.renderCacheBytes !== undefined ? { renderCacheBytes: config.limits.renderCacheBytes } : {}), ...(config.limits.documentCacheBytes !== undefined ? { documentCacheBytes: config.limits.documentCacheBytes } : {}), ...hooks })
   const server = Bun.serve({ port: config.port, fetch: stream.fetch as never, websocket: stream.websocket as never })
+  const snapshot = (): OpsSnapshot => {
+    const s = stream.stats()
+    return {
+      version: SERVER_VERSION, draining: s.draining, sockets: s.sockets, sessions: s.sessions, documents: s.docs,
+      renderCache: s.cache,
+      pool: { workers: s.pool.workers.filter((w) => !w.closed && w.loaded).length, running: s.pool.running, queued: s.pool.queued, reservedBytes: s.pool.reserved, recycled: s.pool.recycled, retired: s.pool.retired },
+      sessionsOpened: s.counters.sessionsOpened, closes: s.counters.closes, upgradesRefused: s.counters.upgradesRefused,
+    }
+  }
+  /** Why no new session can be served now, or undefined. The audit store is probed for a write, since a session
+   * whose row cannot be written is refused anyway. */
+  const notReady = (): string | undefined => {
+    if (stream.draining) return 'draining'
+    // Loaded, not only started: a worker whose load stalls holds its slot and can render nothing. A worker that
+    // died is started again here, since a server that is not ready gets no job that would do it.
+    const workers = pool.stats().workers
+    if (workers.some((w) => w.closed)) pool.revive()
+    if (!workers.some((w) => !w.closed && w.loaded)) return 'no-render-worker'
+    try { store.probeWritable() } catch { return 'audit-store-not-writable' }
+    return undefined
+  }
+  const ops = config.metricsPort !== undefined ? startOpsServer({ port: config.metricsPort, snapshot, notReady }) : undefined
+  let stopped: Promise<void> | undefined
   return {
-    server, stream, pool, origins, media,
+    server, stream, pool, origins, media, ops, snapshot, notReady,
+    /** SIGTERM: readiness fails and new sockets are refused at once; open sessions go on for the drain window
+     * (`OV_DRAIN_SECONDS`), then are closed with 1012, and the server stops. */
+    async shutdown(windowMs: number = config.drainSeconds * 1000): Promise<void> {
+      await stream.drain(windowMs)
+      await this.stop()
+    },
     /** Stops serving at once; the returned promise settles once the pool's workers have closed and then the media
      * queues, cache and temp dir are gone (media closes after the workers, which may still hold staged media files). */
-    async stop(): Promise<void> {
-      server.stop(true)
-      const workersClosed = pool.dispose()
-      clearInterval(expiry)
-      await workersClosed
-      store.close()
-      await media.close()
+    stop(): Promise<void> {
+      return stopped ??= (async () => {
+        server.stop(true)
+        ops?.stop(true)
+        const workersClosed = pool.dispose()
+        clearInterval(expiry)
+        await workersClosed
+        store.close()
+        await media.close()
+      })()
     },
   }
 }
@@ -54,4 +88,15 @@ export async function startServer(argv: readonly string[], env: Record<string, s
 if (import.meta.main) {
   const s = await startServer(process.argv.slice(2))
   console.log(`[stream] ws://localhost:${s.server.port}/stream?doc=<file> · origins ${s.origins.join(', ')}`)
+  if (s.ops) console.log(`[ops] http://localhost:${s.ops.port}/healthz /readyz /metrics`)
+  // A platform stops the process with SIGTERM (Ctrl-C sends SIGINT): drain, then stop. A second signal stops now.
+  let signalled = false
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.on(signal, () => {
+      if (signalled) process.exit(1)
+      signalled = true
+      console.log(`[stream] ${signal}: draining`)
+      s.shutdown().then(() => process.exit(0), (e) => { console.error('[stream] shutdown failed', e); process.exit(1) })
+    })
+  }
 }

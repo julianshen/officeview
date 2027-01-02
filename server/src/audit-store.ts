@@ -148,6 +148,17 @@ export class AuditStore {
 
   /** Opens the store at `path` (created 0600; db, -wal and -shm tightened to 0600 on every open); `':memory:'` for demo and tests. */
   static open(path: string): AuditStore { return new AuditStore(AuditStore.connect(path), false) }
+  /** Readiness: takes the write lock and writes pages the store does not have yet (a table of its own with one
+   * 8 KiB row), then rolls all of it back. Taking the lock alone passes on a store that is full, where the next
+   * session's row would fail. Throws when the store cannot be written (a read-only volume, a store at its page
+   * limit, a closed handle); nothing of the probe is ever committed. */
+  probeWritable(): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.exec('CREATE TABLE ov_ready_probe (x BLOB)')
+      this.db.exec('INSERT INTO ov_ready_probe VALUES (zeroblob(8192))')
+    } finally { this.db.exec('ROLLBACK') }
+  }
   /** For the trace tool: rows, deliveries and counters are read-only; only `putDetection` writes. */
   static openReadOnlyForTrace(path: string): AuditStore { return new AuditStore(AuditStore.connect(path), true) }
 

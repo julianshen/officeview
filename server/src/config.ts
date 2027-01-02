@@ -53,6 +53,14 @@ export interface ServerConfig {
    * `OV_DOCUMENT_CACHE_MB` (default 1024), both 16 to 1048576.
    */
   limits: { workers?: number; maxSockets?: number; renderCacheBytes?: number; documentCacheBytes?: number }
+  /** `OV_METRICS_PORT` (1 to 65535): the operations port for `/healthz`, `/readyz` and `/metrics` (`ops.ts`). Unset:
+   * nothing listens. It must differ from the stream port. */
+  metricsPort?: number
+  /** `OV_DRAIN_SECONDS` (0 to 3600, default 30): how long open sessions go on after SIGTERM before they are closed. */
+  drainSeconds: number
+  /** `OV_IMAGE` (at most 200 printable characters): the container image reference or digest the deployment runs,
+   * recorded beside the version in each audit row. */
+  image?: string
 }
 
 export type HooksConfig =
@@ -165,5 +173,10 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   const renderMb = intSetting(env, 'OV_RENDER_CACHE_MB', 16, 1048576), documentMb = intSetting(env, 'OV_DOCUMENT_CACHE_MB', 16, 1048576)
   const hooks = loadHooks(env, demo, documentMb ?? 1024)
   const limits: ServerConfig['limits'] = { ...(workers !== undefined ? { workers } : {}), ...(maxSockets !== undefined ? { maxSockets } : {}), ...(renderMb !== undefined ? { renderCacheBytes: renderMb * MIB } : {}), ...(documentMb !== undefined ? { documentCacheBytes: documentMb * MIB } : {}) }
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits }
+  const metricsPort = intSetting(env, 'OV_METRICS_PORT', 1, 65535)
+  if (metricsPort !== undefined && metricsPort === port) throw new ConfigError('bad-arg', 'OV_METRICS_PORT must differ from the stream port')
+  const drainSeconds = intSetting(env, 'OV_DRAIN_SECONDS', 0, 3600) ?? 30
+  const image = env.OV_IMAGE || undefined
+  if (image !== undefined && !/^[\x21-\x7e]{1,200}$/.test(image)) throw new ConfigError('bad-arg', 'OV_IMAGE must be at most 200 printable characters without spaces')
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits, ...(metricsPort !== undefined ? { metricsPort } : {}), drainSeconds, ...(image !== undefined ? { image } : {}) }
 }

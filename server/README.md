@@ -162,6 +162,38 @@ Each is a whole number. Unset keeps the default; a value out of range stops the 
 | `OV_RENDER_CACHE_MB` | 512 | 16 to 1048576 | Rendered pages and tiles kept for reuse |
 | `OV_DOCUMENT_CACHE_MB` | 1024 | 16 to 1048576 | Open documents, each charged eight times its file size; one that cannot fit is refused |
 
+## Health, metrics and shutdown
+
+`OV_METRICS_PORT=<port>` opens a second listener for the platform that runs the server. Keep it off the internet:
+the public port still answers only `/stream`. Unset, nothing listens.
+
+| Route | Answer |
+|---|---|
+| `GET /healthz` | `200` while the process answers |
+| `GET /readyz` | `200` when a new session can be served. `503` with the reason otherwise: `draining`, `no-render-worker` (none has finished loading, which is also the answer for the first moments after start), or `audit-store-not-writable` (a trial write, rolled back, failed) |
+| `GET /metrics` | Prometheus text |
+
+Metrics, all prefixed `officeview_`: `sockets`, `sessions`, `documents`, `render_cache_entries`,
+`render_cache_bytes`, `workers`, `render_jobs_running`, `render_jobs_queued`, `render_reserved_bytes` and `draining`
+(gauges); `sessions_opened_total`, `worker_recycles_total`, `worker_retirements_total`, `closes_total{reason}` and
+`upgrades_refused_total{status}` (counters); and `build_info{version}`. `sessions` is the one to scale on. No metric
+carries a document name, a viewer or an address.
+
+**Shutdown.** On `SIGTERM` (or `SIGINT`):
+
+1. `/readyz` answers `503 draining`, and every new socket is answered `503`.
+2. Open sessions go on being served for `OV_DRAIN_SECONDS` (0 to 3600, default 30). If they all end sooner, so does
+   the wait.
+3. Each socket still open is closed with code `1012` (service restart). These sessions are not kept for a resume.
+4. The workers, the audit store and the media files are closed, and the process exits `0`.
+
+A second signal exits at once. Give the platform a termination grace longer than the drain window plus the time
+your workers need to close; on Kubernetes, `terminationGracePeriodSeconds` of the window plus 30 is a fair start.
+
+**Which build served a page.** Each audit row records `server: { version, image? }`: the server's version, and the
+value of `OV_IMAGE` when it is set (the image reference or digest, at most 200 characters). The trace tool renders
+the page again, so it must run from the build that served it.
+
 ## Chinese, Japanese and Korean text
 
 Install Noto CJK where the server runs. On Debian or Ubuntu:
