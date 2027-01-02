@@ -133,7 +133,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^4.7.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "@vitest/coverage-v8": "^5.1.2",
     "canvas": "^3.2.5",
     "jsdom": "^29.0.1",
