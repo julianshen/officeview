@@ -28,7 +28,7 @@ import type { AllocationOwner, Lease } from '../../slideshow/types'
 import type { StreamSource } from '../source'
 import { decodeUnit } from '../unit'
 import { decodeSheetOrder, LAYOUT_PART_BYTES, ORDER_LIMITS, type SheetOrder, type StreamSheetLayout } from '../sheet-wire'
-import { closeName, StreamSessionError, type StreamErrorCode } from './errors'
+import { closeName, SERVICE_RESTART, StreamSessionError, type StreamErrorCode } from './errors'
 import { PRINT_JOB_MAX_BLOB_BYTES, PRINT_JOB_MAX_DECODED, PRINT_REFUSALS, printDecodedBound, printPage, printStart, type PrintedPage, type PrintRefusalCode } from './print-wire'
 import { Admission, ASSET_ALLOWANCE, SESSION_TRANSIENT_BYTES, unitCost } from './reservation'
 import { MediaSendLog } from './media-pacing'
@@ -1736,7 +1736,11 @@ export class StreamSession {
     const hs = this.handshake
     const name = closeName(code)
     if (this.state === 'closed') return
-    if (name && name !== 'oversized-frame') return this.end(new StreamSessionError(name))
+    // A resume the server refuses: it no longer knows the session (another instance took over, or it restarted
+    // without a drain). The viewer and the document are what they were, so a new session may open.
+    if (name && name !== 'oversized-frame') return this.end(new StreamSessionError(name, name, { reopen: name === 'auth-failed' && this.state === 'resuming' }))
+    // The server is shutting down and says so. Its sessions go with it: nothing to resume, a new session to open.
+    if (code === SERVICE_RESTART && this.manifest) return this.end(new StreamSessionError('connect-failed', 'the server is restarting', { reopen: true }))
     const abnormal = code === 1001 || code === 1006 || code === 1000 || code === 1005
     // Before the first MANIFEST there is nothing to resume.
     if (!this.manifest) { hs?.reject(new StreamSessionError('connect-failed')); this.handshake = undefined; return this.end(new StreamSessionError('connect-failed')) }

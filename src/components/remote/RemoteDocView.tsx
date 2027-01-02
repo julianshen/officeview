@@ -180,6 +180,8 @@ function RemoteUnitsView({
   const [ended, setEnded] = useState<string>()
   useEffect(() => {
     let live = true
+    // A new document (the session was opened again) starts without the last one's ending.
+    setEnded(undefined)
     void doc.ended.then((e) => { if (live && e) setEnded(e.code) })
     return () => { live = false }
   }, [doc])

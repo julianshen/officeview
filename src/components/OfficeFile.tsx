@@ -153,7 +153,44 @@ export function useOfficeFile(
       if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x ?? textLoader.english) })
       else show()
     }
-    const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openRemote(src) : loadLocal(src)
+    // The stream source this load opened, kept to open it again (a promised source resolves once).
+    let streamSource: StreamSource | undefined
+    const openStream = (src: StreamSource) => { streamSource = src; return openRemote(src) }
+    const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openStream(src) : loadLocal(src)
+    /**
+     * A stream session the server no longer holds (`StreamSessionError.reopen`: the server restarted, or refused the
+     * resume after a drop) is opened again from the same source, so a deployment's rolling restart is a short pause
+     * for the reader, not an error to reload from. Once per session that had opened: a new session that ends the same
+     * way within `REOPEN_QUIET_MS` is left ended, so a server that keeps dropping sessions is not met with a loop.
+     * While the new server comes up a failed connection is tried again, `REOPEN_DELAYS_MS.length` times in all.
+     * A source whose token cannot be used twice ends as it would have: the ended view stays, with its message.
+     */
+    let lastReopen = -Infinity
+    const watch = (document: RemoteOfficeDoc) => {
+      void document.ended.then(async (e) => {
+        if (cancelled || loaded !== document || !e?.reopen || !streamSource) return
+        const nowMs = performance.now()
+        if (nowMs - lastReopen < REOPEN_QUIET_MS) return
+        lastReopen = nowMs
+        for (const delay of REOPEN_DELAYS_MS) {
+          await new Promise<void>((r) => setTimeout(r, delay))
+          if (cancelled || loaded !== document) return
+          let next: RemoteOfficeDoc
+          try { next = await openRemote(streamSource) } catch (err) {
+            // Only "could not connect" is worth another try; a refusal is the server's answer.
+            if ((err as { code?: unknown } | undefined)?.code === 'connect-failed') continue
+            return
+          }
+          if (cancelled || loaded !== document) { release(next); return }
+          release(document)
+          loaded = next
+          setState({ status: 'ready', document: next })
+          latest.current.onStreamNotice?.({ code: 'reopened' })
+          watch(next)
+          return
+        }
+      })
+    }
     // onProtection: protection events from a cancelled load are dropped: the ref
     // below always points at the latest render's callback, which would otherwise
     // tag the old policy with the current data (see the source-tagged state
@@ -178,7 +215,7 @@ export function useOfficeFile(
         },
       } : {}),
     })
-    const pending = isStreamSource(source) ? openRemote(source)
+    const pending = isStreamSource(source) ? openStream(source)
       : isThenable(source) ? source.then(load)
         : loadLocal(source)
     pending
@@ -187,7 +224,7 @@ export function useOfficeFile(
         if (cancelled) { release(document); return }
         loaded = document
         setState({ status: 'ready', document })
-        if (isRemote(document)) return
+        if (isRemote(document)) { watch(document); return }
         const notices = documentNotices(document)
         if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, latest.current.messages) ?? notices, lang: x?.tag }))
       })
@@ -206,6 +243,11 @@ export function useOfficeFile(
   }, [source, routeKey, regionKey])
   return state
 }
+
+/** Waits before each try to open a stream session again: the new server may still be starting. */
+const REOPEN_DELAYS_MS = [500, 2000, 5000]
+/** A reopened session that ends the same way sooner than this is not reopened. */
+const REOPEN_QUIET_MS = 60_000
 
 const isThenable = <T,>(s: unknown): s is Promise<T> => typeof (s as { then?: unknown } | null)?.then === 'function'
 const isRemote = (d: unknown): d is RemoteOfficeDoc => (d as { kind?: unknown } | undefined)?.kind === 'remote'
