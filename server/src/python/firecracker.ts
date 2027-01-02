@@ -140,7 +140,6 @@ export interface JailOptions {
   version: string
   image: string
   bootMs?: number
-  consoleLog?: string
 }
 
 /**
@@ -198,8 +197,15 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         chmodSync(path, 0o660)
       } catch (error) { helper('kill', slot); busy.delete(slot); throw error }
 
-      const log = options.consoleLog ? Bun.file(options.consoleLog) : 'ignore'
-      const proc = Bun.spawn([...options.helper, 'start', String(slot)], { stdin: 'ignore', stdout: log, stderr: log, env: {} })
+      // The helper's and the guest console's last words are kept for the operator's log when a start fails. They are
+      // read to the end so that a chatty guest never blocks on a full pipe, and they are never sent to a client.
+      const proc = Bun.spawn([...options.helper, 'start', String(slot)], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: {} })
+      let tail = ''
+      const keep = async (stream: ReadableStream<Uint8Array>) => {
+        const decoder = new TextDecoder()
+        for await (const chunk of stream) tail = (tail + decoder.decode(chunk, { stream: true })).slice(-2000)
+      }
+      const drained = Promise.all([keep(proc.stdout), keep(proc.stderr)]).catch(() => {})
       const kill = () => {
         if (dead) return
         dead = true
@@ -219,7 +225,11 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), options.bootMs ?? 8_000) }),
       ])
       clearTimeout(timer)
-      if (!booted) { kill(); throw new Error('the jailed microVM did not boot and connect') }
+      if (!booted) {
+        kill()
+        await Promise.race([drained, Bun.sleep(500)])
+        throw new Error(`the jailed microVM did not boot and connect: ${tail.trim().replace(/\s+/g, ' ') || 'no output'}`)
+      }
 
       return {
         write(bytes) { if (dead || !guest) return; pending.push(bytes); flush() },
