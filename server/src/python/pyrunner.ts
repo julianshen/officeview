@@ -9,13 +9,14 @@
  * sandbox on every way out. It never reads the frames it carries: the
  * stream server decodes them, and treats them as hostile.
  *
- * This build holds one sandbox kind, the plain child process behind
+ * It holds two sandbox kinds: the Firecracker microVM, used wherever KVM and
+ * Firecracker are present, and the plain child process behind
  * `--unsafe-shared-kernel`, which is for development and is no isolation.
- * The Firecracker kind is not in this build: on a host that would use it,
- * the service refuses to start and says so.
  */
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { accessSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { firecrackerBackend } from './firecracker'
 import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
 
 const encoder = new TextEncoder()
@@ -65,9 +66,11 @@ export function gatherHostFacts(env: Record<string, string | undefined> = proces
     if (caps) privileged = (BigInt(`0x${caps[1]}`) & (1n << 21n)) !== 0n
   } catch { /* unreadable */ }
   let dockerSocket: boolean | null = null
-  try { dockerSocket = ['/var/run/docker.sock', '/run/docker.sock'].some(path => existsSync(path)) } catch { /* unreadable */ }
+  // Reachable means this user can open it: a socket that exists but refuses the runner gives it nothing.
+  const usable = (path: string) => { try { accessSync(path, constants.R_OK | constants.W_OK); return true } catch { return false } }
+  try { dockerSocket = ['/var/run/docker.sock', '/run/docker.sock'].some(path => existsSync(path) && usable(path)) } catch { /* unreadable */ }
   const version = (command: string[]) => { try { const out = Bun.spawnSync(command, { env: {} }); return out.exitCode === 0 ? out.stdout.toString().trim() : null } catch { return null } }
-  const firecracker = version(['firecracker', '--version'])
+  const firecracker = version([env.OV_PYRUNNER_FIRECRACKER ?? 'firecracker', '--version'])
   const gvisor = version(['runsc', '--version'])
   return {
     uid: typeof process.getuid === 'function' ? process.getuid() : null,
@@ -164,6 +167,13 @@ export function serve(options: ServeOptions): { stop(): void; busy(): number } {
   return { stop() { server.stop(true) }, busy: () => gate.busy }
 }
 
+function sha256(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    createReadStream(path).on('data', chunk => hash.update(chunk)).on('end', () => resolve(hash.digest('hex'))).on('error', reject)
+  })
+}
+
 /** The process exit code for a host that is refused: "configuration error", so a supervisor does not restart it in a loop. */
 export const EXIT_REFUSED = 78
 
@@ -180,11 +190,18 @@ export async function main(argv: string[], env: Record<string, string | undefine
   if (!Number.isInteger(maxRuns) || maxRuns < 1 || maxRuns > 64) { console.error('ov-pyrunner: OV_PYRUNNER_MAX_RUNS must be a whole number from 1 to 64'); return EXIT_REFUSED }
   const decision = decideHost(gatherHostFacts(env), options)
   if ('refused' in decision) { console.error(`ov-pyrunner: refusing to start (${decision.refused}): ${decision.detail}`); return EXIT_REFUSED }
-  if (decision.kind !== 'shared-kernel') { console.error(`ov-pyrunner: refusing to start: this host would use ${decision.kind}, and that sandbox kind is not in this build yet`); return EXIT_REFUSED }
-  const backend = sharedKernelBackend()
+  let backend: SandboxBackend
+  if (decision.kind === 'firecracker') {
+    const kernel = env.OV_PYRUNNER_KERNEL, rootfs = env.OV_PYRUNNER_ROOTFS
+    for (const [name, path] of [['OV_PYRUNNER_KERNEL', kernel], ['OV_PYRUNNER_ROOTFS', rootfs]] as const) {
+      if (!path || !path.startsWith('/') || !existsSync(path)) { console.error(`ov-pyrunner: refusing to start: ${name} must be the absolute path of an existing file`); return EXIT_REFUSED }
+    }
+    backend = firecrackerBackend({ binary: env.OV_PYRUNNER_FIRECRACKER ?? 'firecracker', kernel: kernel!, rootfs: rootfs!, image: `sha256:${await sha256(rootfs!)}` })
+  } else if (decision.kind === 'shared-kernel') backend = sharedKernelBackend()
+  else { console.error(`ov-pyrunner: refusing to start: this host would use ${decision.kind}, and that sandbox kind is not in this build yet`); return EXIT_REFUSED }
   let probe: Probe
   try { probe = await backend.probe() } catch (error) { console.error(`ov-pyrunner: refusing to start: ${error instanceof Error ? error.message : error}`); return EXIT_REFUSED }
-  console.error('ov-pyrunner: UNSAFE: --unsafe-shared-kernel runs workbook code with no isolation. Development only.')
+  if (probe.unsafe) console.error('ov-pyrunner: UNSAFE: --unsafe-shared-kernel runs workbook code with no isolation. Development only.')
   serve({ listen, backend, probe, maxRuns })
   console.error(`ov-pyrunner: listening on ${listen} (${probe.kind} ${probe.version})`)
   return -1

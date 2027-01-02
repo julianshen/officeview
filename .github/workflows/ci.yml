@@ -285,6 +285,7 @@ jobs:
     timeout-minutes: 20
     env:
       FIRECRACKER_VERSION: v1.17.0
+      FIRECRACKER_SHA256: 06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ade558
       KERNEL_URL: https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
       KERNEL_SHA256: e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2
     steps:
@@ -308,9 +309,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fc" && cd "$RUNNER_TEMP/fc"
           base="https://github.com/firecracker-microvm/firecracker/releases/download/${FIRECRACKER_VERSION}"
           curl -fsSL -O "$base/firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
-          curl -fsSL -O "$base/firecracker-${FIRECRACKER_VERSION}-x86_64.tgz.sha256.txt"
-          sha256sum -c "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz.sha256.txt"
-          sha256sum "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
+          echo "$FIRECRACKER_SHA256  firecracker-${FIRECRACKER_VERSION}-x86_64.tgz" | sha256sum -c
           tar -xzf "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
           cp "release-${FIRECRACKER_VERSION}-x86_64/firecracker-${FIRECRACKER_VERSION}-x86_64" firecracker
           ./firecracker --version

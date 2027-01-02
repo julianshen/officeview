@@ -48,7 +48,7 @@ export interface SandboxBackend {
 export const GVISOR_MINIMUM = 'release-20261130.0'
 
 /** The runner's own settings. Any other `OV_` variable in its environment is a server setting that leaked to it. */
-export const RUNNER_SETTINGS = ['OV_PYRUNNER_LISTEN', 'OV_PYRUNNER_IMAGE', 'OV_PYRUNNER_MAX_RUNS', 'OV_PYRUNNER_SERVER_UID'] as const
+export const RUNNER_SETTINGS = ['OV_PYRUNNER_LISTEN', 'OV_PYRUNNER_IMAGE', 'OV_PYRUNNER_MAX_RUNS', 'OV_PYRUNNER_SERVER_UID', 'OV_PYRUNNER_FIRECRACKER', 'OV_PYRUNNER_KERNEL', 'OV_PYRUNNER_ROOTFS'] as const
 
 /** What the runner learned about its host at start. `null` means the fact could not be read. */
 export interface HostFacts {
