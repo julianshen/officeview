@@ -46,7 +46,7 @@ describe('callback answer', () => {
   it('accepts the documented shape and leaves the policy to effectivePolicy', () => {
     expect(parseCallbackAnswer({})).toEqual({ decision: { policy: {} } })
     expect(parseCallbackAnswer({ viewerId: 'a', role: 'presenter', resumeGranted: true, policy: { copy: 'full' }, document: { url: 'https://f/x', headers: { Authorization: 'Bearer t' }, name: 'x.docx' } }))
-      .toEqual({ decision: { viewerId: 'a', role: 'presenter', resumeGranted: true, policy: { copy: 'full' } }, document: { url: 'https://f/x', headers: { Authorization: 'Bearer t' }, name: 'x.docx' } })
+      .toEqual({ decision: { viewerId: 'a', role: 'presenter', resumeGranted: true, policy: { copy: 'full' } }, file: { url: 'https://f/x', headers: { Authorization: 'Bearer t' }, name: 'x.docx' } })
   })
   it('refuses anything else', () => {
     for (const bad of [null, [], 'yes', { viewerId: 7 }, { viewerId: '' }, { viewerId: 'x'.repeat(257) }, { role: 'admin' }, { resumeGranted: 'yes' }, { policy: [] }, { policy: 'full' },

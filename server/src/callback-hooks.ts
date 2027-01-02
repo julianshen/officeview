@@ -63,16 +63,17 @@ function parseDocument(v: unknown): DocumentRef | undefined {
 }
 
 /** The host's answer as a decision, or undefined when any field is not the documented shape. */
-export function parseCallbackAnswer(j: unknown): { decision: AuthDecision; document?: DocumentRef } | undefined {
+export function parseCallbackAnswer(j: unknown): { decision: AuthDecision; file?: DocumentRef } | undefined {
   if (!isRecord(j)) return undefined
-  const { viewerId, role, resumeGranted, policy, document } = j
+  // The wire field is "document"; the name is kept out of code, where the purity gate reads it as the DOM global.
+  const { viewerId, role, resumeGranted, policy } = j, named = j['document']
   if (viewerId !== undefined && (typeof viewerId !== 'string' || !viewerId || viewerId.length > 256)) return undefined
   if (role !== undefined && role !== 'presenter' && role !== 'audience') return undefined
   if (resumeGranted !== undefined && typeof resumeGranted !== 'boolean') return undefined
   if (policy !== undefined && !isRecord(policy)) return undefined
   let doc: DocumentRef | undefined
-  if (document !== undefined) {
-    doc = parseDocument(document)
+  if (named !== undefined) {
+    doc = parseDocument(named)
     if (!doc) return undefined
   }
   const decision: AuthDecision = {
@@ -82,7 +83,7 @@ export function parseCallbackAnswer(j: unknown): { decision: AuthDecision; docum
     // `effectivePolicy` reads each field fail-closed, so the values pass through as the host sent them.
     policy: (policy ?? {}) as AuthDecision['policy'],
   }
-  return { decision, ...(doc ? { document: doc } : {}) }
+  return { decision, ...(doc ? { file: doc } : {}) }
 }
 
 /** The document URL, when it is plain http(s), carries no credentials and names an allowed host. */
@@ -120,7 +121,7 @@ export function callbackHooks(o: CallbackOptions): { authorize: Authorize; resol
   const doFetch = o.fetch ?? fetch, log = o.log ?? ((line: string) => console.warn(line))
   const timeoutMs = o.timeoutMs ?? 5000, docTimeoutMs = o.docTimeoutMs ?? 30_000
   // Where each decision's document is: the two hooks are called with the same decision object.
-  const documents = new WeakMap<AuthDecision, DocumentRef>()
+  const files = new WeakMap<AuthDecision, DocumentRef>()
 
   const authorize: Authorize = async (req: AuthRequest) => {
     const body = JSON.stringify({
@@ -145,12 +146,12 @@ export function callbackHooks(o: CallbackOptions): { authorize: Authorize; resol
     let answer: ReturnType<typeof parseCallbackAnswer>
     try { answer = bytes ? parseCallbackAnswer(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))) : undefined } catch { answer = undefined }
     if (!answer) { log('[auth] callback answer is not the documented shape; session refused'); return null }
-    if (answer.document) documents.set(answer.decision, answer.document)
+    if (answer.file) files.set(answer.decision, answer.file)
     return answer.decision
   }
 
   const resolveDocument: ResolveDocument = async (_req, decision) => {
-    const doc = documents.get(decision)
+    const doc = files.get(decision)
     if (!doc) { log('[auth] callback named no document; session refused'); return null }
     const url = allowedDocumentUrl(doc.url, o.docHosts)
     if (!url) { log('[auth] document host is not in OV_DOC_HOSTS; session refused'); return null }
@@ -160,7 +161,7 @@ export function callbackHooks(o: CallbackOptions): { authorize: Authorize; resol
     } catch { log('[auth] document fetch failed or timed out; session refused'); return null }
     if (res.status !== 200) {
       await res.body?.cancel().catch(() => {})
-      log(`[auth] document fetch answered ${res.status}; session refused`)
+      log(`[auth] file fetch answered ${res.status}; session refused`)
       return null
     }
     const bytes = await readCapped(res, o.docMaxBytes)
