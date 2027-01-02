@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import JSZip from 'jszip'
 import { OfficePackage } from '../src/core/zip'
 import { parseXlsx } from '../src/xlsx/parse'
+import { computeMetrics, renderSheet } from '../src/xlsx/render'
+import { createObjectWorkbookSource } from '../src/xlsx/view/source'
 import { evaluateWorkbookFormulas } from '../src/xlsx/formula/workbook'
 import { parsePythonFormula, PYTHON_CELL_PICTURES_MAX, PYTHON_CELLS_MAX, PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../src/xlsx/python'
 
@@ -159,14 +161,15 @@ describe('a workbook saved by Excel (Excel for Mac 16.118, 2027-01-01)', () => {
   })
 })
 
+const FIXTURE = join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')
+const variant = async (edit: (zip: JSZip) => Promise<void>) => {
+  const zip = await JSZip.loadAsync(readFileSync(FIXTURE))
+  await edit(zip)
+  return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })))
+}
+
 describe('hostile workbooks', () => {
-  const FIXTURE = join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')
   const RD = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata'
-  const variant = async (edit: (zip: JSZip) => Promise<void>) => {
-    const zip = await JSZip.loadAsync(readFileSync(FIXTURE))
-    await edit(zip)
-    return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })))
-  }
   it('a rich value whose many keys all name itself is resolved in bounded time, and the loop ends at undefined', async () => {
     const K = 200
     const started = performance.now()
@@ -288,6 +291,95 @@ describe('a picture saved inside a cell', () => {
   it('a picture object in a cell (a card, not a picture) adds no drawing', async () => {
     const doc = await parseXlsx(await OfficePackage.load(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'xlsx-python', 'excel-mac-16.118.xlsx')))))
     expect((doc.sheets[0]!.drawings ?? []).filter(d => d.source.treePath === 'python/D5')).toHaveLength(0)
+  })
+  it('agrees with row 7 in both the page renderer and interactive geometry when sheetFormatPr sets defaultRowHeight="30"', async () => {
+    const doc = await variant(async zip => {
+      const xml = await zip.file('xl/worksheets/sheet1.xml')!.async('string')
+      expect(xml).toContain('defaultRowHeight="15"')
+      const edited = xml
+        .replace('defaultRowHeight="15"', 'defaultRowHeight="30"')
+        .replace(/(<row\b[^>]*?)\s+ht="[^"]*"/g, '$1')
+      expect(edited).toContain('defaultRowHeight="30"')
+      expect(edited).not.toMatch(/<row\b[^>]*\bht=/)
+      zip.file('xl/worksheets/sheet1.xml', edited)
+    })
+    const sheet = doc.sheets[0]!
+    expect(sheet.defaultRowHeightPt).toBe(30)
+    expect(sheet.rows.every(r => r.heightPt === undefined)).toBe(true)
+
+    const picture = (sheet.drawings ?? []).find(d => d.source.element === 'pythonCellPicture' && d.source.treePath === 'python/D7')!
+    expect(picture).toBeDefined()
+    const EMU = 9525
+    const picY = picture.yEmu / EMU
+    const picH = picture.heightEmu / EMU
+
+    // Page renderer (src/xlsx/render.ts): metrics and actual painted gridline/image coordinates.
+    const metrics = computeMetrics(sheet)
+    const pageRowY = metrics.rowHeightsPx.slice(0, 6).reduce((a, b) => a + b, 0)
+    const pageRowH = metrics.rowHeightsPx[6]!
+    const stack: Array<{ tx: number; ty: number }> = []
+    let tx = 0, ty = 0
+    let curX = 0, curY = 0
+    const horizontalLines: number[] = []
+    const drawnImages: Array<{ y: number; h: number }> = []
+    const ctx = {
+      canvas: { ownerDocument: { createElement: () => ({ width: 0, height: 0, getContext: () => ({ font: '', measureText: (t: string) => ({ width: t.length * 7 }) }) }) } },
+      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', globalAlpha: 1, textBaseline: 'alphabetic',
+      save() { stack.push({ tx, ty }) },
+      restore() { const s = stack.pop(); if (s) { tx = s.tx; ty = s.ty } },
+      translate(dx: number, dy: number) { tx += dx; ty += dy },
+      scale() {},
+      rotate() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      fillRect() {},
+      fillText() {},
+      setLineDash() {},
+      measureText: (t: string) => ({ width: t.length * 7 }),
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: tx, f: ty }),
+      moveTo(x: number, y: number) { curX = x + tx; curY = y + ty },
+      lineTo(x: number, y: number) {
+        const ny = y + ty
+        if (Math.abs(ny - curY) < 1e-6 && Math.abs((x + tx) - curX) > 1e-6) horizontalLines.push(ny)
+      },
+      stroke() {},
+      drawImage(_img: unknown, _x: number, y: number, _w: number, h: number) { drawnImages.push({ y: ty + y, h }) },
+    } as unknown as CanvasRenderingContext2D
+    const images = (doc.images ?? []).map(() => ({ width: 640, height: 480 } as unknown as CanvasImageSource))
+    renderSheet(sheet, ctx, metrics, undefined, { images })
+
+    // Interactive geometry (src/xlsx/view/source.ts).
+    const source = createObjectWorkbookSource(doc, 'default-row-height-30')
+    try {
+      const geometry = source.geometry(source.sheets[0]!.sheetId)
+      const interactiveRowY = geometry.rows.start(6)
+      const interactiveRowH = geometry.rows.size(6)
+
+      // Both renderers paint row 7 at y = 120, height = 20 (defaultRowPt = 30 is carried for CF icons only).
+      expect(geometry.defaultRowPt).toBe(30)
+      expect(pageRowY).toBe(120)
+      expect(pageRowH).toBe(20)
+      expect(interactiveRowY).toBe(pageRowY)
+      expect(interactiveRowH).toBe(pageRowH)
+      expect(horizontalLines).toContain(pageRowY + 0.5)
+      expect(horizontalLines).toContain(pageRowY + pageRowH + 0.5)
+
+      // The in-cell picture is placed and painted inside row 7 (1 px inset from each edge, vertically centred).
+      expect(picY).toBeGreaterThanOrEqual(pageRowY + 1 - 0.01)
+      expect(picY + picH).toBeLessThanOrEqual(pageRowY + pageRowH - 1 + 0.01)
+      expect(picY).toBeGreaterThanOrEqual(interactiveRowY + 1 - 0.01)
+      expect(picY + picH).toBeLessThanOrEqual(interactiveRowY + interactiveRowH - 1 + 0.01)
+      expect(picY + picH / 2).toBeCloseTo(pageRowY + pageRowH / 2, 2)
+      expect(picH).toBeGreaterThan(0)
+      expect(picH).toBeLessThanOrEqual(pageRowH - 2 + 0.01)
+
+      expect(drawnImages).toHaveLength(1)
+      expect(drawnImages[0]!.y).toBeCloseTo(picY, 4)
+      expect(drawnImages[0]!.h).toBeCloseTo(picH, 4)
+    } finally {
+      await source.release()
+    }
   })
 })
 
