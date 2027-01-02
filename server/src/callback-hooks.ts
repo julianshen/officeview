@@ -26,6 +26,7 @@
  * throws, and neither ever falls back to another policy or another document.
  */
 import type { AuthDecision, AuthRequest, Authorize, ResolveDocument } from './hooks'
+import { log as serverLog } from './log'
 
 export interface CallbackOptions {
   url: string
@@ -39,7 +40,7 @@ export interface CallbackOptions {
   timeoutMs?: number
   /** The document fetch's deadline, default 30 s. */
   docTimeoutMs?: number
-  /** One line per refusal, with no token, secret or document URL in it. Default `console.warn`. */
+  /** One line per refusal, with no token, secret or document URL in it. Default: the server log, as a warning. */
   log?: (line: string) => void
 }
 
@@ -166,7 +167,7 @@ async function readCapped(res: Response, limit: number): Promise<Uint8Array | un
 }
 
 export function callbackHooks(o: CallbackOptions): { authorize: Authorize; resolveDocument: ResolveDocument } {
-  const doFetch = o.fetch ?? fetch, log = o.log ?? ((line: string) => console.warn(line))
+  const doFetch = o.fetch ?? fetch, log = o.log ?? ((line: string) => serverLog('warn', 'auth', line.replace(/^\[auth\] /, '')))
   const timeoutMs = o.timeoutMs ?? 5000, docTimeoutMs = o.docTimeoutMs ?? 30_000
   // Where each decision's document is: the two hooks are called with the same decision object.
   const files = new WeakMap<AuthDecision, DocumentRef>()

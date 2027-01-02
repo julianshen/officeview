@@ -45,12 +45,20 @@ export class StreamSessionError extends Error {
   readonly requested?: number
   /** Stage 4c (P13): a `view-refused` refusal's local engine refusal, rebuilt with local message strings. */
   readonly refusal?: OperationRefusal
-  constructor(readonly code: StreamErrorCode, message: string = code, nums: { limit?: number; requested?: number; refusal?: OperationRefusal } = {}) {
+  /** The session ended because the server no longer holds it (it is restarting, or it refused the resume of a
+   * session it had served), not because of anything about the viewer or the document: opening the same source
+   * again may well succeed. `useOfficeFile` does that once by itself. */
+  readonly reopen?: true
+  constructor(readonly code: StreamErrorCode, message: string = code, nums: { limit?: number; requested?: number; refusal?: OperationRefusal; reopen?: boolean } = {}) {
     super(message)
+    if (nums.reopen) this.reopen = true
     if (nums.limit !== undefined) this.limit = nums.limit
     if (nums.requested !== undefined) this.requested = nums.requested
     if (nums.refusal !== undefined) this.refusal = nums.refusal
   }
 }
+
+/** RFC 6455 "service restart": what the server closes open sessions with when it shuts down (its drain). */
+export const SERVICE_RESTART = 1012
 
 export const closeName = (code: number): CloseCodeName | undefined => (CLOSE_NAMES as Record<number, CloseCodeName>)[code]

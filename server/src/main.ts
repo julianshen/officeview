@@ -12,6 +12,7 @@ import { callbackHooks } from './callback-hooks'
 import { loadConfig } from './config'
 import { demoHooks } from './demo-hooks'
 import { deriveKeys } from './keys'
+import { errorText, log, setLogFormat } from './log'
 import { loadHooksModule } from './module-hooks'
 import { startOpsServer, type OpsSnapshot } from './ops'
 import { createMediaServices, MEDIA_ENABLED_DEFAULT } from './media/services'
@@ -21,7 +22,8 @@ import { createStreamServer } from './ws'
 
 export async function startServer(argv: readonly string[], env: Record<string, string | undefined> = process.env) {
   const config = loadConfig(env, argv)
-  if (config.ephemeral) console.warn('EPHEMERAL KEY — sessions die with this process')
+  setLogFormat(config.logFormat)
+  if (config.ephemeral) log('warn', 'stream', 'EPHEMERAL KEY — sessions die with this process')
   const origins = config.originAllowlist.length ? config.originAllowlist : config.demo ? ['http://localhost:5173'] : []
   if (!origins.length) throw new Error('no allowed origin: pass --origin or OV_STREAM_ORIGINS')
   // The host's hooks, before anything is opened: a module that cannot be loaded stops the start.
@@ -31,7 +33,7 @@ export async function startServer(argv: readonly string[], env: Record<string, s
   // §9.3 retention: expire at startup, then hourly.
   const expire = () => audit.expire(Math.floor(Date.now() / 1000))
   expire()
-  const expiry = setInterval(() => { try { expire() } catch (e) { console.error('[audit] expiry failed', e) } }, 3600_000); expiry.unref()
+  const expiry = setInterval(() => { try { expire() } catch (e) { log('error', 'audit', 'expiry failed', { error: errorText(e) }) } }, 3600_000); expiry.unref()
   // Piece 5: the ffmpeg startup probe and the process's one media temp dir, admission class and encode cache. Fails
   // closed (no `info`: media unavailable). Off (D18's off path) it probes nothing and touches no disk, and the pool
   // gets no media config, so its workers never probe.
@@ -90,17 +92,23 @@ export async function startServer(argv: readonly string[], env: Record<string, s
 }
 
 if (import.meta.main) {
-  const s = await startServer(process.argv.slice(2))
-  console.log(`[stream] ws://localhost:${s.server.port}/stream?doc=<file> · origins ${s.origins.join(', ')}`)
-  if (s.ops) console.log(`[ops] http://localhost:${s.ops.port}/healthz /readyz /metrics`)
+  // A start that fails says so in the log's own format: a collector reading JSON lines gets one, not a stack trace.
+  const s = await startServer(process.argv.slice(2)).catch((e: unknown) => {
+    if (process.env.OV_LOG_FORMAT !== 'json') throw e
+    setLogFormat('json')
+    log('error', 'stream', 'failed to start', { error: errorText(e) })
+    process.exit(1)
+  })
+  log('info', 'stream', `ws://localhost:${s.server.port}/stream?doc=<file> · origins ${s.origins.join(', ')}`, { port: s.server.port })
+  if (s.ops) log('info', 'ops', `http://localhost:${s.ops.port}/healthz /readyz /metrics`, { port: s.ops.port })
   // A platform stops the process with SIGTERM (Ctrl-C sends SIGINT): drain, then stop. A second signal stops now.
   let signalled = false
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.on(signal, () => {
       if (signalled) process.exit(1)
       signalled = true
-      console.log(`[stream] ${signal}: draining`)
-      s.shutdown().then(() => process.exit(0), (e) => { console.error('[stream] shutdown failed', e); process.exit(1) })
+      log('info', 'stream', `${signal}: draining`, { signal })
+      s.shutdown().then(() => process.exit(0), (e) => { log('error', 'stream', 'shutdown failed', { error: errorText(e) }); process.exit(1) })
     })
   }
 }

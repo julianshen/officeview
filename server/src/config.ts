@@ -2,6 +2,7 @@
 import { loadKeyring, type Keyring } from './keyring'
 import { REGION_TAGS, resolveRegion } from '../../src/xlsx/region'
 import { isAbsolute } from 'node:path'
+import type { LogFormat } from './log'
 import { parseCidrs, type Cidr } from './client-ip'
 
 export class ConfigError extends Error {
@@ -68,6 +69,8 @@ export interface ServerConfig {
   /** `OV_IMAGE` (at most 200 printable characters): the container image reference or digest the deployment runs,
    * recorded beside the version in each audit row. */
   image?: string
+  /** `OV_LOG_FORMAT`: `text` (default) or `json`, one object per line (`log.ts`). */
+  logFormat: LogFormat
 }
 
 export type HooksConfig =
@@ -197,7 +200,9 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   const metricsPort = intSetting(env, 'OV_METRICS_PORT', 1, 65535)
   if (metricsPort !== undefined && metricsPort === port) throw new ConfigError('bad-arg', 'OV_METRICS_PORT must differ from the stream port')
   const drainSeconds = intSetting(env, 'OV_DRAIN_SECONDS', 0, 3600) ?? 30
+  const logFormat = env.OV_LOG_FORMAT ?? 'text'
+  if (logFormat !== 'text' && logFormat !== 'json') throw new ConfigError('bad-arg', 'OV_LOG_FORMAT must be text or json')
   const image = env.OV_IMAGE || undefined
   if (image !== undefined && !/^[\x21-\x7e]{1,200}$/.test(image)) throw new ConfigError('bad-arg', 'OV_IMAGE must be at most 200 printable characters without spaces')
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', python, ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits, ...(metricsPort !== undefined ? { metricsPort } : {}), drainSeconds, ...(image !== undefined ? { image } : {}) }
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', python, ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits, ...(metricsPort !== undefined ? { metricsPort } : {}), drainSeconds, ...(image !== undefined ? { image } : {}), logFormat }
 }

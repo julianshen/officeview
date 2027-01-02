@@ -305,6 +305,68 @@ describe('StreamSession (scripted socket)', () => {
       s.close()
     }
   })
+  it('a server restart (1012) and a refused resume end the session as one that can be opened again; other ends do not', async () => {
+    const manifest = { ...exampleManifest(), recorder: { ...exampleManifest().recorder, requiredFaces: [] }, session: { ...exampleManifest().session, token: tokenFor('j1') } }
+    const start = async () => {
+      const first = new FakeSocket(), second = new FakeSocket()
+      let calls = 0
+      const p = StreamSession.open({ kind: 'stream', url: 'wss://x' }, { client: () => (calls++ === 0 ? first : second) as never })
+      first.open(); await settle()
+      first.frame(1, first.sent[0]!.reqId, encodeManifest(manifest))
+      return { s: await p, first, second, calls: () => calls }
+    }
+    const closeWith = (sock: FakeSocket, code: number) => sock.dispatchEvent(Object.assign(new Event('close'), { code, reason: '' }))
+
+    // The drain: no resume is tried against a server that said it is going away.
+    const a = await start()
+    closeWith(a.first, 1012)
+    const restart = await a.s.ended
+    expect(restart).toMatchObject({ code: 'connect-failed', reopen: true })
+    await settle(400)
+    expect(a.calls()).toBe(1)
+
+    // A drop, then the server refuses the resume: it no longer holds the session.
+    const b = await start()
+    closeWith(b.first, 1006)
+    await settle(400)
+    b.second.open(); await settle()
+    closeWith(b.second, 4003)
+    expect(await b.s.ended).toMatchObject({ code: 'auth-failed', reopen: true })
+
+    // Refused while open (the host revoked the viewer, say) is final.
+    const c = await start()
+    closeWith(c.first, 4003)
+    const refused = await c.s.ended
+    expect(refused?.code).toBe('auth-failed')
+    expect(refused?.reopen).toBeUndefined()
+    const d = await start()
+    closeWith(d.first, 4005)
+    expect((await d.s.ended)?.reopen).toBeUndefined()
+  })
+  it('a server restart (1012) while the open is still resolving fonts rejects the open as one to try again, not as an abort', async () => {
+    const manifest = { ...exampleManifest(), session: { ...exampleManifest().session, token: tokenFor('j1') } }
+    expect(manifest.recorder.requiredFaces.length).toBeGreaterThan(0)
+    const sock = new FakeSocket()
+    let faces!: (missing: string[]) => void
+    const p = StreamSession.open({ kind: 'stream', url: 'wss://x' }, { client: () => sock as never, faces: () => new Promise((r) => { faces = r }) })
+    sock.open(); await settle()
+    sock.frame(1, sock.sent[0]!.reqId, encodeManifest(manifest))
+    await settle()
+    sock.dispatchEvent(Object.assign(new Event('close'), { code: 1012, reason: '' }))
+    faces([])
+    await expect(p).rejects.toMatchObject({ code: 'connect-failed', reopen: true })
+  })
+  it('a session that ends takes its listener off the host signal', async () => {
+    const manifest = { ...exampleManifest(), recorder: { ...exampleManifest().recorder, requiredFaces: [] }, session: { ...exampleManifest().session, token: tokenFor('j1') } }
+    const sock = new FakeSocket(), controller = new AbortController()
+    const removed = vi.spyOn(controller.signal, 'removeEventListener')
+    const p = StreamSession.open({ kind: 'stream', url: 'wss://x' }, { client: () => sock as never, signal: controller.signal })
+    sock.open(); await settle()
+    sock.frame(1, sock.sent[0]!.reqId, encodeManifest(manifest))
+    const s = await p
+    s.close(); await settle()
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
   it('review 7: a resume whose transport factory throws keeps retrying, then fails', async () => {
     const sock = new FakeSocket()
     let calls = 0
@@ -318,7 +380,8 @@ describe('StreamSession (scripted socket)', () => {
     await settle(2200)
     expect(calls).toBe(4)
     expect(closedWith?.code).toBe('connect-failed')
-    expect(await s.ended).toMatchObject({ code: 'connect-failed' })
+    // The server could not be reached to resume: a new session may open once it can be.
+    expect(await s.ended).toMatchObject({ code: 'connect-failed', reopen: true })
   })
 })
 

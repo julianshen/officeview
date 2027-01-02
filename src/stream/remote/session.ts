@@ -29,7 +29,7 @@ import type { AllocationOwner, Lease } from '../../slideshow/types'
 import type { StreamSource } from '../source'
 import { decodeUnit } from '../unit'
 import { decodeSheetOrder, LAYOUT_PART_BYTES, ORDER_LIMITS, type SheetOrder, type StreamSheetLayout } from '../sheet-wire'
-import { closeName, StreamSessionError, type StreamErrorCode } from './errors'
+import { closeName, SERVICE_RESTART, StreamSessionError, type StreamErrorCode } from './errors'
 import { PRINT_JOB_MAX_BLOB_BYTES, PRINT_JOB_MAX_DECODED, PRINT_REFUSALS, printDecodedBound, printPage, printStart, type PrintedPage, type PrintRefusalCode } from './print-wire'
 import { Admission, ASSET_ALLOWANCE, SESSION_TRANSIENT_BYTES, unitCost } from './reservation'
 import { MediaSendLog } from './media-pacing'
@@ -451,13 +451,19 @@ export class StreamSession {
   static async open(source: StreamSource, o: SessionOptions = {}): Promise<StreamSession> {
     const s = new StreamSession(source, o)
     if (o.signal?.aborted) throw abortError()
-    o.signal?.addEventListener('abort', () => s.close(), { once: true })
+    // Taken off again when the session ends: a host that opens session after session on one signal (a reopen)
+    // would otherwise keep every ended one alive through it.
+    const onAbort = () => s.close()
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    void s.ended.then(() => o.signal?.removeEventListener('abort', onAbort))
     const manifest = await s.connect(source.token !== undefined ? { token: source.token } : {})
     s.manifest = manifest
     s.token = manifest.session.token
     for (const n of manifest.notices) o.onNotice?.({ code: n })
     s.missingFaces = await s.resolveFaces(manifest)
-    if (s.state === 'closed') throw abortError()
+    // Ended while the fonts were resolving: the session's own failure (a restarting server, say) is the answer,
+    // and a caller that closed it gets the abort.
+    if (s.state === 'closed') throw s.failure ?? abortError()
     s.ready()
     s.setState('open')
     return s
@@ -1747,7 +1753,11 @@ export class StreamSession {
     const hs = this.handshake
     const name = closeName(code)
     if (this.state === 'closed') return
-    if (name && name !== 'oversized-frame') return this.end(new StreamSessionError(name))
+    // A resume the server refuses: it no longer knows the session (another instance took over, or it restarted
+    // without a drain). The viewer and the document are what they were, so a new session may open.
+    if (name && name !== 'oversized-frame') return this.end(new StreamSessionError(name, name, { reopen: name === 'auth-failed' && this.state === 'resuming' }))
+    // The server is shutting down and says so. Its sessions go with it: nothing to resume, a new session to open.
+    if (code === SERVICE_RESTART && this.manifest) return this.end(new StreamSessionError('connect-failed', 'the server is restarting', { reopen: true }))
     const abnormal = code === 1001 || code === 1006 || code === 1000 || code === 1005
     // Before the first MANIFEST there is nothing to resume.
     if (!this.manifest) { hs?.reject(new StreamSessionError('connect-failed')); this.handshake = undefined; return this.end(new StreamSessionError('connect-failed')) }
@@ -1777,7 +1787,9 @@ export class StreamSession {
 
   /** Next bounded resume attempt, or the terminal failure once they are spent. */
   private scheduleResume() {
-    if (this.resumeAttempt >= RESUME_BACKOFF_MS.length) return this.end(new StreamSessionError('connect-failed'))
+    // The server cannot be reached to resume (it stopped without a drain and is not back yet, or the network is
+    // down): the session is gone from here, and a new one may open once it can be reached.
+    if (this.resumeAttempt >= RESUME_BACKOFF_MS.length) return this.end(new StreamSessionError('connect-failed', 'connect-failed', { reopen: true }))
     const delay = RESUME_BACKOFF_MS[this.resumeAttempt++]!
     setTimeout(() => { if (this.state === 'resuming') void this.resume() }, delay)
   }
