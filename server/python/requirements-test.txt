@@ -1,0 +1,7 @@
+# The libraries the Python-side tests run against. These pins are for the tests only: the runner image's own
+# lock file (conda-forge, with hashes) comes with the runner service.
+numpy==2.5.3
+pandas==3.0.5
+matplotlib==3.11.2
+seaborn==0.13.2
+statsmodels==0.15.0
