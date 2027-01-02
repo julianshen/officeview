@@ -17,7 +17,7 @@ import { controls } from '../../i18n/en/controls'
 import { useText } from '../../i18n/react'
 import { Icon } from '../Icon'
 import { insetFocusRing } from '../ui/kit'
-import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, MENU_HEIGHT, PRESS_SLOP_PX, edgeScroll, loupePlace, loupeZoom, menuPlace } from '../paged/touchSelect'
+import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, MENU_HEIGHT, PRESS_SLOP_PX, edgeScroll, loupePlace, loupeZoom, menuPlace } from '../touchGeometry'
 import type { RemoteTouch } from './RemoteText'
 import { extendFromSeed, fixedPoint, seed, selectionEnds, type End } from './remoteTouch'
 
@@ -171,7 +171,7 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
   }, [scroller])
 
   // ---- handles ----
-  const ends = selectionEnds(touch.rects)
+  const ends = selectionEnds(touch.rects, touch.range())
   const shown = touchMode && !!ends
   // A selection cleared under the finger ends the drag.
   const none = !touch.rects.length && !touch.selected()
@@ -207,7 +207,7 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
   })
 
   const handleDown = (pressed: Side) => (e: ReactPointerEvent<HTMLDivElement>) => {
-    const live = selectionEnds(now.current.touch.rects)
+    const live = selectionEnds(now.current.touch.rects, now.current.touch.range())
     if (!live || e.pointerType !== 'touch') return
     e.preventDefault()
     e.stopPropagation()

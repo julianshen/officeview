@@ -194,7 +194,14 @@ function RemoteUnitsView({
     let sharp: number[] = []
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     const buckets = () => doc.manifest.recorder.scalesBuckets
+    // One paint of a unit at a time: an earlier, coarser answer must not land on its canvas after a sharper one.
+    const busy = new Map<number, Promise<void>>()
     const paint = (i: number): Promise<void> => {
+      const next = (busy.get(i) ?? Promise.resolve()).then(() => (ac.signal.aborted ? undefined : paintNow(i)))
+      busy.set(i, next)
+      return next
+    }
+    const paintNow = (i: number): Promise<void> => {
       const c = canvases.current[i], u = units[i]
       if (!c || !u) return Promise.resolve()
       const base = bucketFor(1, dpr, buckets())

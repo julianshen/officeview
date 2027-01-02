@@ -87,6 +87,8 @@ export interface RemoteTouch {
   /** The server's rects for the selection, per unit, in document order. */
   rects: ReadonlyArray<RemoteSearchHit>
   selected(): boolean
+  /** The range last asked for (the rects may still be an earlier answer's). */
+  range(): RemoteRange | undefined
   select(range: RemoteRange): void
   clear(): void
   /** Copies the selection; resolves true once the text is on the clipboard. */
@@ -498,7 +500,7 @@ export function useRemoteText(doc: RemoteOfficeDoc, root: RefObject<HTMLElement 
   const at = (u: number) => { let b = byUnit.get(u); if (!b) byUnit.set(u, b = { hits: [], active: [], sel: [] }); return b }
   hits.forEach((h, k) => { const b = at(h.unit); for (const r of h.rects) { b.hits.push(r); if (k === current) b.active.push(r) } })
   for (const s of sel) at(s.unit).sel.push(...s.rects)
-  const touch: RemoteTouch | undefined = can.copy ? { rects: sel, selected: () => !!range.current, select, clear: clearSelection, copy, pointIn, unitAt } : undefined
+  const touch: RemoteTouch | undefined = can.copy ? { rects: sel, selected: () => !!range.current, range: () => range.current ?? undefined, select, clear: clearSelection, copy, pointIn, unitAt } : undefined
   return { bar, find, message: message?.(t), onKeyDown, onPointerDown, touch, boxes: (i) => byUnit.get(i) ?? NO_BOXES, a11yVisible, layer }
 }
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import RemoteDocView from '../../src/components/remote/RemoteDocView'
-import { LONG_PRESS_MS } from '../../src/components/paged/touchSelect'
+import { LONG_PRESS_MS } from '../../src/components/touchGeometry'
 import { SEED_HALF_PX, before, extendFromSeed, fixedPoint, seed, selectionEnds } from '../../src/components/remote/remoteTouch'
 import { MAX_REMOTE_ZOOM, SETTLE_MS, clampRemoteZoom, sharpBucket } from '../../src/components/remote/RemoteZoom'
 import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../src/stream/remote/remote-doc'
@@ -41,6 +41,35 @@ describe('touch selection geometry', () => {
     expect(ends.end).toEqual({ unit: 1, x: 30, top: 12, bottom: 22 })
     expect(fixedPoint(ends, 'start')).toEqual({ unit: 1, x: 29.5, y: 17 })
     expect(fixedPoint(ends, 'end')).toEqual({ unit: 0, x: 40.5, y: 85 })
+  })
+})
+
+describe('touch selection ends in right-to-left text', () => {
+  // Two lines of right-to-left text: the selection starts at the right of the first line and ends at the left of the second.
+  const rects = [{ unit: 0, rects: [rect(20, 10, 130, 10), rect(90, 30, 90, 10)] }]
+  const range = { anchor: { unit: 0, x: 150, y: 15 }, focus: { unit: 0, x: 90, y: 35 } }
+  it('each handle stands on the rect edge nearest the point the selection was asked for', () => {
+    const ends = selectionEnds(rects, range)!
+    expect(ends.start).toMatchObject({ unit: 0, x: 150, top: 10, bottom: 20 })
+    expect(ends.end).toMatchObject({ unit: 0, x: 90, top: 30, bottom: 40 })
+  })
+  it('a dragged handle leaves the other end at its own point, not at a rect corner', () => {
+    const ends = selectionEnds(rects, range)!
+    expect(fixedPoint(ends, 'start')).toEqual(range.focus)
+    expect(fixedPoint(ends, 'end')).toEqual(range.anchor)
+  })
+  it('a span inside one rect gets a handle on each of its edges, in either order of its points', () => {
+    const one = [{ unit: 0, rects: [rect(40, 10, 8, 10)] }]
+    const ends = selectionEnds(one, { anchor: { unit: 0, x: 41, y: 15 }, focus: { unit: 0, x: 42, y: 15 } })!
+    expect([ends.start.x, ends.end.x]).toEqual([40, 48])
+    const back = selectionEnds(one, { anchor: { unit: 0, x: 42, y: 15 }, focus: { unit: 0, x: 41, y: 15 } })!
+    expect([back.start.x, back.end.x]).toEqual([40, 48])
+  })
+  it('everything selected has no points: the first rect’s left and the last rect’s right', () => {
+    const ends = selectionEnds(rects, { all: true })!
+    expect(ends.start.x).toBe(20)
+    expect(ends.end.x).toBe(180)
+    expect(ends.start.point).toBeUndefined()
   })
 })
 
@@ -180,7 +209,8 @@ describe('streamed view: selecting by touch', () => {
     fireEvent.pointerUp(end, touch(2, 164, 32))
     await waitFor(() => {
       const r = lastRange(doc) as { anchor: { x: number; y: number }; focus: { x: number; y: number } }
-      expect(r.anchor).toEqual({ unit: 0, x: 36.5, y: 20 })
+      // The start keeps the point it was asked for.
+      expect(r.anchor).toEqual({ unit: 0, x: 36, y: 20 })
       expect(r.focus.x).toBe(164)
       expect(r.focus.y).toBe(20)
     })
@@ -243,6 +273,33 @@ const fingers = (el: HTMLElement, type: 'touchStart' | 'touchMove' | 'touchEnd',
 const frame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
 
 describe('streamed view: zoom', () => {
+  it('a sharper paint waits for the unit’s paint in flight, so the coarser answer cannot land last', async () => {
+    const { scroller, doc, container } = mount()
+    const order: string[] = []
+    let release = () => {}
+    doc.paint.mockImplementation(async (...a: unknown[]) => {
+      order.push(`start ${a[0]}@${a[1]}`)
+      if (a[0] === 0 && a[1] === 1) await new Promise<void>((r) => { release = r })
+      order.push(`end ${a[0]}@${a[1]}`)
+    })
+    // A second document view, so the opening paint of unit 0 is the held one.
+    cleanup()
+    const again = mount()
+    again.doc.paint.mockImplementation(doc.paint.getMockImplementation()!)
+    await waitFor(() => expect(order).toContain('start 0@1'))
+    fingers(again.scroller, 'touchStart', [[40, 50], [140, 50]])
+    fingers(again.scroller, 'touchMove', [[0, 50], [300, 50]])
+    await frame()
+    layOut(again.container)
+    fingers(again.scroller, 'touchEnd', [])
+    await act(() => new Promise<void>((r) => setTimeout(r, SETTLE_MS + 60)))
+    expect(order).not.toContain('start 0@4')
+    await act(async () => { release() })
+    await waitFor(() => expect(order).toContain('end 0@4'))
+    expect(order.indexOf('end 0@1')).toBeLessThan(order.indexOf('start 0@4'))
+    void scroller; void container
+  })
+
   it('two fingers spreading make the units larger, up to the most; pinching back returns to the opening size', async () => {
     const { scroller, wrap, container } = mount()
     const canvas = container.querySelector('canvas[data-unit="0"]') as HTMLCanvasElement
