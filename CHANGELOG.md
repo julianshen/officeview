@@ -21,7 +21,8 @@ in git history.
   hold scrolls as before. A tap outside the viewer clears the selection too.
 - **Find with an on-screen keyboard.** While the keyboard is up, a match that would land under it is brought into
   the part of the page still in view, and the Find field is scrolled back into sight if the keyboard or the page
-  hides it. Where the browser has no `visualViewport`, nothing changes.
+  hides it. The pages get as much extra room to scroll as the keyboard covers, so a match on the last lines of a
+  document, or on a short single page, comes up above the keys too (not while the page is zoomed in). Where the browser has no `visualViewport`, nothing changes.
 - **Selecting text by touch in a streamed document.** Where the server allows copying, press and hold to start a
   selection under the finger and drag to extend it; the finished selection has the two handles, the loupe and a menu
   with Copy and Select all. The server holds the text, so a hold starts from the few letters under the finger, not a
