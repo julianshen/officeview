@@ -1,0 +1,152 @@
+/**
+ * Runs a workbook's Python cells (sandbox design, "Run protocol"): one
+ * connection to the runner service, one sandbox, and the plan's steps in
+ * order. This file decides what each script may read, and collects what
+ * comes back. It changes nothing in the workbook: the caller places the
+ * results.
+ *
+ * Every value a script reads through `xl()` is read here, from the parsed
+ * workbook the viewer is allowed to see, before the step is sent. The sandbox
+ * never asks for anything, so a script cannot reach a cell the plan did not
+ * name, and a sheet the content policy removed is simply not there.
+ *
+ * A result replaces what a later step reads from the same cells, as it would
+ * in Excel, where each Python cell sees the results above it.
+ */
+import type { XlsxCell, XlsxDocument, XlsxSheet } from '../../../src/xlsx/types'
+import { parseRef } from '../../../src/xlsx/parse'
+import type { PythonPlan, PythonPlanInput } from '../../../src/xlsx/pythonPlan'
+import type { RunnerConnection, RunnerRefusal } from './client'
+import { CELL_ERRORS, type CellError, type Grid, type Scalar, type StepArg, type StepResult } from './protocol'
+import { PythonRun, RUN_LIMITS, type RunEnd, type RunLimits } from './run'
+import type { Probe } from './runner'
+
+/** What one run may send into its sandbox, over all of its steps. */
+export interface InputLimits { cells: number; bytes: number }
+export const INPUT_LIMITS: InputLimits = { cells: 2_000_000, bytes: 10 * 1024 * 1024 }
+
+export type StepOutcome =
+  /** The sandbox answered, with a value or with the script's own error. */
+  | { kind: 'result'; result: StepResult; ms: number }
+  /** The run ended at this step or before it reached it: the cell keeps what the file saved. */
+  | { kind: 'not-run' }
+
+export interface PythonRunReport {
+  /** What ran the code. Absent when no sandbox was reached. */
+  probe?: Probe
+  /** One entry per step of the plan, in order. */
+  steps: StepOutcome[]
+  /** Why the run stopped early, when it did. */
+  ended?: { why: RunEnd | RunnerRefusal; detail: string }
+  ms: number
+}
+
+type SheetIndex = Map<number, XlsxCell>
+const at = (row: number, col: number) => row * 16_384 + col
+
+function scalarOf(cell: XlsxCell | undefined): Scalar {
+  if (!cell || cell.value === null || cell.value === undefined) return null
+  if (cell.valueIsError === true) {
+    const text = String(cell.value)
+    return { error: (CELL_ERRORS as readonly string[]).includes(text) ? text as CellError : '#VALUE!' }
+  }
+  if (typeof cell.value === 'number') return Number.isFinite(cell.value) ? cell.value : { error: '#NUM!' }
+  return cell.value
+}
+
+/** A rough size of a value on the wire, enough to hold a run to its input budget. */
+function weight(value: Scalar): number {
+  if (value === null) return 5
+  if (typeof value === 'string') return value.length * 3 + 2
+  if (typeof value === 'object') return 24
+  return 20
+}
+
+export async function runPythonPlan(
+  doc: Pick<XlsxDocument, 'sheets'> & { date1904?: boolean },
+  plan: PythonPlan,
+  connect: () => Promise<RunnerConnection>,
+  options: { limits?: RunLimits; input?: InputLimits; clock?: { now(): number } } = {},
+): Promise<PythonRunReport> {
+  const clock = options.clock ?? Date, started = clock.now()
+  const input = options.input ?? INPUT_LIMITS
+  const steps: StepOutcome[] = plan.steps.map(() => ({ kind: 'not-run' }))
+  const report = (extra: Partial<PythonRunReport>): PythonRunReport => ({ steps, ms: clock.now() - started, ...extra })
+  if (!plan.run || plan.steps.length === 0) return report({})
+
+  const link = await connect()
+  if ('refused' in link) return report({ ended: { why: link.refused, detail: 'the runner service did not start a sandbox' } })
+
+  const sheets = new Map<string, XlsxSheet>(doc.sheets.map(sheet => [sheet.name.toLowerCase(), sheet]))
+  const indexes = new Map<XlsxSheet, SheetIndex>()
+  const indexOf = (sheet: XlsxSheet): SheetIndex => {
+    let index = indexes.get(sheet)
+    if (!index) {
+      index = new Map()
+      for (const row of sheet.rows) for (const cell of row.cells) if (!index.has(at(cell.row, cell.col))) index.set(at(cell.row, cell.col), cell)
+      indexes.set(sheet, index)
+    }
+    return index
+  }
+  /** Fresh results, by sheet and cell: what a later step reads in place of the saved value. */
+  const fresh = new Map<XlsxSheet, Map<number, Scalar>>()
+  const place = (sheet: XlsxSheet, row: number, col: number, value: Scalar) => {
+    let cells = fresh.get(sheet)
+    if (!cells) fresh.set(sheet, cells = new Map())
+    cells.set(at(row, col), value)
+  }
+
+  let sentCells = 0, sentBytes = 0
+  const argOf = (given: PythonPlanInput): StepArg => {
+    if (given.kind === 'unavailable') return { unavailable: given.why }
+    // Tables, defined names and connections are not resolved yet: the script gets an error for that read.
+    if (given.kind === 'name') return { unavailable: 'unresolved-name' }
+    const sheet = sheets.get(given.sheet.toLowerCase())
+    if (!sheet) return { unavailable: 'missing-sheet' }
+    const rows = given.bottom - given.top + 1, cols = given.right - given.left + 1
+    if (rows * cols > input.cells - sentCells) return { unavailable: 'too-large' }
+    const index = indexOf(sheet), over = fresh.get(sheet)
+    const values: Scalar[][] = []
+    let bytes = 0
+    for (let r = given.top; r <= given.bottom; r++) {
+      const line: Scalar[] = []
+      for (let c = given.left; c <= given.right; c++) {
+        const value = over?.has(at(r, c)) ? over.get(at(r, c))! : scalarOf(index.get(at(r, c)))
+        bytes += weight(value)
+        line.push(value)
+      }
+      if (bytes > input.bytes - sentBytes) return { unavailable: 'too-large' }
+      values.push(line)
+    }
+    sentCells += rows * cols
+    sentBytes += bytes
+    return { rows, cols, values }
+  }
+
+  const run = await PythonRun.open(link.sandbox, { code: plan.initialization, date1904: doc.date1904 === true }, options.limits ?? RUN_LIMITS, clock)
+  try {
+    for (const step of plan.steps) {
+      if (run.ended) break
+      const args: Record<string, StepArg> = {}
+      step.inputs.forEach((given, i) => { args[String(i + 2)] = argOf(given) })
+      const outcome = await run.cell({ id: step.id, returns: step.returns, code: step.code, args })
+      if (!('result' in outcome)) break
+      steps[step.id] = { kind: 'result', result: outcome.result, ms: outcome.ms }
+
+      // What later steps read from this cell, and from the cells a grid spills into.
+      const sheet = sheets.get(step.sheet.toLowerCase())
+      if (!sheet || !step.replace) continue
+      const [row, col] = parseRef(step.ref), cell = { row, col }
+      const result = outcome.result
+      if (result.type === 'scalar') place(sheet, cell.row, cell.col, result.value)
+      else if (result.type === 'grid') result.values.forEach((line, r) => line.forEach((value, c) => place(sheet, cell.row + r, cell.col + c, value)))
+      else if (result.type === 'error') place(sheet, cell.row, cell.col, { error: result.error })
+      // A picture or an object has no value another script can read through a reference.
+      else place(sheet, cell.row, cell.col, { error: '#VALUE!' })
+    }
+  } finally { run.close() }
+  const ended = run.ended && run.ended.detail !== 'the run was closed' ? { why: run.ended.ended, detail: run.ended.detail } : undefined
+  return report({ probe: link.probe, ...(ended ? { ended } : {}) })
+}
+
+export type { Grid }

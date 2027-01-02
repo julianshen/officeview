@@ -30,6 +30,15 @@ describe('config', () => {
     expect(loadConfig({ OV_STRICT_MARKS: '1' }, ['--demo']).animation).toEqual({ strictMarks: true })
     try { loadConfig({ OV_STRICT_MARKS: 'yes' }, ['--demo']); throw new Error('no throw') } catch (e) { expect((e as ConfigError).code).toBe('bad-arg') }
   })
+  it('Python cells: off by default; a mode needs a runner socket, and no other way to run is accepted', () => {
+    expect(loadConfig({}, ['--demo']).python).toEqual({ mode: 'off' })
+    expect(loadConfig({ OV_PYTHON_RUNNER: '/run/ovpy/runner.sock' }, ['--demo']).python).toEqual({ mode: 'off', runner: '/run/ovpy/runner.sock' })
+    expect(loadConfig({ OV_PYTHON: 'missing', OV_PYTHON_RUNNER: '/run/ovpy/runner.sock' }, ['--demo']).python).toEqual({ mode: 'missing', runner: '/run/ovpy/runner.sock' })
+    expect(loadConfig({ OV_PYTHON: 'always', OV_PYTHON_RUNNER: '/run/ovpy/runner.sock' }, ['--demo']).python.mode).toBe('always')
+    for (const env of [{ OV_PYTHON: 'on' }, { OV_PYTHON: 'missing' }, { OV_PYTHON: 'always', OV_PYTHON_RUNNER: '' }, { OV_PYTHON: 'always', OV_PYTHON_RUNNER: 'runner.sock' }, { OV_PYTHON: 'always', OV_PYTHON_RUNNER: 'https://runner.internal' }, { OV_PYTHON_RUNNER: 'http://runner' }])
+      try { loadConfig(env, ['--demo']); throw new Error('no throw') } catch (e) { expect((e as ConfigError).code).toBe('bad-arg') }
+  })
+
   it('media: OV_MEDIA on by default, off accepted, another value refuses; OV_FFMPEG/OV_FFPROBE pass through', () => {
     expect(loadConfig({}, ['--demo']).media).toEqual({ OV_MEDIA: 'on' })
     expect(loadConfig({ OV_MEDIA: 'off', OV_FFMPEG: '/opt/ff/ffmpeg', OV_FFPROBE: '/opt/ff/ffprobe' }, ['--demo']).media)

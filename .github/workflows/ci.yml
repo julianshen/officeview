@@ -277,6 +277,23 @@ jobs:
         working-directory: server/python
         run: python -W error -I -m unittest discover -s tests -v
 
+      - name: Set up bun (pinned, do not float)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      # A workbook run from end to end: the server's side, the runner service and this Python, with the pinned
+      # libraries. No isolation here (that is the escape job's part), so the tests use the development backend.
+      - name: Run a workbook through the runner service
+        working-directory: server
+        run: |
+          OV_TEST_PYTHON="$(command -v python)" bun test ./test/python-execute.test.ts 2>&1 | tee /tmp/execute.log
+          grep -Eq '^ *0 fail' /tmp/execute.log
+          if grep -Eq '^ *[1-9][0-9]* skip' /tmp/execute.log; then echo 'a test was skipped'; exit 1; fi
+
   # The escape tests: Python run inside a real Firecracker microVM, trying each way out. GitHub's Linux runners have
   # KVM; the runner user only needs to be let at the device. Every download is pinned, and the kernel by checksum.
   python-sandbox:
