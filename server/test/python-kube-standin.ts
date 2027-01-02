@@ -21,6 +21,7 @@ export interface StandIn {
   stop(): void
 }
 
+const ATTACH_PROTOCOL = 'v5.channel.k8s.io'
 const python = process.env.OV_TEST_PYTHON ?? 'python3'
 const script = join(import.meta.dir, '..', 'python', 'ovpy', 'runner.py')
 
@@ -74,7 +75,8 @@ export function standIn(token = 'test-token'): StandIn {
       if (one[2]) {
         if (pod.phase !== 'Running') return json(400, { code: 400 })
         const offered = (request.headers.get('sec-websocket-protocol') ?? '').split(',').map(p => p.trim())
-        if (!offered.includes('v5.channel.k8s.io')) return json(400, { code: 400 })
+        // A list of protocol names, compared whole: the name is not looked for inside a longer text.
+        if (!offered.some(name => name === ATTACH_PROTOCOL)) return json(400, { code: 400 })
         return srv.upgrade(request, { data: { pod: one[1] }, headers: { 'sec-websocket-protocol': c.protocol } }) ? undefined as never : json(400, { code: 400 })
       }
       if (request.method === 'DELETE') { remove(one[1]); return json(200, {}) }
