@@ -277,6 +277,14 @@ jobs:
         working-directory: server/python
         run: python -W error -I -m unittest discover -s tests -v
 
+      # Phase B needs a runner with KVM for the Firecracker sandbox and its escape tests. This step only reports
+      # whether this runner has it; it never fails the job.
+      - name: Report whether this runner has KVM
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm"
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "KVM is usable by $(id -un)"; else echo "KVM is not usable by $(id -un)"; fi
+          grep -c -E 'vmx|svm' /proc/cpuinfo || true
+
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each
   # shard runs roughly a third of the files. Pixel-golden suites stay excluded (see the note above).
