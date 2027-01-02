@@ -9,6 +9,7 @@ import { connectRunner, decodeGreeting } from '../src/python/client'
 import { runPythonPlan, runWorkbookPython } from '../src/python/execute'
 import { PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../../src/xlsx/python'
 import JSZip from 'jszip'
+import { applyPythonPatch, runPythonJob } from '../src/python/job'
 import { encodeFrame } from '../src/python/protocol'
 import { serve, sharedKernelBackend } from '../src/python/pyrunner'
 import type { Probe } from '../src/python/runner'
@@ -122,7 +123,8 @@ describe('running a workbook', () => {
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 /** A one-sheet workbook from its `<row>` markup and its scripts, read with its formulas evaluated. */
-async function workbook(rows: string, scripts: string[]) {
+const workbook = async (rows: string, scripts: string[]) => parseXlsx(await OfficePackage.load(await workbookBytes(rows, scripts)))
+async function workbookBytes(rows: string, scripts: string[]) {
   const zip = new JSZip()
   zip.file('[Content_Types].xml', `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/python.xml" ContentType="application/vnd.ms-excel.python+xml"/></Types>`)
   zip.file('_rels/.rels', `<?xml version="1.0"?><Relationships xmlns="${PKG_REL}"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
@@ -130,7 +132,7 @@ async function workbook(rows: string, scripts: string[]) {
   zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0"?><Relationships xmlns="${PKG_REL}"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="${PYTHON_RELATIONSHIP}" Target="python.xml"/></Relationships>`)
   zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0"?><worksheet xmlns="${MAIN}"><sheetData>${rows}</sheetData></worksheet>`)
   zip.file('xl/python.xml', `<?xml version="1.0"?><python xmlns="${PYTHON_NAMESPACE}"><pythonScripts>${scripts.map(code => `<pythonScript><code>${code.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pythonScript>`).join('')}</pythonScripts></python>`)
-  return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+  return zip.generateAsync({ type: 'uint8array' })
 }
 const shown = (doc: Awaited<ReturnType<typeof workbook>>) => Object.fromEntries(doc.sheets[0].rows.flatMap(row => row.cells.filter(cell => cell.value !== null).map(cell => [cell.ref, cell.valueIsError ? `error ${cell.value}` : cell.value])))
 
@@ -173,5 +175,55 @@ describe('a workbook with its results placed', () => {
     expect(asked).toBe(0)
     expect(report).toMatchObject({ replaced: 0 })
     expect(shown(doc)).toEqual({ A1: 5 })
+  })
+})
+
+describe('a run as a patch', () => {
+  const ROWS = `<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>7</v></c><c r="B1"><f>A1*2</f><v>14</v></c><c r="C1"><f>_xlfn._xlws.PY(1,0,B1)</f><v>11</v></c></row><row r="3"><c r="A3"><f>_xlfn._xlws.PY(2,0)</f><v>0</v></c></row>`
+  const SCRIPTS = ['3 + 4', 'secret_name = xl(%P2%) + 1\nsecret_name', '[["north", 1], ["south", 2]]']
+
+  withLibraries('the patch of a run, put on the workbook as first read, gives the sheet the run left', async () => {
+    const path = service(), bytes = await workbookBytes(ROWS, SCRIPTS)
+    const out = await runPythonJob(bytes, 'visible-only', 'always', path)
+    if ('refused' in out) throw new Error(out.refused)
+    expect(out.report).toMatchObject({ mode: 'always', cells: 3, ran: 3, replaced: 3, failed: 0, kept: 0, sandbox: { kind: 'shared-kernel', unsafe: true } })
+    // A1 is what the file saved (7); C1 was 11 and is 15; A3 was 0 and is a spill.
+    expect(out.report.differing).toBe(2)
+    expect(out.report.ended).toBeUndefined()
+    expect(out.patch.sheets).toEqual([0])
+    for (let again = 0; again < 2; again++) {
+      const doc = await parseXlsx(await OfficePackage.load(bytes))
+      applyPythonPatch(doc, out.patch)
+      expect(shown(doc)).toEqual({ A1: 7, B1: 14, C1: 15, A3: 'north', B3: 1, A4: 'south', B4: 2 })
+    }
+    // The report is what the audit entry is made from: no script text and no cell value is in it.
+    const text = JSON.stringify(out.report)
+    for (const leak of ['secret_name', 'north', 'south', 'xl(']) expect(text).not.toContain(leak)
+  })
+
+  withLibraries('a run whose results outgrow the patch ends there, and the cells after it keep their saved values', async () => {
+    const path = service(), bytes = await workbookBytes(ROWS, SCRIPTS)
+    const out = await runPythonJob(bytes, 'visible-only', 'always', path, { patchMaxBytes: 200 })
+    if ('refused' in out) throw new Error(out.refused)
+    expect(out.report.ended).toBe('results-too-large')
+    expect(out.report.replaced).toBe(2)
+    const doc = await parseXlsx(await OfficePackage.load(bytes))
+    applyPythonPatch(doc, out.patch)
+    expect(shown(doc)).toEqual({ A1: 7, B1: 14, C1: 15, A3: 0 })
+  })
+
+  test('bytes that are not a workbook, and a workbook with no Python, are refused before any sandbox is asked for', async () => {
+    let asked = 0
+    const never = async () => { asked++; return { refused: 'busy' as const } }
+    expect(await runPythonJob(new Uint8Array([1, 2, 3]), 'visible-only', 'always', never)).toEqual({ refused: 'not-a-workbook' })
+    const plain = await workbookBytes(`<row r="1"><c r="A1"><v>1</v></c></row>`, [])
+    expect(await runPythonJob(plain, 'visible-only', 'always', never)).toEqual({ refused: 'no-python' })
+    expect(asked).toBe(0)
+  })
+
+  test('a patch entry that names no Python cell changes nothing', async () => {
+    const doc = await workbook(`<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1+1</f><v>2</v></c></row>`, [])
+    applyPythonPatch(doc, { sheets: [0], entries: [{ sheet: 0, ref: 'A1', result: { type: 'scalar', value: 9 } }, { sheet: 3, ref: 'A1', result: { type: 'scalar', value: 9 } }, { sheet: 0, ref: 'Z9', result: { type: 'grid', rows: 1, cols: 2, values: [[1, 2]] } }] })
+    expect(shown(doc)).toEqual({ A1: 1, B1: 2 })
   })
 })

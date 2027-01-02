@@ -15,7 +15,7 @@
  */
 import type { XlsxCell, XlsxDocument, XlsxSheet } from '../../../src/xlsx/types'
 import { parseRef } from '../../../src/xlsx/parse'
-import { placePythonResult } from '../../../src/xlsx/pythonPlace'
+import { placePythonResult, type PythonPlacement } from '../../../src/xlsx/pythonPlace'
 import { pythonRunPlan, type PythonPlan, type PythonPlanInput, type PythonPlanRefusal, type PythonPlanStep, type PythonRunMode } from '../../../src/xlsx/pythonPlan'
 import type { RunnerConnection, RunnerRefusal } from './client'
 import { CELL_ERRORS, type CellError, type Scalar, type StepArg, type StepResult } from './protocol'
@@ -75,6 +75,8 @@ export async function runPythonPlan(
      * saved cells with the fresh results laid over them.
      */
     place?: (step: PythonPlanStep, result: StepResult) => readonly number[]
+    /** Handed a function that ends the run after the current step. */
+    stop?: (end: () => void) => void
   } = {},
 ): Promise<PythonRunReport> {
   const clock = options.clock ?? Date, started = clock.now()
@@ -133,9 +135,11 @@ export async function runPythonPlan(
   }
 
   const run = await PythonRun.open(link.sandbox, { code: plan.initialization, date1904: doc.date1904 === true }, options.limits ?? RUN_LIMITS, clock)
+  let stopped = false
+  options.stop?.(() => { stopped = true })
   try {
     for (const step of plan.steps) {
-      if (run.ended) break
+      if (run.ended || stopped) break
       const args: Record<string, StepArg> = {}
       step.inputs.forEach((given, i) => { args[String(i + 2)] = argOf(given) })
       const outcome = await run.cell({ id: step.id, returns: step.returns, code: step.code, args })
@@ -182,22 +186,37 @@ export async function runWorkbookPython(
   doc: XlsxDocument,
   mode: PythonRunMode,
   connect: () => Promise<RunnerConnection>,
-  options: { limits?: RunLimits; input?: InputLimits; clock?: { now(): number } } = {},
+  options: {
+    limits?: RunLimits; input?: InputLimits; clock?: { now(): number }
+    /** Asked before a result is placed. False: the result is not placed, and the run ends there. */
+    record?: (step: PythonPlanStep, result: PythonPlacement) => boolean
+    /** What the cell shows, as any text that differs when it differs: read before a result is placed, and handed to `placed`. */
+    shown?: (step: PythonPlanStep) => string
+    /** Told after a result is placed, with the sheets whose cells the recalculation changed. */
+    placed?: (step: PythonPlanStep, before: string, sheets: readonly number[]) => void
+  } = {},
 ): Promise<WorkbookPythonReport | { refused: PythonPlanRefusal }> {
   const planned = pythonRunPlan(doc, mode)
   if ('refused' in planned) return planned
   const sheetIndex = new Map(doc.sheets.map((sheet, i) => [sheet.name.toLowerCase(), i]))
   let replaced = 0, failed = 0, kept = 0
+  let stop: (() => void) | undefined, full = false
   const report = await runPythonPlan({ sheets: doc.sheets, date1904: doc.semantics?.dateSystem === '1904' }, planned.plan, connect, {
     ...options,
+    stop: (end) => { stop = end },
     place(step, result) {
+      if (full) return []
       if (result.type === 'image' || result.type === 'object') { kept++; return [] }
       const index = sheetIndex.get(step.sheet.toLowerCase())
       if (index === undefined) return []
-      const out = placePythonResult(doc, index, step.ref, result.type === 'error' ? { type: 'error', error: result.error } : result.type === 'scalar' ? { type: 'scalar', value: result.value } : { type: 'grid', rows: result.rows, cols: result.cols, values: result.values })
+      const placement: PythonPlacement = result.type === 'error' ? { type: 'error', error: result.error } : result.type === 'scalar' ? { type: 'scalar', value: result.value } : { type: 'grid', rows: result.rows, cols: result.cols, values: result.values }
+      if (options.record && !options.record(step, placement)) { full = true; stop?.(); return [] }
+      const before = options.shown?.(step) ?? ''
+      const out = placePythonResult(doc, index, step.ref, placement)
       if (!out.placed) return []
       replaced++
       if (out.blocked || result.type === 'error') failed++
+      options.placed?.(step, before, out.changed)
       return out.reshaped
     },
   })

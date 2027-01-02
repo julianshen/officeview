@@ -12,6 +12,7 @@
  */
 import type { XlsxCell, XlsxDocument, XlsxRow, XlsxSheet } from './types'
 import { parseRef } from './parse'
+import { parsePythonFormula } from './python'
 import { noteWorkbookCellsChanged, recomputeDependents, type ChangedSheetRect } from './formula/workbook'
 import { workbookValuePolicy } from './formula/value-policy'
 import { columnToLetters } from './view/coordinates'
@@ -24,12 +25,14 @@ export type PythonPlacement =
   | { type: 'error'; error: string }
 
 export interface PythonPlaced {
-  /** False: the cell is not in the workbook, or is not a formula cell. Nothing was changed. */
+  /** False: the cell is not in the workbook, or is not a Python cell. Nothing was changed. */
   placed: boolean
   /** The grid did not fit, and the cell shows `#SPILL!`. */
   blocked?: true
   /** Cells were added to or taken from a sheet, here or by the recalculation: a caller's index of that sheet is stale. */
   reshaped: number[]
+  /** Every sheet, by index, with a cell this changed: the cell's own, and those of the formulas recalculated. */
+  changed: number[]
   /** Formulas recalculated because they read the cells this changed. */
   recomputed: number
 }
@@ -81,14 +84,14 @@ const inside = (rect: Rect | undefined, row: number, col: number) => rect !== un
 export function placePythonResult(doc: XlsxDocument, sheetIndex: number, ref: string, fresh: PythonPlacement): PythonPlaced {
   if (workbookValuePolicy(doc) === 'cached') throw new RangeError('This workbook shows saved values only; a fresh Python result cannot be placed in it')
   const sheet = doc.sheets[sheetIndex]
-  const none: PythonPlaced = { placed: false, reshaped: [], recomputed: 0 }
+  const none: PythonPlaced = { placed: false, reshaped: [], changed: [], recomputed: 0 }
   if (!sheet) return none
   let at: [number, number]
   try { at = parseRef(ref) } catch { return none }
   const [row, col] = at
   const anchor = cellOf(rowOf(sheet, row, false), col)
   // `parseRef` reads what it can of any text: only the cell that is named exactly is this cell.
-  if (!anchor || anchor.ref !== ref || anchor.formula === undefined) return none
+  if (!anchor || anchor.ref !== ref || anchor.formula === undefined || !parsePythonFormula(anchor.formula)) return none
 
   const before = savedSpill(anchor)
   let reshaped = false, blocked = false
@@ -143,7 +146,7 @@ export function placePythonResult(doc: XlsxDocument, sheetIndex: number, ref: st
   const out = recomputeDependents(doc, [{ sheetId: sheetIndex, rect: changed }])
   const sheets = new Set<number>(out.spillSheets ?? [])
   if (reshaped) sheets.add(sheetIndex)
-  return { placed: true, ...(blocked ? { blocked: true as const } : {}), reshaped: [...sheets], recomputed: out.recomputed }
+  return { placed: true, ...(blocked ? { blocked: true as const } : {}), reshaped: [...sheets], changed: [...new Set([sheetIndex, ...out.sheets, ...(out.spillSheets ?? [])])], recomputed: out.recomputed }
 }
 
 /** Empties what the file saved as the cell's spill, outside the rectangle the fresh result fills. The cells stay, with their styles. */

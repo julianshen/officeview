@@ -91,11 +91,11 @@ describe('placePythonResult', () => {
     expect(values(doc)).toEqual({ A1: 1, B1: 'error #N/A', D1: false })
   })
 
-  it('only a formula cell that is there is changed', async () => {
-    const doc = await open(`<row r="1">${PY}<c r="B1"><v>3</v></c></row>`)
-    for (const ref of ['B1', 'C9', 'nonsense']) expect(placePythonResult(doc, 0, ref, { type: 'scalar', value: 1 }).placed).toBe(false)
+  it('only a Python cell that is there is changed', async () => {
+    const doc = await open(`<row r="1">${PY}<c r="B1"><v>3</v></c><c r="C1"><f>B1+2</f><v>5</v></c></row>`)
+    for (const ref of ['B1', 'C1', 'C9', 'nonsense']) expect(placePythonResult(doc, 0, ref, { type: 'scalar', value: 1 }).placed).toBe(false)
     expect(placePythonResult(doc, 4, 'A1', { type: 'scalar', value: 1 }).placed).toBe(false)
-    expect(values(doc)).toEqual({ A1: 5, B1: 3 })
+    expect(values(doc)).toEqual({ A1: 5, B1: 3, C1: 5 })
   })
 
   it('a workbook read for its saved values only is never given a fresh result', async () => {
