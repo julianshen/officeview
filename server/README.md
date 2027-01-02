@@ -62,6 +62,106 @@ and hourly); token counters are never reset.
   with their metric-compatible pack faces. Verify: `bun scripts/stream-s1/fontpack-lock.ts`.
   The pack has no Chinese, Japanese or Korean glyphs: see the next section.
 
+## Connecting your sign-in and documents
+
+The server has two hooks: `authorize(req)` decides who may view and under which policy, and
+`resolveDocument(req, decision)` returns the file. There are three ways to supply them. Set one; setting both
+`OV_AUTH_URL` and `OV_HOOKS`, or either with `--demo`, stops the server at start.
+
+| Way | Setting | Suits |
+|---|---|---|
+| HTTP callback | `OV_AUTH_URL`, `OV_AUTH_SECRET`, `OV_DOC_HOSTS` | Running the server as it ships, with the logic in your own app |
+| Mounted module | `OV_HOOKS=/absolute/path/hooks.ts` | Logic beside the server, in a file that exports `authorize` and `resolveDocument` |
+| Directory | none (`--doc-dir`) | The demo, and trials: every viewer is `demo`, files come from one folder by name |
+
+**HTTP callback.** At each open and each resume the server sends:
+
+```
+POST <OV_AUTH_URL>
+authorization: Bearer <OV_AUTH_SECRET>
+content-type: application/json
+
+{ "v": 1, "token": "<the viewer's token>", "ip": "203.0.113.9", "origin": "https://app.example",
+  "url": "https://stream.example/stream?doc=42", "resume": { "sid": "…", "verified": true } }
+```
+
+`token` is the `token` the viewer was given (`<OfficeFile data={{ kind: 'stream', url, token }}>`), and is left out
+when there is none. `url` is the stream URL the viewer opened, as the server received it (so `http` or `https`
+where the viewer wrote `ws` or `wss`); your own query parameters arrive in it. `resume` is present only when a
+dropped connection comes back: the viewer sends its token again, so answer as you would at an open, for the same
+viewer (another `viewerId` refuses the resume). A session belongs to the address it was opened with: a resume from
+any other path or query is refused before you are asked, so the services you answer for one document never reach
+another. Answer `200` with:
+
+```json
+{
+  "viewerId": "alice@example.com",
+  "role": "audience",
+  "policy": { "copy": { "maxParagraphs": 20 }, "print": false },
+  "document": { "url": "https://files.example.com/contracts/42.docx", "headers": { "Authorization": "Bearer …" }, "name": "42.docx" }
+}
+```
+
+- Every field is optional except `document` at an open. `policy` takes the fields of `AuthDecision.policy`
+  (`src/hooks.ts`), described in the sections below; left out, the protected defaults apply. A policy field of
+  the wrong type (`"print": "false"`), or one that is not a policy field, refuses the session: a typing mistake
+  never opens a session with more than you meant. On a resume `document` is ignored.
+- Leave `document.name` out and the viewer is shown "document". No name is made from the URL, whose path may
+  hold a download credential.
+- `resume.verified` is `true` when the server has checked the viewer's proof against the live session. When it is
+  `false` the proof was not the live session token, `token` holds that unverified proof in place of the viewer's
+  token, and the resume is refused unless you answer `"resumeGranted": true`. Answer that only for a proof your
+  own app issued and has just checked; a viewer token that merely looks valid is not one.
+- Answer `401`, `403` or `404` to refuse the viewer.
+- The document is fetched with `GET` from `document.url`, with `document.headers` (at most 16) and never with the
+  callback secret. Where it is fetched from must be listed in `OV_DOC_HOSTS` (comma-separated, for example
+  `https://files.example.com,minio.storage.svc:9000`). An entry is an origin (`https://files.example.com`: that
+  scheme only, the way to insist on TLS), a host and port (`minio.storage.svc:9000`: either scheme), or a bare
+  host (its default port under either scheme). Storage headers sent over plain `http` can be read on the way, so
+  list an `https://` origin for anything outside the cluster.
+- The fetch stops when the viewer's connection closes, so an abandoned open does not keep downloading.
+- **Everything fails closed.** Any other status, a redirect, an answer that is not this shape or is over 64 KiB, a
+  callback that takes more than 5 seconds, a document host that is not listed, a document fetch that is not `200`
+  or takes more than 30 seconds, and a file over `OV_DOC_MAX_MB` each refuse the session (`auth-failed`).
+  `OV_DOC_MAX_MB` is 128 by default and at most an eighth of `OV_DOCUMENT_CACHE_MB`, because an open document is
+  charged eight times its file size; a larger value stops the server at start. One line is logged, without the token, the secret or the document URL.
+- `OV_AUTH_SECRET` is at least 16 printable ASCII characters, with no spaces or line breaks (watch for the
+  trailing newline of a secret file). `OV_AUTH_URL` or `OV_HOOKS` set but empty stops the server at start: it
+  never falls back to the directory hooks. `OV_AUTH_URL` may be `http://` for a service inside the same
+  cluster; use `https://` anywhere else.
+
+**Mounted module.**
+
+```ts
+// /etc/officeview/hooks.ts
+export const authorize = async (req) => (await myLookup(req.token)) ? { viewerId: '…', policy: {} } : null
+export const resolveDocument = async (req, decision) => ({ bytes: await myStore(req.url), name: 'a.docx' })
+```
+
+The two functions have the types `Authorize` and `ResolveDocument` of `src/hooks.ts`. Returning `null` from either
+refuses the viewer. A file that cannot be loaded, or that lacks either export, stops the server at start.
+
+## Behind a proxy
+
+With a gateway or load balancer in front, every reader reaches the server from the proxy's address. The audit row
+would record that address for everyone, and the connection limit per address would count all readers together. Set
+`OV_TRUSTED_PROXIES` to the proxies' addresses or ranges (comma-separated, IPv4 or IPv6, for example
+`10.0.0.0/8,fd00::/8`). `X-Forwarded-For` is then believed when the connection comes from one of them, and is read
+from the right: the first entry that is not itself a trusted proxy is the reader. A connection from anywhere else,
+a missing header or a malformed one keeps the socket's address, so a reader cannot choose what is recorded. Unset,
+the header is never read.
+
+## Limits
+
+Each is a whole number. Unset keeps the default; a value out of range stops the server at start.
+
+| Setting | Default | Range | What it limits |
+|---|---|---|---|
+| `OV_WORKERS` | half the cores, at most 8 | 1 to 64 | Render workers |
+| `OV_MAX_SOCKETS` | 256 | 1 to 65535 | Open sockets; the next one is answered `503` |
+| `OV_RENDER_CACHE_MB` | 512 | 16 to 1048576 | Rendered pages and tiles kept for reuse |
+| `OV_DOCUMENT_CACHE_MB` | 1024 | 16 to 1048576 | Open documents, each charged eight times its file size; one that cannot fit is refused |
+
 ## Chinese, Japanese and Korean text
 
 Install Noto CJK where the server runs. On Debian or Ubuntu:

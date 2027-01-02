@@ -28,6 +28,7 @@ import { CODEC_ID } from './mark/params'
 import { encodeEstimate, webpEncodeEstimate } from './mark/mark-raster'
 import { deriveBasisKey } from './mark/basis'
 import { LeaseFull, ScratchLease } from './scratch'
+import { clientAddress, type Cidr } from './client-ip'
 import { createRenderCache, DocumentLedger, renderKey, viewStateHash, type RenderKeyFields } from './cache'
 import { loadPack, requiredFacesOf } from './fonts'
 import { canNotes, effectivePolicy, forensicNotices, resumeInvariant, type AuthDecision, type AuthRequest, type Authorize, type EffectivePolicy, type ResolveDocument } from './hooks'
@@ -165,8 +166,15 @@ export interface StreamServerOptions {
   /** Current layout fingerprint for a policy id (tests inject a change). */
   fingerprint?: (contentPolicyId: string) => string
   path?: string
-  /** §14 document-cache ceiling (tests shrink it). */
+  /** §14 document-cache ceiling (`OV_DOCUMENT_CACHE_MB`; tests shrink it). */
   documentCacheBytes?: number
+  /** §14 render-cache ceiling (`OV_RENDER_CACHE_MB`). Default `RENDER_CACHE_BYTES`. */
+  renderCacheBytes?: number
+  /** Open sockets this process accepts before it answers 503 (`OV_MAX_SOCKETS`). Default 256. */
+  maxSockets?: number
+  /** Ranges whose `X-Forwarded-For` is believed (`OV_TRUSTED_PROXIES`, `client-ip.ts`). Default none: the socket
+   * address is recorded and limited. */
+  trustedProxies?: readonly Cidr[]
   /** Audit table over its durable store (default: in-memory). */
   audit?: AuditTable
   /** TEST-ONLY: wedge each Layer-1 encode (forwarded only by a testHooks pool). */
@@ -338,12 +346,12 @@ export function createStreamServer(o: StreamServerOptions) {
   /** Per-sid session entry. Its text state (in-flight search/select, the copy
    * queue and the quota counter `copiedParagraphs`) survives resume and is
    * gone on teardown. So does its print state (`printedPages`, the running job). */
-  const sessionDoc = new Map<string, TextSlot & PrintSlot & { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; tokenExp: number; /** Layer-1 issuance, fixed for the sid's life (a resume keeps it). */ forensic?: Issued; /** Piece 5 (D2): `sessionMediaKey`, 32 random bytes fixed for the sid's life (a resume keeps it). */ mediaKey: Uint8Array; /** Piece 5 (Task 9). */ media: MediaSlot; /** The sid's in-flight search (R6: one per sid); survives resume. */ search?: SearchRun; /** Stage 4b (P6): the sid's in-flight `sheet-find` (one per sid; a newer one supersedes it). */ sheetFind?: SearchRun; /** Stage 4a: the HELLO's validated `features`, fixed for the sid (a resume must present the same list). */ features: readonly string[]; /** Stage 4a: fixed at open. */ sheetMode: SheetMode; /** Stage 4b (P1): true iff the document is in tiles mode and `features` hold `sheet-view@1`; fixed for the sid (a resume presents the same features). */ sheetView: boolean; /** Stage 4a (R9): fixed at open; survives resume. */ clock: SheetClock; /** Stage 4a (R4): the sid's `tiles` batches in progress (by reqId), its tile slots, and the `(sheetId, viewGen)` views already recorded in `sheet_views`. */ tiles: TileState; /** Stage 4b (S4 §6.3): the sid's per-sheet sizes and `viewGen`; survives resume, disposed at teardown. */ views: SessionViews; /** Stage 4c (P6): the value lists issued to the sid; survives resume. */ lists: ListLedger; /** Stage 4c (P8): the sid's `sheet-sort`/`sheet-filter` ops in progress (by reqId), for `sheet-cancel`; resume and teardown cancel every one. */ viewOps: Map<number, ViewOp> }>()
+  const sessionDoc = new Map<string, TextSlot & PrintSlot & { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; /** `openedAt(url)` of the open; a resume must come from the same. */ openedAt: string; tokenExp: number; /** Layer-1 issuance, fixed for the sid's life (a resume keeps it). */ forensic?: Issued; /** Piece 5 (D2): `sessionMediaKey`, 32 random bytes fixed for the sid's life (a resume keeps it). */ mediaKey: Uint8Array; /** Piece 5 (Task 9). */ media: MediaSlot; /** The sid's in-flight search (R6: one per sid); survives resume. */ search?: SearchRun; /** Stage 4b (P6): the sid's in-flight `sheet-find` (one per sid; a newer one supersedes it). */ sheetFind?: SearchRun; /** Stage 4a: the HELLO's validated `features`, fixed for the sid (a resume must present the same list). */ features: readonly string[]; /** Stage 4a: fixed at open. */ sheetMode: SheetMode; /** Stage 4b (P1): true iff the document is in tiles mode and `features` hold `sheet-view@1`; fixed for the sid (a resume presents the same features). */ sheetView: boolean; /** Stage 4a (R9): fixed at open; survives resume. */ clock: SheetClock; /** Stage 4a (R4): the sid's `tiles` batches in progress (by reqId), its tile slots, and the `(sheetId, viewGen)` views already recorded in `sheet_views`. */ tiles: TileState; /** Stage 4b (S4 §6.3): the sid's per-sheet sizes and `viewGen`; survives resume, disposed at teardown. */ views: SessionViews; /** Stage 4c (P6): the value lists issued to the sid; survives resume. */ lists: ListLedger; /** Stage 4c (P8): the sid's `sheet-sort`/`sheet-filter` ops in progress (by reqId), for `sheet-cancel`; resume and teardown cancel every one. */ viewOps: Map<number, ViewOp> }>()
   const sockets = new Set<WS>()
   /** Per-sid rate state survives resume (it belongs to the session, not the socket). */
   const sessionRates = new Map<string, SessionRates>()
   /** Units and (Stage 4a) canonical sheet tiles, under one 512 MiB ceiling; a tile key never equals a unit key (its `tile` field is hashed). */
-  const renderCache = createRenderCache<RenderedUnit | RenderedTile>()
+  const renderCache = createRenderCache<RenderedUnit | RenderedTile>(o.renderCacheBytes)
   /** Stage 4a (F8): sheet extents by `docRef|contentPolicyId|fingerprint|sheetIndex|day|timeZone`, from the sheet's
    * layout (no cell data). Bounded; the oldest entry goes first. */
   const extents = new Map<string, Promise<SheetExtent>>()
@@ -471,8 +479,11 @@ export function createStreamServer(o: StreamServerOptions) {
     later(ws, exp * 1000 - now(), () => { if (owns(ws, sid) && table.get(sid)!.pendingJti === next.jti) close(ws, 'session-expired') })
   }
 
+  /** What names the document in a stream URL: its path and query. The scheme and host are the server's own. */
+  const openedAt = (url: URL) => `${url.pathname}${url.search}`
+
   async function openSession(ws: WS, hello: Record<string, unknown>, reqId: number) {
-    const req: AuthRequest = { headers: ws.data.headers, ip: ws.data.ip, url: new URL(ws.data.url), ...(typeof hello.token === 'string' ? { token: hello.token } : {}) }
+    const req: AuthRequest = { headers: ws.data.headers, ip: ws.data.ip, url: new URL(ws.data.url), signal: ws.data.gone.signal, ...(typeof hello.token === 'string' ? { token: hello.token } : {}) }
     const resume = hello.resume as { sid?: unknown; resumeProof?: unknown } | undefined
     // validHello has checked it.
     const features = parseFeatures(hello.features) as readonly string[]
@@ -523,7 +534,7 @@ export function createStreamServer(o: StreamServerOptions) {
         audit.record(sid, { ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode })
       } catch { return close(ws, 'policy-refused') }
       table.create({ sid, docRef, ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), role: policy.role, effectivePolicy: policy, activeSocket: ws as never, jti: token.jti, startedAt })
-      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
+      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
       sessionRates.set(sid, ws.data.rates)
       ws.data.sid = sid
       committed = true
@@ -541,11 +552,14 @@ export function createStreamServer(o: StreamServerOptions) {
     if (typeof resume.sid !== 'string' || typeof resume.resumeProof !== 'string') return close(ws, 'auth-failed')
     const s = table.get(resume.sid), sd = sessionDoc.get(resume.sid)
     if (!s || !sd) return close(ws, 'auth-failed')
+    // The session is one document at one address. A resume from another address would have `authorize` decide for
+    // that other document, and its copy, print and notes services would then apply to this one.
+    if (openedAt(req.url) !== sd.openedAt) return close(ws, 'auth-failed')
     const generation = s.jti
     const v = await verifyToken(o.keys.kToken, resume.resumeProof, { now: nowSec(), docRef: s.docRef, sid: s.sid })
     if (gone(ws)) return
     const tokenProof = v.ok && ['current', 'rotating'].includes(table.acceptJti(s.sid, v.claims.jti))
-    const d = await o.authorize({ ...req, resume: { sid: s.sid }, ...(tokenProof ? {} : { token: resume.resumeProof }) })
+    const d = await o.authorize({ ...req, resume: { sid: s.sid, verified: tokenProof }, ...(tokenProof ? {} : { token: resume.resumeProof }) })
     if (gone(ws)) return
     // R3: copy, textA11y, the print caps (Stage 3b P4) and notes (Stage 3c) may change on resume; every other field, role included, is exact-match.
     const policy = d ? effectivePolicy(d) : undefined
@@ -2401,8 +2415,8 @@ export function createStreamServer(o: StreamServerOptions) {
       if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== (o.path ?? '/stream')) return new Response('Not Found', { status: 404 })
       const origin = req.headers.get('origin') ?? ''
       if (!o.originAllowlist.includes(origin)) return new Response('Forbidden', { status: 403 })
-      if (sockets.size >= PROCESS_SOCKETS) return new Response('Busy', { status: 503 })
-      const ip = srv.requestIP(req)?.address ?? 'unknown'
+      if (sockets.size >= (o.maxSockets ?? PROCESS_SOCKETS)) return new Response('Busy', { status: 503 })
+      const ip = clientAddress(srv.requestIP(req)?.address ?? 'unknown', req.headers.get('x-forwarded-for'), o.trustedProxies ?? [])
       const gate = ipRates.admit(ip, now())
       if (gate !== 'ok') return new Response('Too Many Requests', { status: 429 })
       const data: Conn = { ip, origin, url: req.url, headers: req.headers, phase: 'hello', rates: new SessionRates(o.rates), timers: new Set(), missingFaces: [], drainWaiters: new Set(), gone: new AbortController(), turns: {} }

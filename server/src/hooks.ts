@@ -1,7 +1,14 @@
 /** The developer's server-side decision hooks (§6.1) and the effective
  * per-session policy with the protected defaults (§2 item 5). */
 
-export interface AuthRequest { headers: Headers; ip: string; url: URL; token?: string; resume?: { sid: string } }
+export interface AuthRequest {
+  headers: Headers; ip: string; url: URL; token?: string
+  /** A resume of `sid`. `verified`: the viewer's proof is the live session token; when false, `token` is that
+   * unverified proof and only a hook that issued it answers `resumeGranted`. */
+  resume?: { sid: string; verified?: boolean }
+  /** Aborts when the viewer's socket is gone: a hook passes it to whatever it awaits. */
+  signal?: AbortSignal
+}
 export interface AuthDecision {
   viewerId?: string
   role?: 'presenter' | 'audience'

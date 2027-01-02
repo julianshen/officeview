@@ -1774,7 +1774,9 @@ export class StreamSession {
   private async resume() {
     const prior = this.manifest
     let m: Manifest
-    try { m = await this.connect({ resume: { sid: prior.session.sid, resumeProof: this.token } }) } catch { return }
+    // The viewer's own token goes again with the resume: the server re-runs `authorize`, and a host that knows the
+    // viewer by that token (the HTTP callback, say) has nothing else to know them by.
+    try { m = await this.connect({ ...(this.source.token !== undefined ? { token: this.source.token } : {}), resume: { sid: prior.session.sid, resumeProof: this.token } }) } catch { return }
     if (this.state !== 'resuming') return
     if (m.docRef !== prior.docRef || m.layoutFingerprint !== prior.layoutFingerprint || m.session.sid !== prior.session.sid || m.units.count !== prior.units.count
       // Stage 4a: the sheet mode and its sheet list are fixed for the sid.
