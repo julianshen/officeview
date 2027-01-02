@@ -765,7 +765,13 @@ What a reader gets, when the server allows it:
 - workbooks as tiles, with selection, keyboard navigation, column and row
   resizing, find and copy, and, on a server that supports it, sort and filter.
 
-There is no zoom in a streamed document. The `watermark` prop is ignored: the
+A streamed document zooms with two fingers, or with Ctrl/Cmd and the wheel, up
+to five times its opening size; once the fingers rest, the pages in view are
+drawn again at a sharper scale the server offers. Where the server allows
+copying, a finger selects as on a local page: press and hold, drag, adjust with
+the two handles, and Copy or Select all from the menu. The server holds the
+text, so a hold starts from the few letters under the finger, not a whole word,
+and the menu has no Find or Share. The `watermark` prop is ignored: the
 server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
 resumes the same session within the server's grace period (30 seconds in the

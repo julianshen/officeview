@@ -21,6 +21,15 @@ in git history.
 - **Find with an on-screen keyboard.** While the keyboard is up, a match that would land under it is brought into
   the part of the page still in view, and the Find field is scrolled back into sight if the keyboard or the page
   hides it. Where the browser has no `visualViewport`, nothing changes.
+- **Selecting text by touch in a streamed document.** Where the server allows copying, press and hold to start a
+  selection under the finger and drag to extend it; the finished selection has the two handles, the loupe and a menu
+  with Copy and Select all. The server holds the text, so a hold starts from the few letters under the finger, not a
+  whole word, and the menu has no Find or Share. A tap elsewhere clears the selection. A finger that moves before the
+  hold scrolls, where it used to start a selection.
+- **Zoom in a streamed document.** Two fingers, or Ctrl/Cmd and the wheel, zoom a streamed document up to five times
+  its opening size, about the point under the fingers, and the view then scrolls sideways too. Once the zoom rests,
+  the pages in view are asked for again at the sharpest scale the server offers for that size; a page that leaves the
+  view goes back to its first picture. The browser's own page zoom no longer starts from two fingers on the document.
 - **Selecting a range by touch in the interactive spreadsheet viewer.** The selected cell has a handle on two
   corners; dragging one selects a range, and the sheet scrolls when the finger reaches an edge.
 
