@@ -10,8 +10,19 @@ in git history.
 
 ## [Unreleased]
 
+### Added
+
+- **Selecting text by touch in Word, PowerPoint and Excel pages.** Press and hold a word to select it, then drag to
+  extend the selection. A finished selection has a handle at each end, a loupe shows the text under the finger while
+  an end moves, and a Copy button stands beside the selection. Near the top or bottom edge the pages scroll under
+  the finger. A double tap still selects a word. A swipe that starts without a hold scrolls as before.
+- **Selecting a range by touch in the interactive spreadsheet viewer.** The selected cell has a handle on two
+  corners; dragging one selects a range, and the sheet scrolls when the finger reaches an edge.
+
 ### Changed
 
+- A finger dragged sideways across a page no longer selects text by accident: touch selection starts with a hold or a
+  double tap. Mouse selection is unchanged.
 - **Streamed page images and sheet tiles are sent as lossless WebP.** The pixels are the same as the PNG's, so text sharpness and both marks are unchanged. With both marks on, a page image is about 60 % of its former size and a sheet tile 34 to 47 %, and the server spends about half the CPU preparing each one. The browser asks for it in its HELLO (`raster-webp@1`); an older server ignores that and sends PNG, and an older browser never asks, so either side can be upgraded first. Print pages, speaker notes and slide show layers stay PNG. `<OfficeFile streamImages="png">` keeps PNG.
 - **The visible mark on streamed sheet tiles repeats exactly.** Its copies now sit on a lattice whose spacing is rounded to whole pixels (under one pixel per step, so far from the sheet origin a copy sits some way from where it was, and its position against the cells shifts between zoom levels), so every copy has the same pixels and a tile's encoder stores the text once. A sheet tile rendered before this change is not reproduced pixel for pixel by this version, so `detect` cannot trace a leaked sheet tile served by an older build. Pages and slides are unaffected.
 

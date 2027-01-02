@@ -16,6 +16,7 @@ import { useText } from '../../i18n/react'
 import { cellText, errorNotice, extendedNotice, mayWrap, noticeText, plain, selectionNotice, type Announce, type CellWords, type SheetLine, type SheetNotice } from './sheetWords'
 import { useControlMedia } from './controlMedia'
 import { ResizeHandles, type ResizeRequest } from './sheetResize'
+import { RangeHandles } from './rangeHandles'
 import { RESIZE_KEY_STEP } from '../../xlsx/view/axisSizes'
 import { fade, Pop, Presence } from '../motion/presets'
 
@@ -427,6 +428,8 @@ export function GridSemantics(props: GridSemanticsProps): ReactElement {
       }} style={{ position: 'relative', width: '100%', height: viewport.height + headerHeight, overflow: 'hidden' }}>
       <div aria-hidden="true" style={{ position: 'absolute', left: gutter, top: headerHeight, width: viewport.width, height: viewport.height }}>{props.children}</div>
       <GridHeaders {...headerProps} />
+      {selectable && touchControls && <RangeHandles projection={projection} window={scroll} viewport={viewport} gutter={gutter} headerHeight={headerHeight} selection={selection}
+        onSelect={(next, window, target, extended) => publish(() => ({ selection: next, window, announcement: targetAnnouncement(projection, next, target, spoken(props.cellPresentation?.(target)), extended) }))} />}
       {props.onResize && !coarse && <ResizeHandles key={ownerKey} projection={projection} window={scroll} viewport={viewport} headerHeight={headerHeight} gutter={gutter} touch={touchControls}
         columns={headerColumns} slots={transient ? slots.filter(slot => slot !== activeSlot) : slots} active={active} onResize={props.onResize} />}
       {slots.map(slot => {
