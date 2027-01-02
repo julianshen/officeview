@@ -21,6 +21,7 @@ import { MAX_CANDIDATES } from '../src/detect/tau'
 import { tileWindowProblem, trace, traceTiles, type TileWindowRef, type TraceAnswer } from '../src/detect/trace'
 import { docRefOf } from '../src/keys'
 import { deriveKeyring, loadKeyring } from '../src/keyring'
+import { BUNDLED } from '../src/paths'
 import { DocumentHost } from '../src/render'
 import { TILE_PALETTES, TILE_ZOOM_STEPS, type TilePalette } from '../../src/stream/sheet-wire'
 import type { Bitmap } from '../src/mark/types'
@@ -140,8 +141,9 @@ async function main(argv: string[], env: Record<string, string | undefined>): Pr
   } finally { store.close() }
 }
 
-if (import.meta.main) {
-  main(process.argv.slice(2), process.env).then(() => process.exit(0), (e) => {
+/** The `detect` command: runs `main` and exits with its code. */
+export function runDetect(argv: readonly string[]): void {
+  main([...argv], process.env).then(() => process.exit(0), (e) => {
     if (e instanceof UsageError || e instanceof ConfigError) {
       console.error(`detect: ${e.message}\n${USAGE}`)
       process.exit(2)
@@ -150,3 +152,6 @@ if (import.meta.main) {
     process.exit(1)
   })
 }
+
+// Run directly from a checkout; in the package the command is `officeview-server detect`.
+if (import.meta.main && !BUNDLED) runDetect(process.argv.slice(2))

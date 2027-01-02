@@ -12,7 +12,8 @@ import type { PythonPatch } from './python/job'
 import { randomBytes } from 'node:crypto'
 import { unlinkSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { WORKER_PATH, WORKER_PRELOAD } from './paths'
 import { AdmissionModel, DEFAULT_CAPS, type Caps, type Job } from './admission'
 import type { LayerCrop, MarkLayerResult, MarkRasterResult } from './mark/mark-raster'
 import { SHOW_BUILD_BYTES, showRequestBytes } from './show/grant'
@@ -132,8 +133,6 @@ const viewOrderBytes = (view: CanonicalView | undefined) => view ? orderBytes(vi
 /** `servedCacheBytes`: the worker's served-index bound per document (R6 default 32 MiB). */
 export interface PoolOptions { /** Draw equations as math (Word, and PowerPoint and Excel pages) in every worker (default off); changes the layout fingerprint of the documents it opens. */ officeMath?: boolean; /** The region every worker reads sheets with (a canonical tag; default `en-US`); changes the layout fingerprint. */ region?: string; /** Piece 4 (tests shorten it): the show-plan job deadline, default `SHOW_PLAN_DEADLINE_MS`. */ showDeadlineMs?: number; workers?: number; caps?: Caps; recyclePages?: number; now?: () => number; testHooks?: boolean; openDeadlineMs?: number; servedCacheBytes?: number; /** Piece 5 (D21): ffmpeg and the media temp dir, forwarded in each worker's init. */ media?: { info: FfmpegInfo; dir: string }; /** TEST-ONLY (honoured with `testHooks`): every media probe is held this long (`MediaTableSeams.hangMs`). */ mediaHoldMs?: number; /** TEST-ONLY (honoured with `testHooks`): the media warm-up and media job deadline, default `MEDIA_JOB_DEADLINE_MS`. */ mediaDeadlineMs?: number; /** TEST-ONLY (honoured with `testHooks`): `after-part`, `mediaPart` never answers once it wrote its file. */ mediaWedge?: 'after-part'; /** TEST-ONLY (honoured with `testHooks`): builds each worker in place of `new Worker` (`worker-start.ts` seam). */ workerFactoryForTests?: (url: string, options: WorkerOptions) => Worker; /** TEST-ONLY (honoured with `testHooks`): the start bound, default `WORKER_LOAD_BOUND_MS`. */ workerLoadBoundMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): the prep deadline's cap, default `PREP_DEADLINE_CAP_MS`. */ prepDeadlineCapMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each cold port build waits this long first. */ prepHangMsForTests?: number; /** TEST-ONLY (honoured with `testHooks`): each lazy engine-values parse (a units prepare's, or a units job's fallback) waits this long first. */ engineParseHangMsForTests?: number }
 
-const WORKER_URL = resolve(import.meta.dir, 'worker/render-worker.ts')
-const PRELOAD = resolve(import.meta.dir, '../../scripts/stream-s0/napi-preload.ts')
 export const defaultWorkers = () => Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2)))
 
 interface Slot {
@@ -285,7 +284,7 @@ export class Pool {
   private attach(slot: Slot): void {
     // The events are wired below; `worker` is assigned before any of them can fire (they fire on later turns).
     const on = { message: (_e: MessageEvent) => {}, close: () => {} }
-    const worker: StartedWorker = startWorker(WORKER_URL, { preload: [PRELOAD] } as WorkerOptions, { message: (e) => on.message(e), close: () => on.close() }, this.startOptions)
+    const worker: StartedWorker = startWorker(WORKER_PATH, { preload: WORKER_PRELOAD } as WorkerOptions, { message: (e) => on.message(e), close: () => on.close() }, this.startOptions)
     slot.worker = worker
     slot.closed = false
     let markClosed!: () => void

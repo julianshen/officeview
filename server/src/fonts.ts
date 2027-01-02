@@ -4,13 +4,14 @@
  * alias, so the painter's `font = '12pt Calibri'` lays out with Carlito.
  */
 import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { OpReader, Opcode } from '../../src/stream/ops'
 import type { Pack, PackFace } from '../../scripts/stream-s1/fontpack-lock'
 import { currentDefaults } from './cjk-document'
+import { FONT_PACK_DIR } from './paths'
 import { chooseLanguage, cjkFont, cjkLanguage, hasOwnForms, needsCjkFont, NOTO, serverLanguage, serverTag, type CjkFont } from './cjk-fonts'
 
-export const PACK_DIR = resolve(import.meta.dir, '../../fontpack')
+export const PACK_DIR = FONT_PACK_DIR
 
 const packs = new Map<string, Pack>()
 export function loadPack(dir = PACK_DIR): Pack {

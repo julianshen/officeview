@@ -1,13 +1,64 @@
-# @officeview/stream-server (demo)
+# @officeview/stream-server
 
 The WS-only stream server of the server-streaming design
-(`docs/superpowers/specs/2026-11-07-server-streaming-design.md`).
-Private workspace (`private: true`): it is not published to npm and is not part
-of the `officeview` package. It imports the library's TypeScript sources
-directly and never React. It is a reference implementation: a deployment
-supplies its own `authorize` and `resolveDocument` hooks (see below). The
-browser side is `<OfficeFile data={{ kind: 'stream', url, token }}>`; see "The
+(`docs/superpowers/specs/2026-11-07-server-streaming-design.md`). It renders Office
+documents on the server and streams the pages to the OfficeView viewer. It runs on
+[Bun](https://bun.sh) only, and never loads React. A deployment supplies its own
+`authorize` and `resolveDocument` hooks (see "Connecting your sign-in and documents").
+The browser side is `<OfficeFile data={{ kind: 'stream', url, token }}>`; see "The
 browser side" at the end of this file and the main README's "Server streaming".
+
+## The package and the `officeview-server` command
+
+`bun run build:server` builds the package into `server/dist/`: the server bundled with
+the library source it draws with, the font pack, and a `package.json` with the library's
+version. It needs no checkout to run, only Bun and its two dependencies (the native canvas
+and the WebP encoder, at the exact versions it was built and tested with). Nothing is
+published by the build; a release does that.
+
+```bash
+bun add @officeview/stream-server
+bunx officeview-server check        # would it start? settings, fonts, ffmpeg, audit store
+bunx officeview-server              # serve (the default command)
+```
+
+| Command | What it does |
+| --- | --- |
+| `serve` (default) | Starts the stream server. Takes `--demo`, `--port`, `--origin`, `--doc-dir`, `--strict-marks`. |
+| `check` | Reads the same settings and arguments as `serve`, looks at what they point to, and exits: `0` when the server would start, `1` when it would not. `--json` prints the report as JSON. |
+| `detect` | The investigator tool (see "Investigator tool"), with the same arguments. |
+| `version` | Prints the version. |
+
+`check` fails on what would stop the server or refuse every session: settings that do not
+load, no allowed origin, a hooks module that cannot be loaded, a missing font file, a canvas
+that cannot draw, an audit store that cannot be written. It warns about what only takes
+something away: no ffmpeg (slideshows play without audio), no Chinese, Japanese or Korean
+fonts on the host, no `OV_TRUSTED_PROXIES`, and no hooks (every viewer is admitted). It
+prints what the layout fingerprint is made of, and the fingerprint: two servers that differ
+there draw a page differently, so compare it between the build that served a page and the
+one that traces it. It prints no key, secret or token. It suits a CI step or an init
+container.
+
+**As a library.** A host that runs the server inside its own Bun service passes the two
+hooks in code:
+
+```ts
+import { createStreamServer } from '@officeview/stream-server'
+
+const server = await createStreamServer({
+  authorize: async (req) => ({ viewerId: await whoIs(req.token), policy: {} }),
+  resolveDocument: async (req) => ({ bytes: await load(req.url.searchParams.get('doc')), name: 'report.docx' }),
+})
+process.on('SIGTERM', () => void server.shutdown().then(() => process.exit(0)))
+```
+
+Every other setting is read from the environment as the command reads it (`env` replaces
+it, `args` takes the `serve` arguments). `OV_AUTH_URL`, `OV_HOOKS` and `--demo` are refused
+with hooks passed in code: two answers to "who may view" is a mistake. The server has
+`port`, `metricsPort`, `notReady()`, `shutdown()` (the drain) and `stop()`. The hook types
+(`Authorize`, `ResolveDocument`, `AuthRequest`, `AuthDecision`) are exported.
+
+## From a checkout
 
 ```bash
 bun run stream:demo                 # --demo, serves ./corpus, ephemeral key

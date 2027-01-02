@@ -12,6 +12,12 @@ in git history.
 
 ### Added
 
+- **Stream server: a package and a command.** `bun run build:server` builds `@officeview/stream-server` into
+  `server/dist/`: the server bundled with the library source, its fonts and its types, with no checkout needed to
+  run it. It has an `officeview-server` command (`serve`, the default; `check`, which looks at the settings, fonts,
+  ffmpeg and the audit store and exits; `detect`, the investigator tool; `version`) and a library entry,
+  `createStreamServer({ authorize, resolveDocument })`, for a host that runs it inside its own Bun service. Bun
+  only. Not published yet.
 - **A stream viewer rides out a server restart.** When the server shuts down (close code `1012`), no longer
   holds a session it is asked to resume, or cannot be reached to resume, the viewer opens a new session from the same source by itself, once, and
   reports `reopened` through `onStreamNotice`. `StreamSessionError.reopen` marks such an end.

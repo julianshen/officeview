@@ -10,7 +10,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { stixTwoMathUrl } from '@officeview/omml/stix-two-math'
-import { resolve } from 'node:path'
+import { BUNDLED_MATH_FONT, canvasPackageJson } from './paths'
+import { SERVER_VERSION } from './version'
 import { installCanvasBackend, type CanvasBackend } from '../../src/core/canvas-backend'
 import { OfficePackage } from '../../src/core/zip'
 import type { WatermarkOptions } from '../../src/core/watermark'
@@ -127,11 +128,10 @@ function observe(ctx: CanvasRenderingContext2D, w: number, h: number, scale: num
   return { painted, evidence: () => occ.evidence(), runDetails: () => occ.runDetails(), exceeded: () => occ.exceeded(), mathPending: () => occ.mathPending(), mathContinuations: () => occ.mathContinuations(), confirmMath: (key: object) => occ.confirmMath(key) }
 }
 
-const root = resolve(import.meta.dir, '../..')
 const versionOf = (p: string) => (JSON.parse(readFileSync(p, 'utf8')) as { version: string }).version
 
 /** Where the bundled math font lives on disk. */
-const bundledMathFontPath = () => fileURLToPath(stixTwoMathUrl().href)
+const bundledMathFontPath = () => BUNDLED_MATH_FONT ?? fileURLToPath(stixTwoMathUrl().href)
 
 /**
  * The math font at a path, for `officeMath`: one outcome drives both the layout fingerprint (`id`) and what the painter
@@ -173,8 +173,8 @@ export interface HostOptions {
 export function layoutFingerprint(contentPolicyId: string, options: HostOptions = {}, math?: MathFontOutcome): string {
   const pack = loadPack()
   const h = createHash('sha256')
-  h.update(`officeview@${versionOf(resolve(root, 'package.json'))}\n`)
-  h.update(`@napi-rs/canvas@${versionOf(resolve(root, 'node_modules/@napi-rs/canvas/package.json'))}\n`)
+  h.update(`officeview@${SERVER_VERSION}\n`)
+  h.update(`@napi-rs/canvas@${versionOf(canvasPackageJson())}\n`)
   h.update(`pack@${pack.version}:${pack.faces.map((f) => `${f.id}=${f.hash96}`).join(',')}\n`)
   // The alias table changes layout too, and the show path resolves fonts pack-only (Task 14 ruling).
   h.update(`aliases=${Object.entries(pack.aliases).sort().map(([k, v]) => `${k}>${v}`).join(',')};show=pack-only/2\n`)
