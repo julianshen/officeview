@@ -107,9 +107,17 @@ const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown
  * prop, the viewer's @internal ones included, passes through to it. */
 export default function RemoteDocView(props: RemoteDocViewProps): ReactElement | null {
   // Its code and its language load side by side; nothing shows until both are here.
-  if (!useContext(TextContext)) return null
-  if (props.document.sheets) return <Suspense fallback={null}><RemoteSheetView {...props} /></Suspense>
-  return <RemoteUnitsView {...props} />
+  const ready = useContext(TextContext)
+  // Python cells: a run's fresh results are a second document (`onFresh`). It is shown in place of the one the host
+  // handed over, in a view of its own, and the host's document still closes both.
+  const [fresh, setFresh] = useState<{ of: RemoteOfficeDoc; document: RemoteOfficeDoc }>()
+  const given = props.document
+  useEffect(() => given.onFresh?.((document) => setFresh({ of: given, document })), [given])
+  if (!ready) return null
+  const shown = fresh?.of === given ? { ...props, document: fresh.document } : props
+  const key = shown === props ? 'saved' : 'fresh'
+  if (shown.document.sheets) return <Suspense fallback={null}><RemoteSheetView key={key} {...shown} /></Suspense>
+  return <RemoteUnitsView key={key} {...shown} />
 }
 
 function RemoteUnitsView({

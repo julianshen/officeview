@@ -1123,7 +1123,7 @@ const MacroPanel = lazy(() => import('./MacroPanel').catch((e) => (warnChunk(e),
 
 export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...props }: OfficeDocProps, ref: Ref<OfficeViewerHandle>): ReactElement {
   const text = useTextSource(locale, messages)
-  const { interactiveSheets = false, document: source, macroNotice = true, pythonNotice = true, allowMacroExecution = false, ...rest } = props
+  const { interactiveSheets = false, document: source, macroNotice = true, allowMacroExecution = false, ...rest } = props
   const remote = (source as { kind?: unknown }).kind === 'remote' ? source as import('../stream/remote/remote-doc').RemoteOfficeDoc : undefined
   const document = source as LocalDocSource
   // A worker-backed (paged) shell document carries its source (S5.4) and has no
@@ -1144,7 +1144,8 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
   }), [sheet, remote, link])
   const macros = !remote && macroNotice && !!document.macros?.length
   const read = !remote && macroNotice && projectReader(document)
-  const python = !remote && pythonNotice && 'python' in document && !!document.python?.cellCount
+  // `pythonNotice` stays in `rest`, which every view below is handed: each reads it with the same default.
+  const python = !remote && rest.pythonNotice !== false && 'python' in document && !!document.python?.cellCount
   const loading = <SheetStatus {...props} say="core.sheetLoading" />
   // One tree with fixed places, so nothing below is mounted again when the text or the macro line changes.
   return <TextContext.Provider value={text}>
@@ -1154,9 +1155,9 @@ export const OfficeDoc = forwardRef(function OfficeDoc({ locale, messages, ...pr
     {python && !sheet && <div role="status" data-officeview-notice="" data-officeview-python-notice="" lang={text?.tag}>{say(text, core)('core.python') || '\xa0'}</div>}
     {read && <Suspense fallback={macroPlace}><MacroPanel read={read} copy={rest.allowCopy !== false} /></Suspense>}
     {python && <Suspense fallback={pythonPlace}><PythonPanel python={document.python!} copy={rest.allowCopy !== false} print={rest.allowPrint !== false} /></Suspense>}
-    {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} pythonNotice={pythonNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
+    {remote ? <Suspense><RemoteDocView {...rest} macroNotice={macroNotice} document={remote} presentRef={remoteStart} controllerRef={link.ref} /></Suspense>
       : sheet ? <Suspense fallback={loading}>
-        <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} pythonNotice={pythonNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
+        <InteractiveSheetDoc placeholder={loading} doc={document} allowMacroExecution={allowMacroExecution} {...(paged ? { source: paged.source } : {})} {...rest} macroNotice={macroNotice} controllerRef={link.ref as RefObject<SheetBridge | null>} />
       </Suspense>
         : <LegacyOfficeDoc ref={ref} document={document} {...rest} />}
   </TextContext.Provider>

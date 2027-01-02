@@ -112,6 +112,12 @@ export interface RemoteSheetOps {
 export interface RemoteOfficeDoc {
   readonly kind: 'remote'
   readonly manifest: Manifest
+  /**
+   * Python cells: tells `listener` when a second document of the same source, with a run's fresh results, has been
+   * opened (at once, if it already has). A view shows that document in place of this one. It belongs to this one:
+   * `close()` here closes it too. Answers with the function that stops the telling.
+   */
+  onFresh?(listener: (fresh: RemoteOfficeDoc) => void): () => void
   /** CSS-pixel unit sizes at scale 1. */
   units(): Promise<Array<{ widthPx: number; heightPx: number }>>
   /**

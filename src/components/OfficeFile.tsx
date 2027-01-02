@@ -3,7 +3,6 @@
  * detects the format from [Content_Types].xml, parses it, and hands the
  * document model to <OfficeDoc>. Accepts a promise for async usage.
  */
-import { PYTHON_READY_CODE } from '../core/python'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type ReactElement, type Ref } from 'react'
 import { OfficeDoc, type OfficeDocProps } from './OfficeDoc'
 import { SlideShowError, type OfficeViewerHandle } from './present'
@@ -147,30 +146,8 @@ export function useOfficeFile(
     // a session through the lazy remote chunk and never reaches a byte reader.
     const openRemote = (src: StreamSource) => import('../stream/remote/open').then((m) => m.openRemoteDocument(src, {
       signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets, streamImages: latest.current.streamImages,
-      onNotice: (n) => { if (!cancelled) { latest.current.onStreamNotice?.(n); if (n.code === PYTHON_READY_CODE) reopen(src) } },
+      onNotice: (n) => { if (!cancelled) latest.current.onStreamNotice?.(n) },
     }))
-    // The server finished running the workbook's Python while this session showed the saved results. The results are
-    // a document of their own, so the source is opened once more and shown in place of this one. Once only: a second
-    // open that is told the same keeps what it shows, and so does a source that cannot be opened again (the line in
-    // the view then says fresh results are ready).
-    let reopened = false
-    /** Settles once the first open has been shown (true) or has failed (false). */
-    let settled: Promise<boolean> | undefined
-    const reopen = (src: StreamSource) => {
-      if (reopened) return
-      reopened = true
-      // After the first open has been shown, never beside it: an open that is still resolving when the run ends
-      // would otherwise finish second and put the saved results back over the fresh ones.
-      const first = settled ?? Promise.resolve(true)
-      first.then((shown) => shown && !cancelled ? openRemote(src) : undefined).then((document) => {
-        if (!document) return
-        if (cancelled) { release(document); return }
-        const shown = loaded
-        loaded = document
-        setState({ status: 'ready', document })
-        release(shown)
-      }, () => {})
-    }
     // Shows a message at once, or, when the host set a language or its own text, once that text is ready.
     const worded = (show: (text?: Loaded | null) => void) => {
       if (latest.current.locale || latest.current.messages) hold(() => (x?: Loaded | null) => { if (!cancelled) show(x ?? textLoader.english) })
@@ -204,23 +181,21 @@ export function useOfficeFile(
     const pending = isStreamSource(source) ? openRemote(source)
       : isThenable(source) ? source.then(load)
         : loadLocal(source)
-    settled = pending
+    pending
       .then((document) => {
         // A worker-backed (or remote) document belongs to this load: released with it.
-        if (cancelled) { release(document); return false }
+        if (cancelled) { release(document); return }
         loaded = document
         setState({ status: 'ready', document })
-        if (isRemote(document)) return true
+        if (isRemote(document)) return
         const notices = documentNotices(document)
         if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, latest.current.messages) ?? notices, lang: x?.tag }))
-        return true
       })
       .catch((e: unknown) => {
-        if (cancelled) return false
+        if (cancelled) return
         const message = e instanceof Error ? e.message : String(e)
         const kind = e instanceof ImportRefusal ? { code: e.code, reason: e.reason } : (e as Error | undefined)?.name === 'StreamSessionError' && { code: (e as { code: StreamErrorCode }).code }
         worded((x) => setState({ status: 'error', message: x?.error(e, latest.current.messages) ?? message, lang: x?.tag, ...kind }))
-        return false
       })
     return () => {
       cancelled = true

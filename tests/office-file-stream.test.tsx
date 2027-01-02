@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
+import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile, useOfficeFile, type OfficeFileState } from '../src/components/OfficeFile'
 import type { OfficeViewerHandle } from '../src/components/present'
 import { StreamSessionError } from '../src/stream/remote/errors'
@@ -60,86 +61,26 @@ describe('<OfficeFile data={StreamSource}>', () => {
     expect(view.container.textContent).not.toContain("Text selection and search aren't available in this view.")
     expect(view.container.querySelectorAll('[role="status"][data-officeview-notice]').length).toBe(1)
   })
-  it('Python: when the server says fresh results are ready, the source is opened once more and shown in place of the first', async () => {
-    const saved = fakeDoc('saved'), fresh = fakeDoc('fresh'), src = stream()
-    h.open.mockReset(); h.open.mockResolvedValueOnce(saved).mockResolvedValueOnce(fresh)
-    const seen: string[] = []
-    const view = render(<OfficeFile data={src} onStreamNotice={(n) => seen.push(n.code)} />)
+  it('Python: a document with fresh results is shown in place of the one the host holds, which still owns both', async () => {
+    const saved = fakeDoc('saved'), fresh = fakeDoc('fresh')
+    let tell!: (d: RemoteOfficeDoc) => void
+    const stopped = vi.fn()
+    ;(saved as { onFresh?: RemoteOfficeDoc['onFresh'] }).onFresh = (listener) => { tell = listener; return stopped }
+    h.open.mockReset(); h.open.mockResolvedValueOnce(saved)
+    const states: OfficeFileState[] = []
+    function Probe() { const s = useOfficeFile(src); states.push(s); return s.status === 'ready' ? <OfficeDoc document={s.document} /> : null }
+    const src = stream()
+    const view = render(<Probe />)
     await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('saved'))
-    const notice = (h.open.mock.calls[0]![1] as { onNotice: (n: { code: string }) => void }).onNotice
-    notice({ code: 'python-ready' })
+    tell(fresh)
     await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh'))
-    expect(h.open).toHaveBeenCalledTimes(2)
-    expect(h.open.mock.calls[1]![0]).toBe(src)
-    expect(saved.close).toHaveBeenCalledTimes(1)
-    expect(fresh.close).not.toHaveBeenCalled()
-    expect(seen).toEqual(['python-ready'])
-    // Told again, by either session: nothing is opened a third time.
-    notice({ code: 'python-ready' })
-    ;(h.open.mock.calls[1]![1] as { onNotice: (n: { code: string }) => void }).onNotice({ code: 'python-ready' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(h.open).toHaveBeenCalledTimes(2)
-    view.unmount()
-    expect(fresh.close).toHaveBeenCalledTimes(1)
-  })
-  it('Python: told before the first open has finished, the second open waits for it and is the one left showing', async () => {
-    const saved = fakeDoc('saved'), fresh = fakeDoc('fresh'), src = stream()
-    const first = deferred<RemoteOfficeDoc>()
-    h.open.mockReset(); h.open.mockReturnValueOnce(first.p).mockResolvedValueOnce(fresh)
-    const view = render(<OfficeFile data={src} />)
-    await waitFor(() => expect(h.open).toHaveBeenCalledTimes(1))
-    // The run ends while the first open is still resolving: nothing is opened beside it.
-    ;(h.open.mock.calls[0]![1] as { onNotice: (n: { code: string }) => void }).onNotice({ code: 'python-ready' })
-    await new Promise((r) => setTimeout(r, 20))
+    // Nothing was opened by the view, and the host's document is the one it was given.
     expect(h.open).toHaveBeenCalledTimes(1)
-    first.ok(saved)
-    await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh'))
-    expect(h.open).toHaveBeenCalledTimes(2)
-    await new Promise((r) => setTimeout(r, 20))
-    expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh')
-    expect(saved.close).toHaveBeenCalledTimes(1)
-    expect(fresh.close).not.toHaveBeenCalled()
-    view.unmount()
-    expect(fresh.close).toHaveBeenCalledTimes(1)
-  })
-  it('Python: the view says what the session says of the Python cells, and a host can turn the line off', async () => {
-    const lines: Array<[string, string]> = [
-      ['python-running', 'Python is running on the server. Saved results are shown until it finishes.'],
-      ['python-ready', 'Fresh Python results are ready. Reload to see them.'],
-      ['python-ran', 'Some cells show Python results computed by this server, not by Excel.'],
-      ['python-partial', 'Python ran only in part on this server.'],
-      ['python-not-run', 'This workbook contains Python. Saved results are shown.'],
-    ]
-    for (const [code, line] of lines) {
-      const doc = fakeDoc()
-      ;(doc.manifest as { notices: string[] }).notices = ['forensic-off', code]
-      h.open.mockReset(); h.open.mockResolvedValueOnce(doc)
-      const view = render(<OfficeFile data={stream()} />)
-      await waitFor(() => expect(view.container.querySelector('[data-officeview-notice]')?.textContent).toContain(line))
-      view.unmount()
-    }
-    const doc = fakeDoc()
-    ;(doc.manifest as { notices: string[] }).notices = ['python-ran']
-    h.open.mockReset(); h.open.mockResolvedValueOnce(doc)
-    const quiet = render(<OfficeFile data={stream()} pythonNotice={false} />)
-    await waitFor(() => expect(quiet.container.querySelectorAll('canvas').length).toBe(2))
-    expect(quiet.container.textContent).not.toContain('Python')
-  })
-  it('Python: a source that cannot be opened again keeps what is shown, and other notices open nothing', async () => {
-    const saved = fakeDoc('saved')
-    h.open.mockReset(); h.open.mockResolvedValueOnce(saved).mockRejectedValueOnce(new StreamSessionError('auth-failed'))
-    const view = render(<OfficeFile data={stream()} />)
-    await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('saved'))
-    const notice = (h.open.mock.calls[0]![1] as { onNotice: (n: { code: string }) => void }).onNotice
-    notice({ code: 'python-not-run' }); notice({ code: 'resumed' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(h.open).toHaveBeenCalledTimes(1)
-    notice({ code: 'python-ready' })
-    await waitFor(() => expect(h.open).toHaveBeenCalledTimes(2))
-    await new Promise((r) => setTimeout(r, 20))
-    expect(view.getByRole('document').getAttribute('aria-label')).toBe('saved')
+    expect(states.at(-1)).toMatchObject({ status: 'ready', document: saved })
     expect(saved.close).not.toHaveBeenCalled()
-    expect(view.container.querySelector('[role="alert"]')).toBeNull()
+    view.unmount()
+    expect(stopped).toHaveBeenCalledTimes(1)
+    expect(saved.close).toHaveBeenCalledTimes(1)
   })
   it('replacing the source mid-open closes the first document exactly once; unmount closes the second', async () => {
     const first = fakeDoc('a'), second = fakeDoc('b'), d1 = deferred<RemoteOfficeDoc>()

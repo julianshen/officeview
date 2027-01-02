@@ -4,6 +4,7 @@ import { gzipSync } from 'node:zlib'
 import { pythonNoticeKey } from '../../src/core/python'
 import { encodeMessage } from '../../src/stream/frame'
 import { encodeManifest, type Manifest } from '../../src/stream/manifest'
+import { openFollowing } from '../../src/stream/remote/open'
 import { StreamSession, type StreamNotice } from '../../src/stream/remote/session'
 
 const b64url = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -89,5 +90,86 @@ describe('the Python line of a remote view', () => {
     expect(pythonNoticeKey(['python-ready'])).toBe('stream.pythonReady')
     expect(pythonNoticeKey(['python-ran'])).toBe('stream.pythonRan')
     expect(pythonNoticeKey(['python-partial'])).toBe('stream.pythonPartial')
+  })
+})
+
+describe('opening again when fresh Python results are ready', () => {
+  const held = <T,>() => { let ok!: (v: T) => void, no!: (e: unknown) => void; const p = new Promise<T>((a, b) => { ok = a; no = b }); return { p, ok, no } }
+  interface Doc { name: string; closed: number; close(): void }
+  const doc = (name: string): Doc => ({ name, closed: 0, close() { this.closed++ } })
+  function setup(second: () => Promise<Doc> = async () => doc('fresh')) {
+    const first = held<Doc>(), seen: string[] = []
+    let tell!: (n: StreamNotice) => void, again = 0
+    const opened = openFollowing<Doc>((onNotice) => { tell = onNotice; return first.p }, () => { again++; return second() }, (n) => seen.push(n.code))
+    return { first, seen, opened, tell: (code: string) => tell({ code } as StreamNotice), again: () => again }
+  }
+
+  it('told after the first open: the source is opened once more, once, and a view is told of the second document', async () => {
+    const t = setup(), saved = doc('saved')
+    t.first.ok(saved)
+    const opened = await t.opened
+    expect(opened).toBe(saved)
+    const fresh: Doc[] = []
+    const stop = opened.onFresh((d) => fresh.push(d))
+    t.tell('python-running')
+    await settle()
+    expect(t.again()).toBe(0)
+    t.tell('python-ready'); t.tell('python-ready')
+    await settle()
+    expect(t.again()).toBe(1)
+    expect(fresh.map((d) => d.name)).toEqual(['fresh'])
+    expect(t.seen).toEqual(['python-running', 'python-ready', 'python-ready'])
+    // A view that comes later is told at once; one that stopped listening is not told.
+    stop()
+    const late: Doc[] = []
+    opened.onFresh((d) => late.push(d))
+    expect(late).toEqual(fresh)
+    expect(fresh.length).toBe(1)
+    // The first document owns the second: closing it closes both, once each.
+    opened.close()
+    expect([saved.closed, fresh[0].closed]).toEqual([1, 1])
+  })
+
+  it('told while the first open is still resolving: the second open waits until the first has been handed over', async () => {
+    const t = setup()
+    t.tell('python-ready')
+    await settle()
+    expect(t.again()).toBe(0)
+    const order: string[] = []
+    void t.opened.then((d) => order.push(d.name))
+    t.first.ok(doc('saved'))
+    await settle()
+    expect(t.again()).toBe(1)
+    expect(order).toEqual(['saved'])
+  })
+
+  it('a first open that fails is not followed; a second that fails tells no one; one that arrives after the close is closed', async () => {
+    const t = setup()
+    t.tell('python-ready')
+    t.first.no(new Error('refused'))
+    await expect(t.opened).rejects.toThrow('refused')
+    await settle()
+    expect(t.again()).toBe(0)
+
+    const failing = setup(() => Promise.reject(new Error('gone')))
+    failing.first.ok(doc('saved'))
+    const told: Doc[] = []
+    ;(await failing.opened).onFresh((d) => told.push(d))
+    failing.tell('python-ready')
+    await settle()
+    expect(failing.again()).toBe(1)
+    expect(told).toEqual([])
+
+    const second = held<Doc>(), slow = setup(() => second.p), late = doc('fresh')
+    slow.first.ok(doc('saved'))
+    const opened = await slow.opened
+    opened.onFresh((d) => told.push(d))
+    slow.tell('python-ready')
+    await settle()
+    opened.close()
+    second.ok(late)
+    await settle()
+    expect(late.closed).toBe(1)
+    expect(told).toEqual([])
   })
 })

@@ -3,7 +3,7 @@ import { canvasBackend, type CanvasBackend } from '../../core/canvas-backend'
 import type { Manifest } from '../manifest'
 import type { StreamSource } from '../source'
 import { RASTER_WEBP_FEATURE } from '../raster'
-import { PYTHON_FEATURE } from '../../core/python'
+import { PYTHON_FEATURE, PYTHON_READY_CODE } from '../../core/python'
 import { SHEET_TILES_FEATURE, SHEET_VIEW_FEATURE } from '../sheet-wire'
 import { resolveFaces } from './faces'
 import { createRemoteDoc, type RemoteOfficeDoc } from './remote-doc'
@@ -65,7 +65,45 @@ export function decodesLosslessWebp(backend: CanvasBackend, o: { signal?: AbortS
  * goes with the sheet features: a client that asks for sheets as pages (`streamSheets: 'units'`) sends Stage 3's HELLO
  * as before, and is shown the results the file saved.
  */
-export async function openRemoteDocument(source: StreamSource, o: OpenRemoteOptions = {}): Promise<RemoteOfficeDoc> {
+export function openRemoteDocument(source: StreamSource, o: OpenRemoteOptions = {}): Promise<RemoteOfficeDoc> {
+  return openFollowing((onNotice) => openOnce(source, { ...o, onNotice }), () => openOnce(source, o), o.onNotice)
+}
+
+/**
+ * Opens a document and, when it is told that fresh Python results are ready, opens it once more. The results are a
+ * document of their own, so the second document is not put in the first's place here: the first gains `onFresh`,
+ * which tells a view about the second, and a `close()` that closes both.
+ *
+ * The second open starts only after the first has been handed to its caller and the caller has had its turn. A
+ * first open that fails is not followed. A second open that is told the same, or that fails, changes nothing, and
+ * one that arrives after the first was closed is closed at once.
+ */
+export function openFollowing<D extends { close(): void }>(first: (onNotice: (n: StreamNotice) => void) => Promise<D>, again: () => Promise<D>, onNotice?: (n: StreamNotice) => void): Promise<D & { onFresh(listener: (fresh: D) => void): () => void }> {
+  const listeners = new Set<(fresh: D) => void>()
+  let told = false, closed = false, fresh: D | undefined
+  const opened: Promise<D> = first((n) => {
+    onNotice?.(n)
+    if (n.code !== PYTHON_READY_CODE || told) return
+    told = true
+    void Promise.resolve().then(() => opened).then(() => { setTimeout(() => {
+      if (closed) return
+      again().then((document) => {
+        if (closed) { document.close(); return }
+        fresh = document
+        for (const listener of listeners) listener(document)
+      }, () => {})
+    }) }, () => {})
+  })
+  return opened.then((document) => {
+    const close = document.close.bind(document)
+    return Object.assign(document, {
+      onFresh(listener: (fresh: D) => void) { listeners.add(listener); if (fresh) listener(fresh); return () => { listeners.delete(listener) } },
+      close() { closed = true; listeners.clear(); fresh?.close(); close() },
+    })
+  })
+}
+
+async function openOnce(source: StreamSource, o: OpenRemoteOptions): Promise<RemoteOfficeDoc> {
   const webp = o.streamImages !== 'png' && await decodesLosslessWebp(o.backend ?? canvasBackend(), { signal: o.signal })
   const features = [...(o.streamSheets === 'units' ? [] : [o.streamSheets === 'tiles' ? SHEET_TILES_FEATURE : SHEET_VIEW_FEATURE]), ...(webp ? [RASTER_WEBP_FEATURE] : []), ...(o.streamSheets === 'units' ? [] : [PYTHON_FEATURE])]
   const session = await StreamSession.open(source, {
