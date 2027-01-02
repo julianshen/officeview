@@ -1097,6 +1097,22 @@ export class Pool {
     if (!this.disposed) this.attach(slot)
   }
 
+  private reviving = new Set<Slot>()
+  /**
+   * Starts a fresh worker in every slot whose worker has closed, without waiting for a job to ask. A closed worker is
+   * otherwise replaced by the next job on its slot; a server that is not ready is sent no jobs, so its last worker
+   * dying would leave it not ready for good. One attempt per slot at a time; a worker that does not start leaves the
+   * slot closed for the next call. Never throws.
+   */
+  revive(): void {
+    if (this.disposed) return
+    for (const slot of this.slots) {
+      if (!slot.closed || this.reviving.has(slot)) continue
+      this.reviving.add(slot)
+      void this.exclusive(slot, async () => {}).catch(() => {}).finally(() => { this.reviving.delete(slot) })
+    }
+  }
+
   /** Releases a parse (document-ledger eviction); the bytes stay, so a later
    * request re-parses on the same worker. */
   dropParsed(docRef: string, policy: 'visible-only' | 'full'): void {

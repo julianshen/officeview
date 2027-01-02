@@ -72,6 +72,21 @@ describe('pool worker startup (start gate)', () => {
     expect(FakeWorker.all).toHaveLength(1)
   })
 
+  it('revive() starts a fresh worker in a slot whose worker died, with no job asking; a slot that is alive is left alone', async () => {
+    FakeWorker.scripts = [{ die: true }]
+    const p = mk()
+    await until(() => p.stats().workers[0]!.closed)
+    expect(p.stats().workers[0]).toMatchObject({ closed: true, loaded: false })
+    // Called as often as a readiness probe is: one replacement, not one per call.
+    p.revive(); p.revive(); p.revive()
+    await until(() => p.stats().workers[0]!.loaded && !p.stats().workers[0]!.closed)
+    expect(FakeWorker.all).toHaveLength(2)
+    p.revive()
+    await Bun.sleep(30)
+    expect(FakeWorker.all).toHaveLength(2)
+    expect(await p.encode('s', job, 16)).toBeNull()
+  })
+
   it("dispose() resolves only once every worker it terminated has closed: no worker of the pool is left alive", async () => {
     const p = mk({ workers: 2 })
     await until(() => FakeWorker.all.length === 2 && FakeWorker.all.every((w) => w.acked))

@@ -51,8 +51,11 @@ export async function startServer(argv: readonly string[], env: Record<string, s
    * whose row cannot be written is refused anyway. */
   const notReady = (): string | undefined => {
     if (stream.draining) return 'draining'
-    // Loaded, not only started: a worker whose load stalls holds its slot and can render nothing.
-    if (!pool.stats().workers.some((w) => !w.closed && w.loaded)) return 'no-render-worker'
+    // Loaded, not only started: a worker whose load stalls holds its slot and can render nothing. A worker that
+    // died is started again here, since a server that is not ready gets no job that would do it.
+    const workers = pool.stats().workers
+    if (workers.some((w) => w.closed)) pool.revive()
+    if (!workers.some((w) => !w.closed && w.loaded)) return 'no-render-worker'
     try { store.probeWritable() } catch { return 'audit-store-not-writable' }
     return undefined
   }
