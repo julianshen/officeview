@@ -312,6 +312,7 @@ jobs:
           echo "$FIRECRACKER_SHA256  firecracker-${FIRECRACKER_VERSION}-x86_64.tgz" | sha256sum -c
           tar -xzf "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
           cp "release-${FIRECRACKER_VERSION}-x86_64/firecracker-${FIRECRACKER_VERSION}-x86_64" firecracker
+          cp "release-${FIRECRACKER_VERSION}-x86_64/jailer-${FIRECRACKER_VERSION}-x86_64" jailer
           ./firecracker --version
           curl -fsSL -o vmlinux "$KERNEL_URL"
           echo "$KERNEL_SHA256  vmlinux" | sha256sum -c
@@ -346,15 +347,23 @@ jobs:
           sudo mkdir -p /opt/ovpy/app/server/src /run/ovpy
           sudo cp -r server/src/python /opt/ovpy/app/server/src/python
           sudo cp server/python/sandbox/second-boundary.sh /opt/ovpy/
-          sudo cp "$RUNNER_TEMP/fc/firecracker" "$RUNNER_TEMP/fc/vmlinux" "$RUNNER_TEMP/fc/rootfs.ext4" "$(command -v bun)" /opt/ovpy/
-          sudo chmod -R a+rX /opt/ovpy
+          sudo cp "$RUNNER_TEMP/fc/firecracker" "$RUNNER_TEMP/fc/jailer" "$RUNNER_TEMP/fc/vmlinux" "$RUNNER_TEMP/fc/rootfs.ext4" "$(command -v bun)" /opt/ovpy/
+          sudo chown -R root:root /opt/ovpy
+          sudo chmod -R u=rwX,go=rX /opt/ovpy
+          # The root helper, its configuration, and the one sudo rule that lets the runner's user call it.
+          sudo install -D -o root -g root -m 0755 server/python/sandbox/ov-pyjail /usr/local/libexec/ov-pyjail
+          sudo mkdir -m 0711 /srv/ovpy-jail
+          printf '%s\n' 'JAILER=/opt/ovpy/jailer' 'FIRECRACKER=/opt/ovpy/firecracker' 'KERNEL=/opt/ovpy/vmlinux' 'ROOTFS=/opt/ovpy/rootfs.ext4' \
+            'BASE=/srv/ovpy-jail' 'RUNNER_USER=ovpyrunner' 'VM_UID_BASE=64000' 'SLOTS=2' 'MEMORY_MIB=512' 'PROCESSES=64' 'SCRATCH_MB=64' | sudo tee /etc/ov-pyjail.conf
+          echo 'ovpyrunner ALL=(root) NOPASSWD: /usr/local/libexec/ov-pyjail' | sudo tee /etc/sudoers.d/ov-pyjail
+          sudo chmod 0440 /etc/sudoers.d/ov-pyjail && sudo visudo -c -q
           sudo chown ovpyrunner:ovpy /run/ovpy && sudo chmod 0750 /run/ovpy
           # A stand-in for where the stream server keeps its keys: the second-boundary test must not be able to read it.
           mkdir -m 0700 "$RUNNER_TEMP/server-private" && echo "not a real key" > "$RUNNER_TEMP/server-private/keys"
           cd /opt/ovpy
           sudo -u ovpyrunner env -i PATH=/usr/bin:/bin HOME=/nonexistent BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 \
             OV_PYRUNNER_LISTEN=/run/ovpy/runner.sock OV_PYRUNNER_FIRECRACKER=/opt/ovpy/firecracker \
-            OV_PYRUNNER_KERNEL=/opt/ovpy/vmlinux OV_PYRUNNER_ROOTFS=/opt/ovpy/rootfs.ext4 OV_PYRUNNER_SERVER_UID="$(id -u)" \
+            OV_PYRUNNER_JAIL=/usr/local/libexec/ov-pyjail OV_PYRUNNER_ROOTFS=/opt/ovpy/rootfs.ext4 OV_PYRUNNER_SERVER_UID="$(id -u)" \
             nohup /opt/ovpy/bun /opt/ovpy/app/server/src/python/pyrunner.ts > "$RUNNER_TEMP/fc/service.log" 2>&1 &
           for i in $(seq 1 60); do sudo test -S /run/ovpy/runner.sock && break; sleep 1; done
           cat "$RUNNER_TEMP/fc/service.log"
@@ -363,6 +372,12 @@ jobs:
 
       - name: Second boundary (an escaped process finds nothing)
         run: |
+          # The runner's user may call the root helper and nothing else as root, and the helper takes a slot number
+          # and nothing else from it.
+          for try in "prepare 99" "prepare ../0" "start 0;id" "shell 0" "prepare" "prepare 0 extra"; do
+            if sudo -u ovpyrunner sudo -n /usr/local/libexec/ov-pyjail $try; then echo "FOUND: ov-pyjail accepted: $try"; exit 1; fi
+          done
+          if sudo -u ovpyrunner sudo -n /bin/true; then echo "FOUND: the runner's user can run another command as root"; exit 1; fi
           sudo -u ovpyrunner env -i PATH=/usr/bin:/bin OV_PYRUNNER_LISTEN=/run/ovpy/runner.sock \
             /opt/ovpy/second-boundary.sh "$RUNNER_TEMP/server-private" "$RUNNER_TEMP/server-private/keys" /root /etc/shadow /etc/sudoers
 
@@ -371,6 +386,7 @@ jobs:
         run: |
           export OV_TEST_FIRECRACKER="{\"binary\":\"$RUNNER_TEMP/fc/firecracker\",\"kernel\":\"$RUNNER_TEMP/fc/vmlinux\",\"rootfs\":\"$RUNNER_TEMP/fc/rootfs.ext4\",\"consoleLog\":\"$RUNNER_TEMP/fc/console.log\"}"
           export OV_TEST_PYRUNNER_SOCKET=/run/ovpy/runner.sock
+          export OV_TEST_JAIL_UIDS=64000,64001
           # `sg`: the group the CI user was just given, which its running shell does not have yet.
           sg ovpy -c "$(command -v bun) test test/python-firecracker.test.ts" 2>&1 | tee "$RUNNER_TEMP/fc/tests.log"
           # A run that skipped any of these has proved nothing.
@@ -383,6 +399,8 @@ jobs:
         run: |
           tail -n 200 "$RUNNER_TEMP/fc/console.log" || true
           cat "$RUNNER_TEMP/fc/service.log" || true
+          sudo ls -laR /srv/ovpy-jail 2>/dev/null | head -60 || true
+          cat /sys/fs/cgroup/cgroup.subtree_control || true
 
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each

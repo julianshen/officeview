@@ -8,10 +8,14 @@
  * which carries the run's frames. `kill` ends the Firecracker process, which
  * ends the guest; the directory that held its socket is removed.
  *
- * Not yet here: the jailer (chroot, cgroups and a dropped user around the
- * Firecracker process itself), and peak memory in `usage`.
+ * Two ways to start it. `jailedFirecrackerBackend` is the one a deployment
+ * uses: the root helper `ov-pyjail` puts Firecracker in a chroot, a cgroup,
+ * empty namespaces and a user of its own. `firecrackerBackend` starts it
+ * directly as the caller's user, for tests of the guest alone.
+ *
+ * Not yet here: peak memory in `usage`.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Probe, SandboxBackend, SandboxLimits, StartedSandbox } from './runner'
@@ -119,6 +123,106 @@ export function firecrackerBackend(options: FirecrackerOptions): SandboxBackend 
           pending.push(bytes)
           flush()
         },
+        read() { return chunks.length ? Promise.resolve(chunks.shift()!) : dead ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve)) },
+        kill,
+        async usage() { return { ms: Date.now() - started, peakMemoryBytes: null } },
+      }
+    },
+  }
+}
+
+export interface JailOptions {
+  /** How the root helper is called: `['sudo', '-n', '/usr/local/libexec/ov-pyjail']`. */
+  helper: string[]
+  /** How many slots the helper's configuration allows. One run holds one slot. */
+  slots: number
+  /** Reported by `probe`. */
+  version: string
+  image: string
+  bootMs?: number
+  consoleLog?: string
+}
+
+/**
+ * Firecracker inside its jailer. The runner chooses a free slot and asks the helper for three fixed things; it sends
+ * no path, limit or option, because the helper takes those only from its root-owned configuration.
+ */
+export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
+  const busy = new Set<number>()
+  const helper = (verb: string, slot: number) => Bun.spawnSync([...options.helper, verb, String(slot)], { env: {}, stdout: 'pipe', stderr: 'pipe' })
+
+  return {
+    async probe(): Promise<Probe> { return { kind: 'firecracker', version: options.version, image: options.image, unsafe: false } },
+
+    async start(_limits: SandboxLimits): Promise<StartedSandbox> {
+      const started = Date.now()
+      let slot = -1
+      for (let i = 0; i < options.slots; i++) if (!busy.has(i)) { slot = i; break }
+      if (slot < 0) throw new Error('no free slot')
+      busy.add(slot)
+      // A slot left behind by a run that died with the runner is cleared before it is used again.
+      helper('kill', slot)
+      const prepared = helper('prepare', slot)
+      if (prepared.exitCode !== 0) { busy.delete(slot); throw new Error(`the jail was not prepared: ${prepared.stderr.toString().trim()}`) }
+      const dir = prepared.stdout.toString().trim()
+
+      const chunks: Array<Uint8Array | null> = [], waiters: Array<(chunk: Uint8Array | null) => void> = []
+      const give = (chunk: Uint8Array | null) => { const waiter = waiters.shift(); if (waiter) waiter(chunk); else chunks.push(chunk) }
+      let guest: import('bun').Socket | null = null
+      let connected!: () => void
+      const connection = new Promise<void>(resolve => { connected = resolve })
+      let dead = false
+      const pending: Uint8Array[] = []
+      const flush = () => {
+        while (guest && pending.length) {
+          const wrote = guest.write(pending[0])
+          if (wrote < 0) return
+          if (wrote < pending[0].length) { pending[0] = pending[0].subarray(wrote); return }
+          pending.shift()
+        }
+      }
+      const path = join(dir, `v.sock_${GUEST_PORT}`)
+      let listener: { stop(force?: boolean): void }
+      try {
+        listener = Bun.listen<undefined>({
+          unix: path,
+          socket: {
+            open(socket) { if (guest) { socket.end(); return } guest = socket; connected() },
+            data(socket, chunk) { if (socket === guest) give(new Uint8Array(chunk)) },
+            drain(socket) { if (socket === guest) flush() },
+            close(socket) { if (socket === guest) give(null) },
+            error(socket) { if (socket === guest) give(null) },
+          },
+        })
+        // The directory passes its group, the slot's user, to the socket. That user may connect; nobody else.
+        chmodSync(path, 0o660)
+      } catch (error) { helper('kill', slot); busy.delete(slot); throw error }
+
+      const log = options.consoleLog ? Bun.file(options.consoleLog) : 'ignore'
+      const proc = Bun.spawn([...options.helper, 'start', String(slot)], { stdin: 'ignore', stdout: log, stderr: log, env: {} })
+      const kill = () => {
+        if (dead) return
+        dead = true
+        listener.stop(true)
+        // The helper kills the slot's cgroup and removes its chroot. The runner cannot signal the jailed process
+        // itself: it runs as another user.
+        helper('kill', slot)
+        give(null)
+        busy.delete(slot)
+      }
+      void proc.exited.then(kill)
+
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const booted = await Promise.race([
+        connection.then(() => true),
+        proc.exited.then(() => false),
+        new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), options.bootMs ?? 8_000) }),
+      ])
+      clearTimeout(timer)
+      if (!booted) { kill(); throw new Error('the jailed microVM did not boot and connect') }
+
+      return {
+        write(bytes) { if (dead || !guest) return; pending.push(bytes); flush() },
         read() { return chunks.length ? Promise.resolve(chunks.shift()!) : dead ? Promise.resolve(null) : new Promise(resolve => waiters.push(resolve)) },
         kill,
         async usage() { return { ms: Date.now() - started, peakMemoryBytes: null } },

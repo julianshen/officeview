@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { firecrackerBackend } from './firecracker'
+import { firecrackerBackend, jailedFirecrackerBackend } from './firecracker'
 import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
 
 const encoder = new TextEncoder()
@@ -181,9 +181,10 @@ function sha256(path: string): Promise<string> {
 export const EXIT_REFUSED = 78
 
 export async function main(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {
-  const options: RunnerOptions = { fallbackGvisor: false, unsafeSharedKernel: false }
+  const options: RunnerOptions & { withoutJailer: boolean } = { fallbackGvisor: false, unsafeSharedKernel: false, withoutJailer: false }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--unsafe-shared-kernel') options.unsafeSharedKernel = true
+    else if (argv[i] === '--without-jailer') options.withoutJailer = true
     else if (argv[i] === '--fallback' && argv[i + 1] === 'gvisor') { options.fallbackGvisor = true; i++ }
     else { console.error(`ov-pyrunner: unknown argument ${argv[i]}`); return EXIT_REFUSED }
   }
@@ -195,11 +196,20 @@ export async function main(argv: string[], env: Record<string, string | undefine
   if ('refused' in decision) { console.error(`ov-pyrunner: refusing to start (${decision.refused}): ${decision.detail}`); return EXIT_REFUSED }
   let backend: SandboxBackend
   if (decision.kind === 'firecracker') {
-    const kernel = env.OV_PYRUNNER_KERNEL, rootfs = env.OV_PYRUNNER_ROOTFS
-    for (const [name, path] of [['OV_PYRUNNER_KERNEL', kernel], ['OV_PYRUNNER_ROOTFS', rootfs]] as const) {
-      if (!path || !path.startsWith('/') || !existsSync(path)) { console.error(`ov-pyrunner: refusing to start: ${name} must be the absolute path of an existing file`); return EXIT_REFUSED }
-    }
-    backend = firecrackerBackend({ binary: env.OV_PYRUNNER_FIRECRACKER ?? 'firecracker', kernel: kernel!, rootfs: rootfs!, image: `sha256:${await sha256(rootfs!)}` })
+    const rootfs = env.OV_PYRUNNER_ROOTFS, jail = env.OV_PYRUNNER_JAIL
+    if (!rootfs || !rootfs.startsWith('/') || !existsSync(rootfs)) { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_ROOTFS must be the absolute path of an existing file'); return EXIT_REFUSED }
+    const image = `sha256:${await sha256(rootfs)}`
+    if (jail) {
+      // The deployment's way: the root helper puts each microVM in a chroot, a cgroup and a user of its own.
+      if (!jail.startsWith('/') || !existsSync(jail)) { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_JAIL must be the absolute path of the ov-pyjail helper'); return EXIT_REFUSED }
+      const version = gatherHostFacts(env).firecracker?.version ?? 'unknown'
+      backend = jailedFirecrackerBackend({ helper: ['sudo', '-n', jail], slots: maxRuns, version, image })
+    } else if (options.withoutJailer) {
+      const kernel = env.OV_PYRUNNER_KERNEL
+      if (!kernel || !kernel.startsWith('/') || !existsSync(kernel)) { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_KERNEL must be the absolute path of an existing file'); return EXIT_REFUSED }
+      console.error('ov-pyrunner: --without-jailer: Firecracker runs as this user with no chroot or cgroup around it. Development only.')
+      backend = firecrackerBackend({ binary: env.OV_PYRUNNER_FIRECRACKER ?? 'firecracker', kernel, rootfs, image })
+    } else { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_JAIL must name the ov-pyjail helper, so that Firecracker runs inside its jailer'); return EXIT_REFUSED }
   } else if (decision.kind === 'shared-kernel') backend = sharedKernelBackend()
   else { console.error(`ov-pyrunner: refusing to start: this host would use ${decision.kind}, and that sandbox kind is not in this build yet`); return EXIT_REFUSED }
   let probe: Probe

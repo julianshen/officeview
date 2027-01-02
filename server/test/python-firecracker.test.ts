@@ -137,6 +137,11 @@ describe.skipIf(!process.env.OV_TEST_PYRUNNER_SOCKET)('a run through ov-pyrunner
     expect(run.ended).toBeNull()
     expect(await run.cell({ id: 0, returns: 'value', code: 'int(pd.Series(xl(%P2%).iloc[:, 1]).sum())', args: { 2: { rows: 3, cols: 2, values: [[1, 10], [2, 20], [3, 40]] } } })).toMatchObject({ result: { value: 70 } })
     expect(await run.cell({ id: 1, returns: 'value', code: 'socket.create_connection(("1.1.1.1", 53), 3)', args: {} })).toMatchObject({ result: { type: 'error' } })
+    // On the host, the microVM's Firecracker is neither root nor the runner service: it is the slot's own user, put
+    // there by the jailer. OV_TEST_JAIL_UIDS names the users the helper's configuration allows.
+    const uids = Bun.spawnSync(['ps', '-C', 'firecracker', '-o', 'uid=']).stdout.toString().trim().split(/\s+/).filter(Boolean)
+    expect(uids.length).toBe(1)
+    expect((process.env.OV_TEST_JAIL_UIDS ?? '').split(',')).toContain(uids[0])
     run.close()
     await link.closed
   }, 120_000)
@@ -146,5 +151,13 @@ describe.skipIf(!process.env.OV_TEST_PYRUNNER_SOCKET)('a run through ov-pyrunner
     expect(c.greeting).toEqual({ step: 'runner', refused: 'busy' })
     a.sandbox.kill(); b.sandbox.kill()
     await Promise.all([a.closed, b.closed, c.closed])
+    // Nothing of either run is left: no process, and the slots can be used again.
+    const left = () => Bun.spawnSync(['ps', '-C', 'firecracker', '-o', 'pid=']).stdout.toString().trim()
+    for (let i = 0; i < 25 && left(); i++) await Bun.sleep(200)
+    expect(left()).toBe('')
+    const again = await connect(path)
+    expect(again.greeting).toMatchObject({ kind: 'firecracker' })
+    again.sandbox.kill()
+    await again.closed
   }, 120_000)
 })
