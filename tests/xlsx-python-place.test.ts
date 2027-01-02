@@ -103,6 +103,18 @@ describe('placePythonResult', () => {
     expect(doc.sheets[0].rows.map(line => line.index).sort()).toEqual([0, 1, 2, 3])
   })
 
+  it('a picture the file saved for the cell goes when a fresh value takes its place; other pictures stay', async () => {
+    const doc = await open(`<row r="1">${PY}<c r="B1"><f>_xlfn._xlws.PY(1,0)</f><v>2</v></c></row>`)
+    const sheet = doc.sheets[0]
+    const picture = (ref: string) => ({ source: { partPath: 'xl/media/image1.png', treePath: `python/${ref}`, element: 'pythonCellPicture', representation: 'native' } }) as never
+    const record = (ref: string) => ({ id: `python/${ref}`, kind: 'twoCell', from: { col: 0, row: 0, colOffEmu: 0, rowOffEmu: 0 }, to: { col: 1, row: 1, colOffEmu: 0, rowOffEmu: 0 } }) as never
+    sheet.drawings = [picture('A1'), picture('B1')]
+    sheet.drawingAnchors = { records: [record('A1'), record('B1')], unresolved: 0 }
+    placePythonResult(doc, 0, 'A1', { type: 'error', error: '#PYTHON!' })
+    expect(sheet.drawings.map(drawing => drawing.source?.treePath)).toEqual(['python/B1'])
+    expect(sheet.drawingAnchors.records.map(entry => entry.id)).toEqual(['python/B1'])
+  })
+
   it('an error and an error inside a grid are errors in the cells, not text', async () => {
     const doc = await open(`<row r="1">${PY}<c r="D1"><f>ISERROR(A1)</f><v>0</v></c></row>`)
     placePythonResult(doc, 0, 'A1', { type: 'error', error: '#CALC!' })

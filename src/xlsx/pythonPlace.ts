@@ -171,6 +171,12 @@ export function placePythonResult(doc: XlsxDocument, sheetIndex: number, ref: st
     write(anchor, blocked ? { error: '#SPILL!' } : fresh.type === 'error' ? { error: fresh.error } : fresh.type === 'scalar' ? fresh.value : null)
   }
 
+  // A picture the file saved for this cell showed its old result: it goes with it. (A fresh picture is not placed
+  // here at all, so a cell that still returns one keeps what the file saved.)
+  const picture = `python/${anchor.ref}`
+  if (sheet.drawings?.some(drawing => drawing.source?.treePath === picture)) sheet.drawings = sheet.drawings.filter(drawing => drawing.source?.treePath !== picture)
+  if (sheet.drawingAnchors?.records.some(record => record.id === picture)) sheet.drawingAnchors.records = sheet.drawingAnchors.records.filter(record => record.id !== picture)
+
   noteWorkbookCellsChanged(doc)
   const changed: Rect = {
     minRow: row, minCol: col,
