@@ -148,7 +148,19 @@ export interface JailOptions {
  */
 export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
   const busy = new Set<number>()
-  const helper = (verb: string, slot: number) => Bun.spawnSync([...options.helper, verb, String(slot)], { env: {}, stdout: 'pipe', stderr: 'pipe' })
+  // Never waited for with the service stopped: other runs go on while the helper works.
+  const helper = async (verb: string, slot: number) => {
+    const proc = Bun.spawn([...options.helper, verb, String(slot)], { env: {}, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+    const [exitCode, stdout, stderr] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+    return { exitCode, stdout, stderr }
+  }
+  /** The slot is free again only once the helper has killed what was in it and removed its chroot. */
+  const clearing = new Set<Promise<void>>()
+  const release = (slot: number) => {
+    const done: Promise<void> = helper('kill', slot).then(() => {}, () => {}).then(() => { busy.delete(slot); clearing.delete(done) })
+    clearing.add(done)
+    return done
+  }
 
   return {
     async probe(): Promise<Probe> { return { kind: 'firecracker', version: options.version, image: options.image, unsafe: false } },
@@ -156,14 +168,19 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
     async start(_limits: SandboxLimits): Promise<StartedSandbox> {
       const started = Date.now()
       let slot = -1
-      for (let i = 0; i < options.slots; i++) if (!busy.has(i)) { slot = i; break }
+      for (;;) {
+        for (let i = 0; i < options.slots; i++) if (!busy.has(i)) { slot = i; break }
+        // A run that just ended may still be clearing its slot: that is waited for, and nothing else is.
+        if (slot >= 0 || clearing.size === 0) break
+        await Promise.race(clearing)
+      }
       if (slot < 0) throw new Error('no free slot')
       busy.add(slot)
       // A slot left behind by a run that died with the runner is cleared before it is used again.
-      helper('kill', slot)
-      const prepared = helper('prepare', slot)
-      if (prepared.exitCode !== 0) { busy.delete(slot); throw new Error(`the jail was not prepared: ${prepared.stderr.toString().trim()}`) }
-      const dir = prepared.stdout.toString().trim()
+      await helper('kill', slot)
+      const prepared = await helper('prepare', slot)
+      if (prepared.exitCode !== 0) { busy.delete(slot); throw new Error(`the jail was not prepared: ${prepared.stderr.trim()}`) }
+      const dir = prepared.stdout.trim()
 
       const chunks: Array<Uint8Array | null> = [], waiters: Array<(chunk: Uint8Array | null) => void> = []
       const give = (chunk: Uint8Array | null) => { const waiter = waiters.shift(); if (waiter) waiter(chunk); else chunks.push(chunk) }
@@ -195,7 +212,7 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         })
         // The directory passes its group, the slot's user, to the socket. That user may connect; nobody else.
         chmodSync(path, 0o660)
-      } catch (error) { helper('kill', slot); busy.delete(slot); throw error }
+      } catch (error) { void release(slot); throw error }
 
       // The helper's and the guest console's last words are kept for the operator's log when a start fails. They are
       // read to the end so that a chatty guest never blocks on a full pipe, and they are never sent to a client.
@@ -213,9 +230,8 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         listener.stop(true)
         // The helper kills the slot's cgroup and removes its chroot. The runner cannot signal the jailed process
         // itself: it runs as another user.
-        helper('kill', slot)
         give(null)
-        busy.delete(slot)
+        void release(slot)
       }
       // The helper's process ending says nothing: the jailer moves Firecracker into a new process namespace and
       // exits. The microVM is known alive by its connection, and dead when that closes or a limit passes.

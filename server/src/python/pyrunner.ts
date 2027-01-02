@@ -124,7 +124,13 @@ export function serve(options: ServeOptions): { stop(): void; busy(): number } {
       open(socket) {
         socket.data = { run: null }
         const release = gate.enter()
-        if (!release) { socket.write(greetingFrame({ step: 'runner', refused: 'busy' })); socket.end(); return }
+        if (!release) {
+          // The refusal is sent, and the close follows a moment later: closed in the same instant as it opened, a
+          // connection can reach the client as a reset with the refusal lost.
+          socket.write(greetingFrame({ step: 'runner', refused: 'busy' }))
+          setTimeout(() => socket.end(), 100)
+          return
+        }
         const run: Run = { sandbox: null, release, timer: setTimeout(() => end(socket), lifetime), received: 0, queue: [], over: false, drained: null }
         socket.data.run = run
         options.backend.start(limits).then(async sandbox => {
