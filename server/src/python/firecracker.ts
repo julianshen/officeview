@@ -203,7 +203,8 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
       let tail = ''
       const keep = async (stream: ReadableStream<Uint8Array>) => {
         const decoder = new TextDecoder()
-        for await (const chunk of stream) tail = (tail + decoder.decode(chunk, { stream: true })).slice(-2000)
+        const reader = stream.getReader()
+        for (;;) { const { value, done } = await reader.read(); if (done) break; tail = (tail + decoder.decode(value, { stream: true })).slice(-2000) }
       }
       const drained = Promise.all([keep(proc.stdout), keep(proc.stderr)]).catch(() => {})
       const kill = () => {
