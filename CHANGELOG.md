@@ -12,6 +12,10 @@ in git history.
 
 ### Added
 
+- **Stream server: health, metrics and a clean shutdown.** `OV_METRICS_PORT` opens a second port with `/healthz`,
+  `/readyz` and Prometheus `/metrics`. On SIGTERM the server stops taking new sockets, serves open sessions for
+  `OV_DRAIN_SECONDS` (default 30), closes the rest with code 1012 and exits. Each audit row now records the server
+  version, and the image named in `OV_IMAGE`. See `server/README.md`.
 - **Python cells can be run by the stream server, off by default.** With `OV_PYTHON=missing` or `OV_PYTHON=always` and `OV_PYTHON_RUNNER` set to the socket of the runner service (`ov-pyrunner`), a workbook's Python in Excel cells are run in the runner's sandbox, never in the stream server and never in the browser. The first viewer sees the saved results with a line saying Python is running; when the run ends the viewer opens the document again and shows the fresh results, with the formulas that read them recalculated. Later viewers get the fresh results at once. `OV_PYTHON` with no runner refuses to start.
 - `policy.python: false` in an `authorize` decision shows that viewer the saved results. It can only narrow.
 - The audit row of a session records what it was shown and, for fresh results, the run: mode, sandbox kind, version and image, how many cells ran, were replaced, failed and differ from the saved results, the time, and why it ended early. No script text and no cell value is recorded.

@@ -181,6 +181,8 @@ export interface StreamServerOptions {
   documentCacheBytes?: number
   /** §14 render-cache ceiling (`OV_RENDER_CACHE_MB`). Default `RENDER_CACHE_BYTES`. */
   renderCacheBytes?: number
+  /** Written into every audit row as `server` (`version.ts`, `OV_IMAGE`). Left out, rows carry none. */
+  serverInfo?: { version: string; image?: string }
   /** Open sockets this process accepts before it answers 503 (`OV_MAX_SOCKETS`). Default 256. */
   maxSockets?: number
   /** Ranges whose `X-Forwarded-For` is believed (`OV_TRUSTED_PROXIES`, `client-ip.ts`). Default none: the socket
@@ -362,6 +364,11 @@ export function createStreamServer(o: StreamServerOptions) {
    * gone on teardown. So does its print state (`printedPages`, the running job). */
   const sessionDoc = new Map<string, TextSlot & PrintSlot & { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; /** `openedAt(url)` of the open; a resume must come from the same. */ openedAt: string; tokenExp: number; /** Layer-1 issuance, fixed for the sid's life (a resume keeps it). */ forensic?: Issued; /** Piece 5 (D2): `sessionMediaKey`, 32 random bytes fixed for the sid's life (a resume keeps it). */ mediaKey: Uint8Array; /** Piece 5 (Task 9). */ media: MediaSlot; /** The sid's in-flight search (R6: one per sid); survives resume. */ search?: SearchRun; /** Stage 4b (P6): the sid's in-flight `sheet-find` (one per sid; a newer one supersedes it). */ sheetFind?: SearchRun; /** Stage 4a: the HELLO's validated `features`, fixed for the sid (a resume must present the same list). */ features: readonly string[]; /** Stage 4a: fixed at open. */ sheetMode: SheetMode; /** Stage 4b (P1): true iff the document is in tiles mode and `features` hold `sheet-view@1`; fixed for the sid (a resume presents the same features). */ sheetView: boolean; /** Stage 4a (R9): fixed at open; survives resume. */ clock: SheetClock; /** Stage 4a (R4): the sid's `tiles` batches in progress (by reqId), its tile slots, and the `(sheetId, viewGen)` views already recorded in `sheet_views`. */ tiles: TileState; /** Stage 4b (S4 §6.3): the sid's per-sheet sizes and `viewGen`; survives resume, disposed at teardown. */ views: SessionViews; /** Stage 4c (P6): the value lists issued to the sid; survives resume. */ lists: ListLedger; /** Stage 4c (P8): the sid's `sheet-sort`/`sheet-filter` ops in progress (by reqId), for `sheet-cancel`; resume and teardown cancel every one. */ viewOps: Map<number, ViewOp> }>()
   const sockets = new Set<WS>()
+  // Operations counters (`ops.ts`): read through `stats()`, never reset.
+  const counters = { sessionsOpened: 0, closes: {} as Record<string, number>, upgradesRefused: {} as Record<string, number> }
+  const bump = (counts: Record<string, number>, key: string) => { counts[key] = (counts[key] ?? 0) + 1 }
+  /** Set by `drain()`: no new socket is accepted, and the process is about to stop. */
+  let draining = false
   /** Per-sid rate state survives resume (it belongs to the session, not the socket). */
   const sessionRates = new Map<string, SessionRates>()
   /** Units and (Stage 4a) canonical sheet tiles, under one 512 MiB ceiling; a tile key never equals a unit key (its `tile` field is hashed). */
@@ -393,6 +400,7 @@ export function createStreamServer(o: StreamServerOptions) {
   const close = (ws: WS, name: CloseName | 'superseded') => {
     if (ws.data.phase === 'closed') return
     const code = name === 'superseded' ? 4409 : CLOSE[name]
+    bump(counters.closes, name)
     // D1 (fix round 1): a server-initiated close ends the session's media now, not at the peer's close handshake.
     const sid = ws.data.sid
     if (sid && table.get(sid)?.activeSocket === (ws as unknown)) endMedia(sessionDoc.get(sid))
@@ -562,13 +570,14 @@ export function createStreamServer(o: StreamServerOptions) {
       // The issuance row is durable before anything is committed or sent; a failed write refuses the session.
       const startedAt = nowSec()
       try {
-        audit.record(sid, { ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode, ...(python ? { python } : {}) })
+        audit.record(sid, { ...(o.serverInfo ? { server: o.serverInfo } : {}), ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode, ...(python ? { python } : {}) })
       } catch { return close(ws, 'policy-refused') }
       table.create({ sid, docRef, ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), role: policy.role, effectivePolicy: policy, activeSocket: ws as never, jti: token.jti, startedAt })
       sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, charge, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), ...(python ? { python } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
       sessionRates.set(sid, ws.data.rates)
       ws.data.sid = sid
       committed = true
+      counters.sessionsOpened++
       sendManifest(ws, reqId, sid, token.token)
       scheduleRenew(ws, sid, token.exp)
       // The run is the workbook's, not this session's: it goes on if this viewer leaves, and the next open finds it.
@@ -617,7 +626,8 @@ export function createStreamServer(o: StreamServerOptions) {
       try { audit.recordServices(s.sid, { copy: policy!.copy, textA11y: policy!.textA11y, print: policy!.print, notes: canNotes(policy!), media: canMedia }) } catch { return close(ws, 'policy-refused') }
     }
     const old = s.activeSocket as unknown as WS | undefined
-    if (old && old !== ws && old.data) { old.data.phase = 'closed'; for (const t of old.data.timers) clearTimeout(t); wakeDrain(old) }
+    // The table closes the old socket itself (4409), past `close()`: it is counted here.
+    if (old && old !== ws && old.data) { if (old.data.phase !== 'closed') bump(counters.closes, 'superseded'); old.data.phase = 'closed'; for (const t of old.data.timers) clearTimeout(t); wakeDrain(old) }
     // D1: the superseded socket's close is an implicit media-end (its deliveries stop on their own alive check).
     if (old !== ws) endMedia(sd)
     // F21: a `'sheet'` op of the old socket is over; the re-issued op sees a clean flag.
@@ -2452,16 +2462,19 @@ export function createStreamServer(o: StreamServerOptions) {
     return refuse(ws, m.reqId, 'policy-refused')
   }
 
+  let drainDone: Promise<void> | undefined
   const server = {
     fetch(req: Request, srv: Server<Conn>): Response | undefined {
       const url = new URL(req.url)
       if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== (o.path ?? '/stream')) return new Response('Not Found', { status: 404 })
       const origin = req.headers.get('origin') ?? ''
-      if (!o.originAllowlist.includes(origin)) return new Response('Forbidden', { status: 403 })
-      if (sockets.size >= (o.maxSockets ?? PROCESS_SOCKETS)) return new Response('Busy', { status: 503 })
+      const refuse = (body: string, status: number) => { bump(counters.upgradesRefused, String(status)); return new Response(body, { status }) }
+      if (!o.originAllowlist.includes(origin)) return refuse('Forbidden', 403)
+      if (draining) return refuse('Draining', 503)
+      if (sockets.size >= (o.maxSockets ?? PROCESS_SOCKETS)) return refuse('Busy', 503)
       const ip = clientAddress(srv.requestIP(req)?.address ?? 'unknown', req.headers.get('x-forwarded-for'), o.trustedProxies ?? [])
       const gate = ipRates.admit(ip, now())
-      if (gate !== 'ok') return new Response('Too Many Requests', { status: 429 })
+      if (gate !== 'ok') return refuse('Too Many Requests', 429)
       const data: Conn = { ip, origin, url: req.url, headers: req.headers, phase: 'hello', rates: new SessionRates(o.rates), timers: new Set(), missingFaces: [], drainWaiters: new Set(), gone: new AbortController(), turns: {} }
       if (srv.upgrade(req, { data })) return undefined
       ipRates.release(ip)
@@ -2534,8 +2547,31 @@ export function createStreamServer(o: StreamServerOptions) {
       const hit = renderCache.get(renderKey(keyFields(sd.doc, markOf(sd.policy, sd.decision), unitIndex, scale, 'final-raster'))) as RenderedUnit | undefined
       return hit?.kind === 'raster' ? hit.png : undefined
     },
+    /**
+     * Shutdown, first half (SIGTERM): from now every new socket is answered 503, and open sessions go on being
+     * served. Resolves once no socket is open, or after `windowMs`, when each socket still open is closed with 1012
+     * (service restart) so its viewer opens a new session elsewhere. Sessions are not kept for a resume: the process
+     * is stopping. Idempotent: a second call returns the first one's promise.
+     */
+    drain(windowMs: number): Promise<void> {
+      if (drainDone) return drainDone
+      draining = true
+      return drainDone = new Promise<void>((done) => {
+        const finish = () => { clearInterval(watch); clearTimeout(limit); done() }
+        const watch = setInterval(() => { if (!sockets.size) finish() }, 50)
+        const limit = setTimeout(() => {
+          for (const ws of [...sockets]) {
+            if (ws.data.phase !== 'closed') { bump(counters.closes, 'service-restart'); ws.data.phase = 'closed'; ws.data.gone.abort() }
+            try { ws.close(1012, 'service-restart') } catch { /* already gone */ }
+          }
+          finish()
+        }, Math.max(0, windowMs))
+        if (!sockets.size) finish()
+      })
+    },
+    get draining() { return draining },
     table,
-    stats: () => ({ sockets: sockets.size, sessions: table.size, docs: docs.size, cache: { entries: renderCache.count, bytes: renderCache.size }, pool: o.pool.stats(), forensic: { ...forensicStats, carriers: [...forensicStats.carriers] }, media: { deliveries: mediaDeliveries } }),
+    stats: () => ({ draining, counters: { sessionsOpened: counters.sessionsOpened, closes: { ...counters.closes }, upgradesRefused: { ...counters.upgradesRefused } }, sockets: sockets.size, sessions: table.size, docs: docs.size, cache: { entries: renderCache.count, bytes: renderCache.size }, pool: o.pool.stats(), forensic: { ...forensicStats, carriers: [...forensicStats.carriers] }, media: { deliveries: mediaDeliveries } }),
   }
   return server
 }

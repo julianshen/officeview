@@ -51,6 +51,9 @@ export interface AuditRow {
    * (`running`), or `saved` with nothing run for it (`not-run`, with why). No script text and no cell value is kept.
    */
   python?: { shown: 'fresh'; run: PythonJobReport } | { shown: 'saved'; state: 'running' } | { shown: 'saved'; state: 'not-run'; why: string }
+  /** The build that served the session: its version, and the container image when the deployment names one
+   * (`OV_IMAGE`). The trace tool must re-render with the same build. A row stored before this has none. */
+  server?: { version: string; image?: string }
 }
 /** `notes` is whether this sid may get speaker notes (`canNotes`: presenter role and policy), Stage 3c. `media`
  * (piece 5): whether the sid is served media in shows (`can.media`). */

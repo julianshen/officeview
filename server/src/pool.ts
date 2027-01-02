@@ -1104,6 +1104,22 @@ export class Pool {
     if (!this.disposed) this.attach(slot)
   }
 
+  private reviving = new Set<Slot>()
+  /**
+   * Starts a fresh worker in every slot whose worker has closed, without waiting for a job to ask. A closed worker is
+   * otherwise replaced by the next job on its slot; a server that is not ready is sent no jobs, so its last worker
+   * dying would leave it not ready for good. One attempt per slot at a time; a worker that does not start leaves the
+   * slot closed for the next call. Never throws.
+   */
+  revive(): void {
+    if (this.disposed) return
+    for (const slot of this.slots) {
+      if (!slot.closed || this.reviving.has(slot)) continue
+      this.reviving.add(slot)
+      void this.exclusive(slot, async () => {}).catch(() => {}).finally(() => { this.reviving.delete(slot) })
+    }
+  }
+
   /** Releases a parse (document-ledger eviction); the bytes stay, so a later
    * request re-parses on the same worker. */
   dropParsed(docRef: string, policy: 'visible-only' | 'full'): void {
@@ -1138,7 +1154,7 @@ export class Pool {
 
   stats() {
     return {
-      workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed })),
+      workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed, loaded: s.worker.loaded })),
       reserved: this.admission.reserved, running: this.admission.runningCount, queued: this.admission.queued,
       prep: { ...this.prep, bound: this.slots.length * SHOW_BUILD_BYTES },
       retired: this.retired, recycled: this.recycled, encodes: this.encodes, sheetPreps: this.sheetPreps, unitsPrepares: this.unitsPrepares, viewReleases: this.viewReleases, affinity: Object.fromEntries(this.affinity), unitSizes: this.unitSizes.size,
