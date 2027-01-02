@@ -585,7 +585,8 @@ export function createStreamServer(o: StreamServerOptions) {
       try { audit.recordServices(s.sid, { copy: policy!.copy, textA11y: policy!.textA11y, print: policy!.print, notes: canNotes(policy!), media: canMedia }) } catch { return close(ws, 'policy-refused') }
     }
     const old = s.activeSocket as unknown as WS | undefined
-    if (old && old !== ws && old.data) { old.data.phase = 'closed'; for (const t of old.data.timers) clearTimeout(t); wakeDrain(old) }
+    // The table closes the old socket itself (4409), past `close()`: it is counted here.
+    if (old && old !== ws && old.data) { if (old.data.phase !== 'closed') bump(counters.closes, 'superseded'); old.data.phase = 'closed'; for (const t of old.data.timers) clearTimeout(t); wakeDrain(old) }
     // D1: the superseded socket's close is an implicit media-end (its deliveries stop on their own alive check).
     if (old !== ws) endMedia(sd)
     // F21: a `'sheet'` op of the old socket is over; the re-issued op sees a clean flag.
