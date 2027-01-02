@@ -1140,9 +1140,9 @@ reuses a layout made with the other setting.
 Off by default. A workbook with Python in Excel cells then shows the results
 the file saved, and nothing is run.
 
-**Not for production yet.** The sandbox has automated escape tests, but its
-isolation has not been reviewed by a second person and the Kubernetes backend
-is not built. Use it on a test deployment only.
+**Not for production yet.** The sandbox has automated escape tests, on a
+Firecracker host and on a Kubernetes cluster, but its isolation has not been
+reviewed by a second person. Use it on a test deployment only.
 
 `OV_PYTHON` is `off` (default), `missing` (a Python cell with no usable saved
 result is run) or `always` (every Python cell is run). `OV_PYTHON_RUNNER` is
@@ -1192,6 +1192,72 @@ The audit row of a session (`python`) records what it was shown and, for
 fresh results, the run: mode, sandbox kind, version and image, the number of
 cells that ran, were replaced, failed and differ from the saved results, the
 time, and why it ended early. It holds no script text and no cell value.
+
+### Python cells on Kubernetes (`ov-pyrunner --kubernetes`)
+
+On a cluster the runner starts no sandbox itself. Each run is one pod, made
+under a sandboxed RuntimeClass (Kata Containers for a microVM, or gVisor),
+spoken to over its attached standard input and output through the Kubernetes
+API, and deleted when the run ends. A pod is never used twice. The pod has no
+service account token, no environment, a read-only root, 64 MiB of
+memory-backed scratch, 512 MiB of memory, one CPU, and a NetworkPolicy that
+lets nothing in or out.
+
+The runner is a second container in the stream server's pod, under its own
+user, sharing only the directory that holds its Unix socket. Its service
+account's token is mounted into the runner's container alone (a projected
+volume; the pod itself has `automountServiceAccountToken: false`), so the
+stream server holds no cluster rights and the runner holds none of the
+server's settings.
+
+| Setting | Meaning |
+| --- | --- |
+| `OV_PYRUNNER_NAMESPACE` | The namespace sandbox pods are made in. |
+| `OV_PYRUNNER_RUNTIME_CLASS` | The RuntimeClass of every sandbox pod. |
+| `OV_PYRUNNER_POD_IMAGE` | The sandbox image (`python/sandbox/Dockerfile`), by digest: `name@sha256:...`. A tag is refused. |
+| `OV_PYRUNNER_NODE_POOL` | `label=value`: the label of the nodes kept for sandbox pods, which must also carry it as a `NoSchedule` taint. |
+| `OV_PYRUNNER_GVISOR_VERSION` | For a gVisor RuntimeClass only: the `runsc` release on those nodes. A cluster cannot be asked for it. |
+
+`deploy/kubernetes/python-sandbox.yaml` holds the namespace, the runner's
+rights, the NetworkPolicy, a quota and an admission policy;
+`runtimeclass-gvisor.yaml` is an example RuntimeClass. The runner checks the
+cluster when it starts and exits with code 78 and the reason when:
+
+- the RuntimeClass is missing, or its handler is not `kata`, `kata-*`,
+  `runsc` or `gvisor` (an ordinary container runtime shares the node's
+  kernel, and a name nobody checked is not trusted);
+- gVisor's declared release is missing or older than the minimum;
+- the namespace does not enforce the `restricted` Pod Security Standard;
+- the node pool is empty, or one of its nodes lacks the taint;
+- no NetworkPolicy denies the sandbox pods all traffic in and out;
+- the runner's own account may read Secrets there, or make pods in another
+  namespace;
+- any of these could not be read.
+
+`--kubernetes` takes no other sandbox flag: nothing trades the cluster's
+sandbox for a weaker one.
+
+A sandbox pod must have no network device but loopback. A NetworkPolicy is
+put in force some time after a pod starts (in CI a pod reached the internet
+in its first moments, with the policy in place), so the policy is only the
+second layer: the pod's first program, `pod-init`, checks the devices before
+it starts the run, and refuses to run when there is one. Set the sandbox
+runtime on the sandbox nodes to give pods no network: for gVisor,
+`network = "none"` in the `runsc.toml` the containerd runtime entry names
+(`kind-gvisor.sh` shows both files). Kata Containers has not been tried here.
+
+What the runner cannot check, and the deployment must provide: a network
+plugin that enforces NetworkPolicy; the admission policy of
+`python-sandbox.yaml`, which makes the API server refuse any pod in the
+sandbox namespace that is not a sandbox pod, whoever asks; the kubelet's pod
+process limit (`podPidsLimit`) on the sandbox nodes; and the image pulled to
+those nodes ahead of the first run, so that no run waits for a download.
+
+`python/sandbox/kind-gvisor.sh` makes such a cluster on one machine (kind,
+with gVisor on the sandbox node). CI runs the escape tests there as the
+runner's own service account: no network, no token, nothing written outside
+scratch, limits held, pods gone after a run, and the runner's account and
+the namespace refusing everything else.
 
 Not yet: a picture or an object from a fresh run (the cell keeps what the
 file saved); charts and sparklines that read Python cells (drawn from the

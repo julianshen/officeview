@@ -1,0 +1,17 @@
+# An example RuntimeClass for gVisor: `runsc` is the name of the runtime in the nodes' containerd configuration. With
+# gVisor, give the runner OV_PYRUNNER_GVISOR_VERSION, the runsc release the sandbox nodes run (`runsc --version`).
+# For Kata Containers, use the RuntimeClass its installer makes (kata-qemu, kata-clh, kata-fc) and change the name in
+# the admission policy of python-sandbox.yaml to match.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+scheduling:
+  nodeSelector:
+    officeview.dev/sandbox: python
+  tolerations:
+    - key: officeview.dev/sandbox
+      operator: Equal
+      value: python
+      effect: NoSchedule

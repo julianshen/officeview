@@ -9,14 +9,16 @@
  * sandbox on every way out. It never reads the frames it carries: the
  * stream server decodes them, and treats them as hostile.
  *
- * It holds two sandbox kinds: the Firecracker microVM, used wherever KVM and
- * Firecracker are present, and the plain child process behind
+ * It holds three sandbox kinds: the Firecracker microVM, used wherever KVM
+ * and Firecracker are present; a pod per run under a sandboxed RuntimeClass,
+ * with `--kubernetes`; and the plain child process behind
  * `--unsafe-shared-kernel`, which is for development and is no isolation.
  */
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { firecrackerBackend, jailedFirecrackerBackend } from './firecracker'
+import { clusterSettings, decideCluster, gatherClusterFacts, inClusterAccess, kubeApi, kubernetesBackend, sweepSandboxPods } from './kubernetes'
 import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
 
 const encoder = new TextEncoder()
@@ -193,9 +195,12 @@ export async function main(argv: string[], env: Record<string, string | undefine
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--unsafe-shared-kernel') options.unsafeSharedKernel = true
     else if (argv[i] === '--without-jailer') options.withoutJailer = true
+    else if (argv[i] === '--kubernetes') options.kubernetes = true
     else if (argv[i] === '--fallback' && argv[i + 1] === 'gvisor') { options.fallbackGvisor = true; i++ }
     else { console.error(`ov-pyrunner: unknown argument ${argv[i]}`); return EXIT_REFUSED }
   }
+  // A cluster gives a sandbox or the runner does not start: no flag trades it for something weaker.
+  if (options.kubernetes && (options.unsafeSharedKernel || options.fallbackGvisor || options.withoutJailer)) { console.error('ov-pyrunner: --kubernetes takes no other sandbox flag'); return EXIT_REFUSED }
   const listen = env.OV_PYRUNNER_LISTEN
   if (!listen || !listen.startsWith('/')) { console.error('ov-pyrunner: OV_PYRUNNER_LISTEN must be the absolute path of a Unix socket'); return EXIT_REFUSED }
   const maxRuns = env.OV_PYRUNNER_MAX_RUNS === undefined ? 2 : Number(env.OV_PYRUNNER_MAX_RUNS)
@@ -218,6 +223,18 @@ export async function main(argv: string[], env: Record<string, string | undefine
       console.error('ov-pyrunner: --without-jailer: Firecracker runs as this user with no chroot or cgroup around it. Development only.')
       backend = firecrackerBackend({ binary: env.OV_PYRUNNER_FIRECRACKER ?? 'firecracker', kernel, rootfs, image })
     } else { console.error('ov-pyrunner: refusing to start: OV_PYRUNNER_JAIL must name the ov-pyjail helper, so that Firecracker runs inside its jailer'); return EXIT_REFUSED }
+  } else if (decision.kind === 'kubernetes') {
+    const settings = clusterSettings(env)
+    if ('refused' in settings) { console.error(`ov-pyrunner: refusing to start (${settings.refused}): ${settings.detail}`); return EXIT_REFUSED }
+    const access = inClusterAccess(env)
+    if (!access) { console.error('ov-pyrunner: refusing to start: --kubernetes needs the runner to be in a pod with a service account'); return EXIT_REFUSED }
+    const api = kubeApi(access)
+    const facts = await gatherClusterFacts(api, settings)
+    const cluster = decideCluster(settings, facts)
+    if ('refused' in cluster) { console.error(`ov-pyrunner: refusing to start (${cluster.refused}): ${cluster.detail}`); return EXIT_REFUSED }
+    // Pods an earlier runner left behind hold nothing this one needs.
+    await sweepSandboxPods(api, settings)
+    backend = kubernetesBackend({ api, settings, handler: cluster.handler, version: facts.version })
   } else if (decision.kind === 'shared-kernel') backend = sharedKernelBackend()
   else { console.error(`ov-pyrunner: refusing to start: this host would use ${decision.kind}, and that sandbox kind is not in this build yet`); return EXIT_REFUSED }
   let probe: Probe

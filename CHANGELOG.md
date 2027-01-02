@@ -21,6 +21,7 @@ in git history.
   `OV_DRAIN_SECONDS` (default 30), closes the rest with code 1012 and exits. Each audit row now records the server
   version, and the image named in `OV_IMAGE`. See `server/README.md`.
 - **Python cells can be run by the stream server, off by default.** With `OV_PYTHON=missing` or `OV_PYTHON=always` and `OV_PYTHON_RUNNER` set to the socket of the runner service (`ov-pyrunner`), a workbook's Python in Excel cells are run in the runner's sandbox, never in the stream server and never in the browser. The first viewer sees the saved results with a line saying Python is running; when the run ends the viewer opens the document again and shows the fresh results, with the formulas that read them recalculated. Later viewers get the fresh results at once. `OV_PYTHON` with no runner refuses to start.
+- **Python cells on Kubernetes.** `ov-pyrunner --kubernetes` runs each run in a pod of its own under a sandboxed RuntimeClass (Kata Containers or gVisor), spoken to through the Kubernetes API and deleted at the end. The runner refuses a cluster whose RuntimeClass is not a sandbox, whose sandbox namespace, node pool or NetworkPolicy does not hold the pods in, or where its own account can do more than make sandbox pods. Manifests are in `server/deploy/kubernetes`; see "Python cells on Kubernetes" in `server/README.md`.
 - `policy.python: false` in an `authorize` decision shows that viewer the saved results. It can only narrow.
 - The audit row of a session records what it was shown and, for fresh results, the run: mode, sandbox kind, version and image, how many cells ran, were replaced, failed and differ from the saved results, the time, and why it ended early. No script text and no cell value is recorded.
 - The viewer sends the `python@1` feature with the sheet features and understands one new server message, `python-state`. Either side can be upgraded first: an older viewer or an older server shows the saved results.
@@ -28,7 +29,7 @@ in git history.
 
 ### Known limits of running Python cells
 
-- **Not for production yet.** The sandbox has automated escape tests, but it has not had its isolation review by a second person, and the Kubernetes backend is not built. Leave `OV_PYTHON` off outside a test deployment.
+- **Not for production yet.** The sandbox has automated escape tests, on a Firecracker host and on a Kubernetes cluster, but it has not had its isolation review by a second person. Leave `OV_PYTHON` off outside a test deployment.
 - A picture or an object from a fresh run is not drawn: that cell keeps what the file saved, and the line says the results are mixed.
 - A chart, a sparkline or a picture that reads Python cells is drawn from the saved results.
 - `xl()` reads cells and ranges. A table, a defined name or a connection is an error in the script.

@@ -48,7 +48,7 @@ export interface SandboxBackend {
 export const GVISOR_MINIMUM = 'release-20261130.0'
 
 /** The runner's own settings. Any other `OV_` variable in its environment is a server setting that leaked to it. */
-export const RUNNER_SETTINGS = ['OV_PYRUNNER_LISTEN', 'OV_PYRUNNER_IMAGE', 'OV_PYRUNNER_MAX_RUNS', 'OV_PYRUNNER_SERVER_UID', 'OV_PYRUNNER_FIRECRACKER', 'OV_PYRUNNER_KERNEL', 'OV_PYRUNNER_ROOTFS', 'OV_PYRUNNER_JAIL'] as const
+export const RUNNER_SETTINGS = ['OV_PYRUNNER_LISTEN', 'OV_PYRUNNER_IMAGE', 'OV_PYRUNNER_MAX_RUNS', 'OV_PYRUNNER_SERVER_UID', 'OV_PYRUNNER_FIRECRACKER', 'OV_PYRUNNER_KERNEL', 'OV_PYRUNNER_ROOTFS', 'OV_PYRUNNER_JAIL', 'OV_PYRUNNER_NAMESPACE', 'OV_PYRUNNER_RUNTIME_CLASS', 'OV_PYRUNNER_POD_IMAGE', 'OV_PYRUNNER_NODE_POOL', 'OV_PYRUNNER_GVISOR_VERSION'] as const
 
 /** What the runner learned about its host at start. `null` means the fact could not be read. */
 export interface HostFacts {
@@ -73,6 +73,8 @@ export interface RunnerOptions {
   fallbackGvisor: boolean
   /** `--unsafe-shared-kernel`: a plain container, for development only. */
   unsafeSharedKernel: boolean
+  /** `--kubernetes`: every run is a pod of the cluster the runner is in. The host's own sandboxes are not used. */
+  kubernetes?: boolean
 }
 
 export type Refusal =
@@ -107,6 +109,8 @@ export function decideHost(host: HostFacts, options: RunnerOptions): HostDecisio
   if (host.privileged !== false) return no('privileged-container', host.privileged ? 'the runner is in a privileged container' : 'the runner could not tell whether it is privileged')
   if (host.dockerSocket !== false) return no('docker-socket', host.dockerSocket ? 'the Docker socket is reachable from the runner' : 'the runner could not tell whether the Docker socket is reachable')
 
+  // On a cluster the sandbox is the cluster's to give. Whether it gives a real one is `decideCluster`'s question.
+  if (options.kubernetes) return { kind: 'kubernetes', unsafe: false }
   if (host.kvm && host.firecracker) return { kind: 'firecracker', unsafe: false }
   if (host.gvisor) {
     // A flag for development never outranks a real sandbox, and never excuses a weakened one.
