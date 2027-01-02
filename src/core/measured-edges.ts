@@ -5,7 +5,7 @@
 import { graphemes } from './text-recording'
 
 /** Text whose units a prefix's width does not place: right-to-left letters, and anything joined or reordered by them. */
-export const NOT_PREFIX_PLACED = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+export const NOT_PREFIX_PLACED = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 /** The longest text measured unit by unit: past it a unit is placed in proportion, as before. */
 const MEASURED_EDGES_MAX = 2000
 

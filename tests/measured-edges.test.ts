@@ -19,6 +19,8 @@ describe('measuredEdges', () => {
   })
   it('leaves right-to-left text, and text too long to measure, to the caller', () => {
     expect(measuredEdges('\u05e9\u05dc\u05d5\u05dd', widthOf)).toBeUndefined()
+    // Adlam: right-to-left letters outside the basic plane.
+    expect(measuredEdges('\u{1E900}\u{1E901}', widthOf)).toBeUndefined()
     expect(measuredEdges('a'.repeat(2001), widthOf)).toBeUndefined()
     expect(measuredEdges('', widthOf)).toBeUndefined()
   })
