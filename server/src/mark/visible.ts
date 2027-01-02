@@ -35,10 +35,12 @@ export function paintMark(ctx: CanvasRenderingContext2D, page: { widthPx: number
  * as `paintWatermark` sizes a page), i.e. the Task 1 spike's tile at scale 1. A sheet is unbounded, so its own width
  * cannot size the mark. */
 export const MARK_REGION_PAGE_CSS = 512
-/** Stamp device positions are snapped to 1/64 px, so a stamp's offset inside any region is exact in float32 and two
- * regions paint identical pixels where they meet. */
-const SNAP = 64
-const snap = (v: number) => Math.round(v * SNAP) / SNAP
+/** The lattice steps are rounded to whole device px (the column step to an even number, as odd rows sit half a step
+ * over). Every stamp is then the same glyph raster at a whole-pixel offset on one regular lattice, so over a flat
+ * background the mark's pixels repeat exactly and a tile's encoder codes the text once (measured in
+ * `scripts/stream-compress/README.md`). Whole-pixel offsets are exact in float32, so two regions paint identical
+ * pixels where they meet. */
+const deviceSteps = (s: number, stepX: number, stepY: number) => ({ x: Math.max(2, 2 * Math.round((s * stepX) / 2)), y: Math.max(1, Math.round(s * stepY)) })
 
 /**
  * Stage 4a (S4 §6.5): the visible mark of a sheet, laid out in global sheet space and painted into one region of it.
@@ -46,7 +48,7 @@ const snap = (v: number) => Math.round(v * SNAP) / SNAP
  * placement), anchored at the sheet's origin, in logical CSS px scaled by `region.scale` (zoom × dpr). `region` is in
  * the sheet's device px; the context's device origin is the region's top-left, and nothing outside `w × h` is painted.
  * A tile is the 512² region at `(col·512, row·512)`, so neighbouring tiles show adjoining parts of one mark. Stamps
- * paint in one fixed order (row, then column), whatever the region, and each stamp's device offset is snapped (SNAP).
+ * paint in one fixed order (row, then column), whatever the region, on the whole-pixel lattice of `deviceSteps`.
  */
 export function paintMarkRegion(ctx: CanvasRenderingContext2D, mark: WatermarkOptions, region: { x: number; y: number; w: number; h: number; scale: number }): void {
   inDocument(undefined, () => paintRegion(ctx, mark, region))
@@ -66,10 +68,9 @@ function paintRegion(ctx: CanvasRenderingContext2D, mark: WatermarkOptions, regi
   if (!(stepX > 0) || !(stepY > 0)) return
   // A stamp reaches at most its text's half-diagonal from its centre; `reach` bounds that generously.
   const reach = stepX + fontPx
-  const lx0 = region.x / s - reach, lx1 = (region.x + region.w) / s + reach
-  const ly0 = region.y / s - reach, ly1 = (region.y + region.h) / s + reach
-  const j0 = Math.floor(ly0 / stepY), j1 = Math.ceil(ly1 / stepY)
-  const i0 = Math.floor(lx0 / stepX) - 1, i1 = Math.ceil(lx1 / stepX)
+  const step = deviceSteps(s, stepX, stepY), reachPx = s * reach
+  const j0 = Math.floor((region.y - reachPx) / step.y), j1 = Math.ceil((region.y + region.h + reachPx) / step.y)
+  const i0 = Math.floor((region.x - reachPx) / step.x) - 1, i1 = Math.ceil((region.x + region.w + reachPx) / step.x)
   const rad = (m.rotate * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad)
   ctx.save()
   try {
@@ -87,7 +88,7 @@ function paintRegion(ctx: CanvasRenderingContext2D, mark: WatermarkOptions, regi
     for (let j = j0; j <= j1; j++) {
       const odd = ((j % 2) + 2) % 2 === 1
       for (let i = i0; i <= i1; i++) {
-        const dx = snap(s * (i + (odd ? 0.5 : 0)) * stepX) - region.x, dy = snap(s * j * stepY) - region.y
+        const dx = i * step.x + (odd ? step.x / 2 : 0) - region.x, dy = j * step.y - region.y
         ctx.setTransform(s * cos, s * sin, -s * sin, s * cos, dx, dy)
         ctx.fillText(m.text, 0, 0)
       }

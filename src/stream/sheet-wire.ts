@@ -56,8 +56,9 @@ export function encodeTileBody(t: TileBody): Uint8Array {
 
 /** The inverse of `encodeTileBody`. Throws `InvalidOperand` for anything else: a short or malformed unit header, a
  * discriminator other than 3, a reserved field not 0, a `zoomStep` past `TILE_ZOOM_STEPS`, a `dpr` outside {1, 2},
- * a raster body that is not a PNG whose IHDR is 512 × 512. Reads the IHDR only (nothing is decoded). */
-export function decodeTileBody(bytes: Uint8Array): TileBody {
+ * a raster body that is not a PNG (or, with `webp`, a lossless WebP: `decodeRasterBody`) whose header says 512 × 512.
+ * Reads the image header only (nothing is decoded). */
+export function decodeTileBody(bytes: Uint8Array, opts: { webp?: boolean } = {}): TileBody {
   try {
     const unit = decodeUnit(bytes)
     if (unit.discriminator !== 3) throw new InvalidOperand('XLSX_TILE: discriminator')
@@ -65,7 +66,7 @@ export function decodeTileBody(bytes: Uint8Array): TileBody {
     const v = new DataView(unit.body.buffer, unit.body.byteOffset, unit.body.byteLength)
     if (v.getUint16(6, true) !== 0) throw new InvalidOperand('XLSX_TILE: reserved')
     const head = { sheetIndex: unit.unitId, viewGen: v.getUint32(0, true), zoomStep: v.getUint8(4), dpr: v.getUint8(5), col: v.getUint32(8, true), row: v.getUint32(12, true) }
-    const r = decodeRasterBody(unit.body.subarray(TILE_HEAD_BYTES), { maxRgbaBytes: TILE_PX * TILE_PX * 4 })
+    const r = decodeRasterBody(unit.body.subarray(TILE_HEAD_BYTES), { maxRgbaBytes: TILE_PX * TILE_PX * 4, ...(opts.webp ? { webp: true } : {}) })
     const t = { ...head, png: r.png, w: r.w, h: r.h }
     const problem = tileFieldsProblem(t)
     if (problem) throw new InvalidOperand(`XLSX_TILE: ${problem}`)

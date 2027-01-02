@@ -7,6 +7,7 @@
 import { canvasBackend, type CanvasBackend, type CanvasLike } from '../../core/canvas-backend'
 import type { HighlightRect } from '../../core/overlay'
 import type { Manifest } from '../manifest'
+import { rasterMime } from '../raster'
 import { replayUnit } from '../replay'
 import { StreamSessionError } from './errors'
 import type { PrintedPage } from './print-wire'
@@ -180,7 +181,7 @@ export function createRemoteDoc(session: SessionLike, o: { backend?: CanvasBacke
   /** Draws into an offscreen surface; the visible canvas is touched only on success. */
   async function render(index: number, bucket: number, payload: UnitPayload): Promise<CanvasLike | { image: CanvasImageSource; w: number; h: number }> {
     const b = backend()
-    if (payload.kind === 'raster') return { image: await b.decodeImage(payload.png, 'image/png'), w: payload.w, h: payload.h }
+    if (payload.kind === 'raster') return { image: await b.decodeImage(payload.png, rasterMime(payload.png)), w: payload.w, h: payload.h }
     const dims = session.manifest.units.list[index]!
     const surface = b.createCanvas(dims.w * bucket, dims.h * bucket)
     await replayUnit(surface.getContext('2d')!, payload, b)

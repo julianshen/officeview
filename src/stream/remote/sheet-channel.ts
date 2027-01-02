@@ -50,6 +50,8 @@ export interface SheetChannelHost {
   /** The socket is open and the session is not resuming. */
   canSend(): boolean
   send(m: object): void
+  /** The HELLO listed `raster-webp@1`: a tile may be a lossless WebP. */
+  webp?(): boolean
   /** Drops any partial reassembly of `reqId`. */
   dropReassembly(reqId: number): void
   /** A request went out (the session's reassembly sweeper runs while any is pending). */
@@ -194,7 +196,7 @@ export class SheetChannel {
     const b = this.batches.get(reqId)
     if (!b || !b.sent) { this.dropped++; return }
     let t: ReturnType<typeof decodeTileBody>
-    try { t = decodeTileBody(payload) } catch { this.dropped++; return }
+    try { t = decodeTileBody(payload, { webp: this.host.webp?.() === true }) } catch { this.dropped++; return }
     const k = keyOf(t.col, t.row)
     if (t.sheetIndex !== b.sheetIndex || t.viewGen !== b.req.viewGen || t.zoomStep !== b.req.zoomStep || t.dpr !== b.req.dpr || !b.pending.has(k)) { this.dropped++; return }
     b.pending.delete(k)

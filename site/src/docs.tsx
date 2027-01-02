@@ -327,6 +327,7 @@ export function App() {
           ['streamFonts', '{ baseUrl: string }', '', 'Where you serve the stream server\'s font pack, for sessions that send drawing commands.'],
           ['onStreamNotice', '(notice: { code: string; unit?: number }) => void', '', 'Notices of a stream session: load notices, page failures, resumes, and the code a session ended with.'],
           ['streamSheets', "'tiles' | 'units'", '', 'How a streamed workbook is shown. Unset: tiles with selection, find and copy where the server supports them.'],
+          ['streamImages', "'png'", '', 'The format of streamed page images and sheet tiles. Unset: lossless WebP where the server and the browser support it, PNG otherwise.'],
         ]} />
       </Section>
 

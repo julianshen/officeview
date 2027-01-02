@@ -21,7 +21,7 @@ import { decodeAssets } from '../asset-wire'
 import { FRAGMENT_CAP, HEADER_BYTES, Kind, Reassembler, REASSEMBLY_MS, type FrameResult } from '../frame'
 import { validateManifest, type Manifest } from '../manifest'
 import type { Asset } from '../ops'
-import { decodeRasterBody, UNIT_RASTER_DECODED_CAP } from '../raster'
+import { decodeRasterBody, RASTER_WEBP_FEATURE, UNIT_RASTER_DECODED_CAP } from '../raster'
 import { MEDIA_WIRE_LIMITS, parseMediaRefused, parseMediaShowOk, parseMediaStart, type MediaStart } from '../media-wire'
 import { decodeShowMessage, MEDIA_ID, SHOW_PLAN_LIMITS } from '../show-plan'
 import type { AllocationOwner, Lease } from '../../slideshow/types'
@@ -395,12 +395,15 @@ export class StreamSession {
   private readonly waiting = new Set<UnitReq | ShowReq>()
   private drainTimer?: ReturnType<typeof setTimeout>
   /** Stage 4a: `sheet-layout` and `tiles` requests (a tiles-mode XLSX session). */
+  /** The HELLO lists `raster-webp@1`, so unit rasters and tiles may arrive as lossless WebP. */
+  private get webp(): boolean { return this.o.features?.includes(RASTER_WEBP_FEATURE) === true }
   private readonly sheet = new SheetChannel({
     manifest: () => this.manifest,
     token: () => this.token,
     allocId: () => this.allocId(),
     canSend: () => this.state === 'open' && !!this.sock && this.sock.readyState === 1,
     send: (m) => this.send(m),
+    webp: () => this.webp,
     dropReassembly: (reqId) => this.reasm?.drop(reqId),
     onSent: () => this.ensureSweeper(),
     now: () => this.now(),
@@ -1700,7 +1703,7 @@ export class StreamSession {
       if (u.unitId !== req.index) throw new Error('unit id mismatch')
       if (res.kind === Kind.UNIT_RASTER && u.discriminator === 2) {
         const dims = this.manifest.units.list[req.index]!
-        const r = decodeRasterBody(u.body, { maxRgbaBytes: Math.min(UNIT_RASTER_DECODED_CAP, req.grant) })
+        const r = decodeRasterBody(u.body, { maxRgbaBytes: Math.min(UNIT_RASTER_DECODED_CAP, req.grant), webp: this.webp })
         // The raster must be the unit at the requested bucket (server surfaces are ceil(w·bucket) ≤ w·bucket).
         if (r.w > dims.w * req.bucket || r.h > dims.h * req.bucket) throw new Error('raster larger than the requested unit')
         return req.resolve({ kind: 'raster', w: r.w, h: r.h, png: r.png })
