@@ -87,6 +87,8 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
   const spans: TextSpan[] = []
   const sources = new Set<LogicalTextSource>()
   let spent = 0, over = false
+  /** Edges measured for bands recorded without them, charged when their span is kept. */
+  const measured = new WeakMap<TextPlacement, Float32Array>()
   // Painter key → token, minted only when a span is kept under it.
   const tokens = new Map<object, object>()
   let current: object | undefined
@@ -96,6 +98,7 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     for (const span of items) {
       let n = spanBytes(span)
       if (span.logical && !sources.has(span.logical.source)) n += 64 + span.logical.source.text.length * 2
+      if (span.placement && !span.placement.edges) n += measured.get(span.placement)?.byteLength ?? 0
       if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
       spent += n
       if (span.logical) sources.add(span.logical.source)
@@ -123,7 +126,6 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     }
     if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
   }
-  const measured = new WeakMap<TextPlacement, Float32Array>()
   const unedged = (p: TextPlacement, text: string, widthOf: (t: string) => number, stretch: number) => { const own = measuredEdges(text, widthOf, stretch); if (own) measured.set(p, own) }
   setWatermarkMuted(true)
   try {
