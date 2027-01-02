@@ -14,7 +14,8 @@ import {
 
 export interface RemotePoint { unit: number; x: number; y: number }
 /** A text range: the whole document, or the span between two unit points. */
-export type RemoteRange = { all: true } | { anchor: RemotePoint; focus: RemotePoint }
+/** `words`: the server grows the selection to whole words at both ends; one point (anchor = focus) is the word under it, or nothing when no text is near. */
+export type RemoteRange = { all: true } | { anchor: RemotePoint; focus: RemotePoint; words?: true }
 
 export type TextRequest =
   | { type: 'search'; query: string; caseSensitive?: boolean }
@@ -327,7 +328,7 @@ export function requestBody(r: TextRequest): Record<string, unknown> {
       return { sheetId: r.sheetId, viewGen: r.viewGen, range: rangeBody(r.range), col: r.col, ...(r.search ? { search: { text: r.search.text, wildcards: r.search.wildcards } } : {}) }
     case 'range-detect': return { sheetId: r.sheetId, viewGen: r.viewGen, kind: r.kind, selection: encodeWireSelection(r.selection), ...(r.override ? { override: { header: r.override.header } } : {}) }
     case 'sheet-order': return { sheetId: r.sheetId }
-    default: return { range: 'all' in r.range ? { all: true } : { anchor: point(r.range.anchor), focus: point(r.range.focus) } }
+    default: return { range: 'all' in r.range ? { all: true } : { anchor: point(r.range.anchor), focus: point(r.range.focus), ...(r.range.words ? { words: true } : {}) } }
   }
 }
 const point = (p: RemotePoint): RemotePoint => ({ unit: p.unit, x: p.x, y: p.y })

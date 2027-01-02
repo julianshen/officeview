@@ -40,13 +40,20 @@ async function wordAt(page: Page, query: string, reveal = false): Promise<{ x: n
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
 }
 
-test('press and hold selects under the finger; the menu copies and selects all; a tap clears', async ({ page }) => {
+test('press and hold selects the word under the finger; the menu copies and selects all; a tap clears', async ({ page }) => {
   await open(page, 'doc=pypptx-test.pptx&copy=full')
   await expect(painted(page)).toHaveCount(1)
+  // A host page with content above the viewer: nothing the viewer is placed against starts at the page's top.
+  await page.addStyleTag({ content: 'body { padding-top: 170px !important; }' })
   const at = await wordAt(page, 'Presentation')
   const f = await finger(page)
   await f.hold(at.x, at.y)
   await expect(page.locator('[data-officeview-ui="selection-loupe"]')).toBeVisible()
+  // The loupe sits just above the finger, wherever the host put the viewer on its page.
+  const lens = (await page.locator('[data-officeview-ui="selection-loupe"]').boundingBox())!
+  expect(lens.y + lens.height).toBeLessThanOrEqual(at.y)
+  expect(lens.y + lens.height).toBeGreaterThan(at.y - 60)
+  expect(lens.x).toBeLessThanOrEqual(at.x); expect(lens.x + lens.width).toBeGreaterThanOrEqual(at.x)
   await expect(page.locator('[data-sel]').first()).toBeVisible()
   await f.up()
   await expect(handles(page)).toHaveCount(2)
@@ -60,9 +67,8 @@ test('press and hold selects under the finger; the menu copies and selects all; 
   await page.locator('[data-officeview-ui="selection-copy"]').tap()
   await expect(page.locator('[data-officeview-ui="selection-copy"]')).toHaveText('Copied')
   const part = await page.evaluate(() => navigator.clipboard.readText())
-  expect(part).not.toBe('before')
-  expect('Presentation Title Text').toContain(part.trim())
-  expect(part.trim().length).toBeGreaterThan(0)
+  // The whole word, not a few letters of it (the page is shown well under its own size on a phone).
+  expect(part).toBe('Presentation')
 
   await page.locator('[data-officeview-ui="selection-select-all"]').tap()
   await expect(page.locator('[data-sel]')).not.toHaveCount(1)

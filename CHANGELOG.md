@@ -16,6 +16,23 @@ in git history.
   `/readyz` and Prometheus `/metrics`. On SIGTERM the server stops taking new sockets, serves open sessions for
   `OV_DRAIN_SECONDS` (default 30), closes the rest with code 1012 and exits. Each audit row now records the server
   version, and the image named in `OV_IMAGE`. See `server/README.md`.
+
+## [0.16.0] - 2027-01-02
+
+### Upgrading from 0.15.0
+
+No export, prop or message id is removed, but a host on 0.15.0 will see these changes.
+
+- **Touch selection starts with a hold.** A finger dragged across a page scrolls and no longer selects text; a hold or a double tap selects. Mouse selection is unchanged. This closes the known issue of 0.15.0.
+- **A workbook with Python in Excel cells shows a notice line and a Python button.** `pythonNotice={false}` hides both. No Python runs.
+- **Two fingers on a streamed document zoom the document**, where they used to start the browser's own page zoom.
+- **Streamed page images and sheet tiles arrive as lossless WebP.** The viewer and the server can be upgraded in either order, and `streamImages="png"` keeps PNG.
+- **Hosts that run the stream server:** the per-session memory limit is 128 MiB (was 96 MiB). A resume is refused unless it comes from the path and query its session was opened with. `detect` cannot trace a sheet tile served by an older build and says so. The new settings (`OV_AUTH_URL`, `OV_HOOKS`, `OV_TRUSTED_PROXIES`, `OV_WORKERS`, `OV_MAX_SOCKETS`, `OV_RENDER_CACHE_MB`, `OV_DOCUMENT_CACHE_MB`) are optional: unset, the server runs as it did.
+
+Not in this version: running Python cells. The repository holds the first parts of it (the run plan, the runner protocol and the Python side under `server/python`), but nothing starts them, and the npm package holds no code for it.
+
+### Added
+
 - **Stream server: settings for running it as it ships.** `OV_AUTH_URL` (with `OV_AUTH_SECRET` and `OV_DOC_HOSTS`)
   asks your own app who may view and where the document is, and `OV_HOOKS` loads a hooks file from a path, so the
   server no longer has to be edited to connect a sign-in. `OV_TRUSTED_PROXIES` records the reader's address behind a
@@ -30,11 +47,15 @@ in git history.
   hold scrolls as before. A tap outside the viewer clears the selection too.
 - **Find with an on-screen keyboard.** While the keyboard is up, a match that would land under it is brought into
   the part of the page still in view, and the Find field is scrolled back into sight if the keyboard or the page
-  hides it. Where the browser has no `visualViewport`, nothing changes.
+  hides it. The pages get as much extra room to scroll as the keyboard covers, so a match on the last lines of a
+  document, or on a short single page, comes up above the keys too (not while the page is zoomed in). Where the browser has no `visualViewport`, nothing changes.
 - **Selecting text by touch in a streamed document.** Where the server allows copying, press and hold to start a
   selection under the finger and drag to extend it; the finished selection has the two handles, the loupe and a menu
-  with Copy and Select all. The server holds the text, so a hold starts from the few letters under the finger, not a
-  whole word, and the menu has no Find or Share. A tap elsewhere clears the selection. A finger that moves before the
+  with Copy and Select all. A hold selects the word under the finger and a drag after it goes word by word: the
+  server holds the text, so it finds the words (a `select` or `copy` range may carry `words: true`), and a hold away
+  from any text selects nothing. The menu has no Find or Share. The server now places each letter where it is drawn:
+  selection and search boxes in a streamed document no longer cut through letters (it placed the letters of a run
+  at equal widths). Text with right-to-left letters on its page is placed as before. A tap elsewhere clears the selection. A finger that moves before the
   hold scrolls, where it used to start a selection.
 - **Zoom in a streamed document.** Two fingers, or Ctrl/Cmd and the wheel, zoom a streamed document up to five times
   its opening size, about the point under the fingers, and the view then scrolls sideways too. Once the zoom rests,
@@ -858,6 +879,7 @@ downloads.
 - Text layout uses browser `measureText` with no font shaping, so line breaks
   can differ slightly from Word's exact metrics.
 
+[0.16.0]: https://github.com/julianshen/officeview/releases/tag/v0.16.0
 [0.15.0]: https://github.com/julianshen/officeview/releases/tag/v0.15.0
 [0.14.0]: https://github.com/julianshen/officeview/releases/tag/v0.14.0
 [0.13.0]: https://github.com/julianshen/officeview/releases/tag/v0.13.0

@@ -5,7 +5,7 @@ import { useCanvasColors, type CanvasColors } from '../canvasColors'
  * below the pages), page tracking, the word count and the Find bar. Zoom
  * state and the keyboard paths stay eager in OfficeDoc, which hands props in.
  */
-import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { controls } from '../../i18n/en/controls'
 import { paged } from '../../i18n/en/paged'
 import { TextContext, useText } from '../../i18n/react'
@@ -136,18 +136,30 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   }
   // An on-screen keyboard covers the pages' lower part while Find is typed in: a match under it is not in view.
   const keyboard = () => keyboardInset(containerRef.current)
+  // As much room to scroll as the keyboard covers, so a match at the document's end (or on a short single page) can
+  // come up above the keys. It is in the pages' scroller before the reveal below runs.
+  const [keyboardRoom, setKeyboardRoom] = useState(0)
+  // Room is for a pane that scrolls its pages. One that grows with them (a host that sets no height) would grow by the
+  // room, lie further under the viewport, and ask for more: the room says so when it finds the pane taller, and goes.
+  const paneGrows = useRef(false)
   useEffect(() => {
     const viewport = typeof window === 'undefined' ? null : window.visualViewport
     if (!viewport) return
     let last = 0
     const changed = () => {
       const next = keyboard()
+      if (!next) paneGrows.current = false
+      setKeyboardRoom(paneGrows.current ? 0 : next)
       if (next !== last) { last = next; setCoverRev((n) => n + 1) }
       keepFieldInView(containerRef.current, viewport)
     }
     viewport.addEventListener('resize', changed)
     viewport.addEventListener('scroll', changed)
-    return () => { viewport.removeEventListener('resize', changed); viewport.removeEventListener('scroll', changed) }
+    // The pages' own box moves too (Find opening a row above them) with no event from the viewport.
+    const el = containerRef.current
+    const ro = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(changed) : undefined
+    if (el) ro?.observe(el)
+    return () => { viewport.removeEventListener('resize', changed); viewport.removeEventListener('scroll', changed); ro?.disconnect() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef])
   useMatchReveal(containerRef, p.layout, p.transform, p.activeMatch, tracking.reveal, p.revealRequest, cover, coverRev, keyboard)
@@ -224,6 +236,7 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   const notice = problem && c(problem === 'too-large' ? 'controls.printTooLarge' : 'controls.printFailed')
   return <>
     {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} openFindRequest={openFind} />}
+    {keyboardRoom > 0 && p.transform.zoom <= 1 && containerRef.current && createPortal(<KeyboardRoom inset={keyboardRoom} onGrows={() => { paneGrows.current = true; setKeyboardRoom(0) }} />, containerRef.current)}
     {ready && <PageCharts pages={p.pages} kind={kind} selectable={!!p.copy} />}
     {ready && p.touch && <TouchSelection {...p.touch} containerRef={containerRef} pages={p.pages} copy={p.copy} transform={p.transform} displayWidth={p.layout.displayWidth}
       find={search && p.showToolbar ? (text) => { search.onQuery(text); setOpenFind((n) => n + 1) } : undefined} />}
@@ -235,6 +248,25 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
         className={`${dockButton} ov:shrink-0`}><Icon icon={X} name="x" /></button>}
     </div>
   </>
+}
+
+/**
+ * Room to scroll at the end of the pages while an on-screen keyboard covers `inset` px of them: as much as the
+ * keyboard covers, plus what a document shorter than its pane leaves empty, so that even its last line can be
+ * scrolled up above the keys. Mounted in the pages' scroller, after the pages.
+ */
+function KeyboardRoom({ inset, onGrows }: { inset: number; onGrows(): void }): ReactElement {
+  const ref = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current, pane = el?.parentElement, pages = pane?.firstElementChild
+    if (!el || !pane) return
+    const end = pages ? pages.getBoundingClientRect().bottom - pane.getBoundingClientRect().top + pane.scrollTop : 0
+    el.style.height = `${inset + Math.max(0, pane.clientHeight - end)}px`
+    // A pane that took the whole room in without scrolling follows its pages (a host that sets no height): room
+    // there only feeds itself. Read here, before anything is painted.
+    if (pane.scrollHeight <= pane.clientHeight + 1) { el.style.height = '0px'; onGrows() }
+  })
+  return <div ref={ref} aria-hidden="true" data-officeview-ui="keyboard-room" style={{ height: inset, flex: 'none', pointerEvents: 'none' }} />
 }
 
 // The headless print/guard service never mounts the word counter. Hiding the

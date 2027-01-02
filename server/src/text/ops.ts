@@ -177,14 +177,15 @@ const isPoint = (p: unknown, unitCount: number): p is UnitPoint => {
 
 /** The range of a client message, rebuilt from its validated fields only, or
  * undefined (⇒ policy-refused): `{ all: true }`, or anchor and focus points
- * whose `unit` is an integer in range and whose `x`/`y` are finite numbers. */
+ * whose `unit` is an integer in range and whose `x`/`y` are finite numbers,
+ * with `words: true` when the message says exactly that. */
 export function rangeArg(v: unknown, unitCount: number): TextRange | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
   const r = v as Record<string, unknown>
   if ('all' in r) return r.all === true ? { all: true } : undefined
   const { anchor, focus } = r
   if (!isPoint(anchor, unitCount) || !isPoint(focus, unitCount)) return undefined
-  return { anchor: { unit: anchor.unit, x: anchor.x, y: anchor.y }, focus: { unit: focus.unit, x: focus.x, y: focus.y } }
+  return { anchor: { unit: anchor.unit, x: anchor.x, y: anchor.y }, focus: { unit: focus.unit, x: focus.x, y: focus.y }, ...(r.words === true ? { words: true as const } : {}) }
 }
 
 /** `select-result` messages, each ≤ `limit` bytes of JSON UTF-8. Whole

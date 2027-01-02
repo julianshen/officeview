@@ -1107,3 +1107,14 @@ describe('a tab on the served text path', () => {
     expect(r.text).toBe(`alpha\tbeta ${words}`)
   }, 60_000)
 })
+
+describe('measured edges count against the recording budget', () => {
+  const tiny = () => serverBackend().createCanvas(4, 4).getContext('2d') as unknown as CanvasRenderingContext2D
+  const paint = (c: CanvasRenderingContext2D) => { c.font = '12px sans-serif'; for (let i = 0; i < 4; i++) c.fillText('abcdefghij'.repeat(10), 10, 20 + i * 20) }
+  test('four 100-letter runs carry 800 bytes of edges each: a budget their text alone fits is refused', () => {
+    const spans = recordSpans(paint, tiny())
+    expect(spans.every((s) => s.placement?.edges?.length === 200)).toBe(true)
+    expect(() => recordSpans(paint, tiny(), 3000)).toThrow()
+    expect(recordSpans(paint, tiny(), 16000).length).toBe(4)
+  })
+})

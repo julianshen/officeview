@@ -106,6 +106,8 @@ export interface SearchOptions {
 export function createRecordingContext(
   base: CanvasRenderingContext2D,
   sink: TextSpan[],
+  /** `unedged`: told of each band recorded without unit edges, with this context's measurer and the band's stretch (measured-edges.ts). */
+  options: { unedged?: (placement: TextPlacement, text: string, widthOf: (text: string) => number, stretch: number) => void } = {},
 ): CanvasRenderingContext2D {
   const measure = createLocalTextMeasurer(base)
   const seenLogical = new WeakMap<LogicalTextSource, Set<string>>()
@@ -143,6 +145,7 @@ export function createRecordingContext(
         bottom: baseline + (measuredInk ? ink.descent : localFontSize * .25), transform }
       // Edges are for the band they were measured in: a canonical band is another one.
       if (edges && !canonical && usableEdges(edges, str.length, width)) placement.edges = edges
+      else if (options.unedged && !edges && !canonical && !logical?.visual && measured > 0 && width > 0) options.unedged(placement, str, (t) => measure(t).width, width / measured)
       if (logical?.clip) {
         const clip = logical.clip, cm = clip.transform ?? matrix
         if ([clip.x, clip.y, clip.width, clip.height, cm.a, cm.b, cm.c, cm.d, cm.e, cm.f].every(Number.isFinite) && clip.width >= 0 && clip.height >= 0)

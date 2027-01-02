@@ -402,7 +402,10 @@ answers are JSON text messages of ≤ 48 KiB of UTF-8 each, chunked):
 | `{ type: 'a11y', unit, paragraph? }` | `a11y-result { seq, paragraphs: [{ rect, text? }], last }` … |
 
 `range` is `{ all: true }` or `{ anchor: { unit, x, y }, focus: { unit, x, y } }`,
-in page px at scale 1. `rects` are flat `[x, y, w, h, …]` per unit.
+in page px at scale 1. With `words: true` beside the two points the selection
+grows to whole words at both ends, and one point (anchor = focus) is the word
+under it, or nothing when no text is within a line's height of it (a hold by
+touch). `rects` are flat `[x, y, w, h, …]` per unit.
 
 **Refusals** (`{ reqId, type: 'refused', code, limit?, requested? }`; the
 session stays open):
