@@ -9,8 +9,10 @@ export interface StreamSource {
    * the origin must be in the deployment's allowlist (§9.3). */
   url: string
   /** Optional preauthorization proof for the open decision (§6.2). Never put
-   * in a URL path; validated at HELLO and then discarded — it is NOT the
-   * session token. */
+   * in a URL path. The server validates it at HELLO and does not keep it; it
+   * is NOT the session token. The viewer keeps it for the session's life and
+   * sends it again at each resume, so the host can admit the same viewer:
+   * it has to stay valid that long, or the host has to issue one that does. */
   token?: string
 }
 

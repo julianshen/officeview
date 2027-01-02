@@ -15,7 +15,7 @@ export async function loadHooksModule(path: string): Promise<{ authorize: Author
   if (!isAbsolute(path)) throw new HooksModuleError(`OV_HOOKS must be an absolute path, got ${path}`)
   let mod: Record<string, unknown>
   try { mod = await import(pathToFileURL(path).href) as Record<string, unknown> } catch (e) {
-    throw new HooksModuleError(`OV_HOOKS: ${path} could not be loaded: ${(e as Error).message}`)
+    throw new HooksModuleError(`OV_HOOKS: ${path} could not be loaded: ${e instanceof Error ? e.message : String(e)}`)
   }
   const { authorize, resolveDocument } = mod
   if (typeof authorize !== 'function' || typeof resolveDocument !== 'function') throw new HooksModuleError(`OV_HOOKS: ${path} must export the functions authorize and resolveDocument`)

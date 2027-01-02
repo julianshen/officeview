@@ -1,6 +1,7 @@
 /** Server configuration (spec §9.1 `config.ts`): keys and flags, fail-closed. */
 import { loadKeyring, type Keyring } from './keyring'
 import { REGION_TAGS, resolveRegion } from '../../src/xlsx/region'
+import { isAbsolute } from 'node:path'
 import { parseCidrs, type Cidr } from './client-ip'
 
 export class ConfigError extends Error {
@@ -38,7 +39,7 @@ export interface ServerConfig {
   /**
    * Where `authorize` and `resolveDocument` come from. `directory` (no setting): the hooks of `demo-hooks.ts`, which
    * serve `--doc-dir` by bare file name. `callback`: `OV_AUTH_URL` with `OV_AUTH_SECRET` (at least 16 characters),
-   * `OV_DOC_HOSTS` (comma-separated `host` or `host:port`, at least one) and `OV_DOC_MAX_MB` (default 256); see
+   * `OV_DOC_HOSTS` (comma-separated `host`, `host:port` or `https://host`, at least one) and `OV_DOC_MAX_MB` (default 128, at most an eighth of the document cache); see
    * `callback-hooks.ts`. `module`: `OV_HOOKS=<absolute path>`; see `module-hooks.ts`. Setting both `OV_AUTH_URL` and
    * `OV_HOOKS`, or either under `--demo`, is an error.
    */
@@ -72,31 +73,52 @@ function intSetting(env: Record<string, string | undefined>, name: string, min: 
 
 const list = (raw: string | undefined) => (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean)
 
-function loadHooks(env: Record<string, string | undefined>, demo: boolean): HooksConfig {
-  const url = env.OV_AUTH_URL, path = env.OV_HOOKS
-  if (!url && !path) {
-    for (const name of ['OV_AUTH_SECRET', 'OV_DOC_HOSTS', 'OV_DOC_MAX_MB']) if (env[name]) throw new ConfigError('bad-hooks', `${name} is set without OV_AUTH_URL`)
-    return { kind: 'directory' }
+/** One `OV_DOC_HOSTS` entry in the form `allowedDocumentUrl` compares: an origin, `host:port`, or `host`. */
+function docHost(raw: string): string {
+  const bad = () => new ConfigError('bad-hooks', `OV_DOC_HOSTS: ${raw} is not a host, host:port, or http(s) origin`)
+  if (raw.includes('://')) {
+    let u: URL
+    try { u = new URL(raw) } catch { throw bad() }
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) throw bad()
+    return u.origin
   }
+  const h = raw.toLowerCase(), m = /^(.*?)(?::(\d{1,5}))?$/.exec(h)!
+  const name = m[1]!, port = m[2]
+  let hostname = ''
+  try { hostname = new URL(`http://${name}`).host } catch { /* refused below */ }
+  if (!name || hostname !== name) throw bad()
+  if (port === undefined) return name
+  if (Number(port) < 1 || Number(port) > 65535) throw bad()
+  return `${name}:${Number(port)}`
+}
+
+function loadHooks(env: Record<string, string | undefined>, demo: boolean, documentCacheMb: number): HooksConfig {
+  const url = env.OV_AUTH_URL, path = env.OV_HOOKS
+  // Set but empty is a mistake (an unfilled template, a missing secret), never "use the directory hooks", which
+  // admit every viewer.
+  for (const name of ['OV_AUTH_URL', 'OV_HOOKS']) if (env[name] !== undefined && env[name]!.trim() === '') throw new ConfigError('bad-hooks', `${name} is set but empty: give it a value or unset it`)
+  if (!url) for (const name of ['OV_AUTH_SECRET', 'OV_DOC_HOSTS', 'OV_DOC_MAX_MB']) if (env[name]) throw new ConfigError('bad-hooks', `${name} is set without OV_AUTH_URL`)
+  if (!url && !path) return { kind: 'directory' }
   if (demo) throw new ConfigError('bad-hooks', '--demo serves its own hooks: unset OV_AUTH_URL and OV_HOOKS')
   if (url && path) throw new ConfigError('bad-hooks', 'set OV_AUTH_URL or OV_HOOKS, not both')
   if (path) {
-    if (!path.startsWith('/')) throw new ConfigError('bad-hooks', 'OV_HOOKS must be an absolute path')
+    if (!isAbsolute(path)) throw new ConfigError('bad-hooks', 'OV_HOOKS must be an absolute path')
     return { kind: 'module', path }
   }
   let parsed: URL
   try { parsed = new URL(url!) } catch { throw new ConfigError('bad-hooks', 'OV_AUTH_URL is not a URL') }
   if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) throw new ConfigError('bad-hooks', 'OV_AUTH_URL must be an http or https URL without credentials')
   const secret = env.OV_AUTH_SECRET ?? ''
-  if (secret.length < 16) throw new ConfigError('bad-hooks', 'OV_AUTH_SECRET must be at least 16 characters')
-  const docHosts = list(env.OV_DOC_HOSTS).map((h) => h.toLowerCase())
+  // It is sent as a header value: a stray newline from a secret file would fail every callback at run time.
+  if (!/^[\x21-\x7e]{16,}$/.test(secret)) throw new ConfigError('bad-hooks', 'OV_AUTH_SECRET must be at least 16 printable ASCII characters, with no spaces or line breaks')
+  const docHosts = list(env.OV_DOC_HOSTS).map(docHost)
   if (!docHosts.length) throw new ConfigError('bad-hooks', 'OV_DOC_HOSTS must name at least one host documents are fetched from')
-  for (const h of docHosts) {
-    let host = ''
-    try { host = new URL(`http://${h}`).host } catch { /* refused below */ }
-    if (host !== h) throw new ConfigError('bad-hooks', `OV_DOC_HOSTS: ${h} is not a host or host:port`)
-  }
-  const docMaxBytes = (intSetting(env, 'OV_DOC_MAX_MB', 1, 4096) ?? 256) * MIB
+  // A document is charged 8 times its size against the document cache, so a larger one would be fetched in full
+  // and then refused.
+  const fits = Math.floor(documentCacheMb / 8)
+  const asked = intSetting(env, 'OV_DOC_MAX_MB', 1, 4096)
+  if (asked !== undefined && asked > fits) throw new ConfigError('bad-hooks', `OV_DOC_MAX_MB is ${asked}, but OV_DOCUMENT_CACHE_MB (${documentCacheMb}) admits a document of at most ${fits}: raise the cache to ${asked * 8} or lower the maximum`)
+  const docMaxBytes = (asked ?? Math.min(128, fits)) * MIB
   return { kind: 'callback', url: parsed.href, secret, docHosts, docMaxBytes }
 }
 
@@ -137,11 +159,11 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   if (math !== undefined && math !== '0' && math !== '1') throw new ConfigError('bad-arg', 'OV_OFFICE_MATH must be 0 or 1')
   const regionTag = env.OV_REGION, region = regionTag ? resolveRegion(regionTag) : undefined
   if (regionTag && !region) throw new ConfigError('bad-arg', `OV_REGION must be one of ${REGION_TAGS.join(', ')}`)
-  const hooks = loadHooks(env, demo)
   let trustedProxies: Cidr[]
   try { trustedProxies = parseCidrs(list(env.OV_TRUSTED_PROXIES)) } catch (e) { throw new ConfigError('bad-arg', `OV_TRUSTED_PROXIES: ${(e as Error).message}`) }
   const workers = intSetting(env, 'OV_WORKERS', 1, 64), maxSockets = intSetting(env, 'OV_MAX_SOCKETS', 1, 65535)
   const renderMb = intSetting(env, 'OV_RENDER_CACHE_MB', 16, 1048576), documentMb = intSetting(env, 'OV_DOCUMENT_CACHE_MB', 16, 1048576)
+  const hooks = loadHooks(env, demo, documentMb ?? 1024)
   const limits: ServerConfig['limits'] = { ...(workers !== undefined ? { workers } : {}), ...(maxSockets !== undefined ? { maxSockets } : {}), ...(renderMb !== undefined ? { renderCacheBytes: renderMb * MIB } : {}), ...(documentMb !== undefined ? { documentCacheBytes: documentMb * MIB } : {}) }
   return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits }
 }

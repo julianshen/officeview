@@ -5,11 +5,12 @@
  * is the gateway's own address for every reader. `X-Forwarded-For` is believed only when the socket's peer is in a
  * trusted range, and is read from the right: the first entry that is not itself a trusted proxy is the reader.
  * Anything else (no ranges, a peer outside them, a missing or malformed header, every entry trusted) keeps the
- * socket address, so a reader cannot choose the address that is recorded.
+ * socket address, so a reader cannot choose the address that is recorded. A forwarded address is returned in one
+ * canonical spelling, so the same reader is one entry in the limit and the audit however a gateway writes it.
  */
 
 export interface Cidr { bits: 32 | 128; base: bigint; mask: bigint }
-interface Address { bits: 32 | 128; value: bigint }
+interface Address { bits: 32 | 128; value: bigint; /** Written as `::ffff:a.b.c.d`. */ mapped?: true }
 
 function parseV4(s: string): bigint | undefined {
   const parts = s.split('.')
@@ -58,7 +59,7 @@ function parseAddress(s: string): Address | undefined {
   if (!s.includes(':')) return undefined
   const v6 = parseV6(s)
   if (v6 === undefined) return undefined
-  if (v6 >> 32n === 0xffffn) return { bits: 32, value: v6 & 0xffffffffn }
+  if (v6 >> 32n === 0xffffn) return { bits: 32, value: v6 & 0xffffffffn, mapped: true }
   return { bits: 128, value: v6 }
 }
 
@@ -71,13 +72,31 @@ export function parseCidrs(entries: readonly string[]): Cidr[] {
     let prefix: number = a.bits
     if (slash !== -1) {
       const p = entry.slice(slash + 1)
-      if (!/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > a.bits) throw new Error(`bad address range ${entry}`)
-      prefix = Number(p)
+      // A range written over an IPv4-mapped address has an IPv6 prefix: its first 96 bits are the mapping.
+      const written = a.mapped ? 128 : a.bits, lead = written - a.bits
+      if (!/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > written || Number(p) < lead) throw new Error(`bad address range ${entry}`)
+      prefix = Number(p) - lead
     }
     const full = (1n << BigInt(a.bits)) - 1n
     const mask = prefix === 0 ? 0n : (full << BigInt(a.bits - prefix)) & full
     return { bits: a.bits, base: a.value & mask, mask }
   })
+}
+
+/** Dotted quad, or RFC 5952 IPv6: lower case, no leading zeros, the longest run of two or more zero groups as `::`. */
+function canonical(a: Address): string {
+  if (a.bits === 32) return [24n, 16n, 8n, 0n].map((s) => ((a.value >> s) & 0xffn).toString()).join('.')
+  const groups = Array.from({ length: 8 }, (_, i) => Number((a.value >> BigInt(112 - 16 * i)) & 0xffffn))
+  let best = -1, bestLen = 0
+  for (let i = 0; i < 8;) {
+    if (groups[i] !== 0) { i++; continue }
+    let j = i
+    while (j < 8 && groups[j] === 0) j++
+    if (j - i > bestLen) { best = i; bestLen = j - i }
+    i = j
+  }
+  const hex = (g: number[]) => g.map((x) => x.toString(16)).join(':')
+  return bestLen < 2 ? hex(groups) : `${hex(groups.slice(0, best))}::${hex(groups.slice(best + bestLen))}`
 }
 
 const within = (a: Address, ranges: readonly Cidr[]) => ranges.some((r) => r.bits === a.bits && (a.value & r.mask) === r.base)
@@ -92,7 +111,7 @@ export function clientAddress(socketIp: string, forwardedFor: string | null, tru
     const text = entries[i]!.trim()
     const a = parseAddress(text)
     if (!a) return socketIp
-    if (!within(a, trusted)) return text.toLowerCase()
+    if (!within(a, trusted)) return canonical(a)
   }
   return socketIp
 }
