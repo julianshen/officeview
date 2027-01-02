@@ -148,8 +148,10 @@ the field in the identity bar, and Fit, Copy and Print move into a "More" menu.
 **Selecting by touch.** On a page, press and hold a word to select it, and keep
 the finger down to drag the selection further; a finger that moves before the
 hold scrolls as usual. A finished selection has a handle at each end to adjust
-it and a Copy button beside it, and a loupe above the finger shows the text the
-finger covers. A double tap still selects a word, and a tap elsewhere clears
+it and a menu beside it (Copy, Select all, Find for the selected text, and
+Share where the browser offers it), and a loupe above the finger shows the text
+the finger covers. While the on-screen keyboard is up, Find brings each match
+into the part of the page the keyboard leaves in view. A double tap still selects a word, and a tap elsewhere clears
 the selection. In the spreadsheet viewer a tap selects a cell, and the two
 handles on the selection's corners drag it into a range. Near the top or bottom
 edge the document scrolls under the finger. A mouse sees none of this.

@@ -70,6 +70,8 @@ export interface PagedToolbarProps {
   /** The pane has room for the status and zoom pills beside the dock; Present then carries its label. */
   wide?: boolean
   showSearch: boolean
+  /** Bumped to show Find without focusing it (a search made from the selection menu): a compact Find expands. */
+  openFindRequest?: number
   showZoom: boolean
   /** A non-zero value not seen before expands Find and focuses its input. */
   focusSearchRequest: number
@@ -241,6 +243,14 @@ export function PagedToolbar(p: PagedToolbarProps): ReactElement {
     setExpanded(true)
     pendingFocus.current = 'search'
   }, [p.focusSearchRequest, p.showSearch])
+
+  const seenOpen = useRef(p.openFindRequest ?? 0)
+  useLayoutEffect(() => {
+    const req = p.openFindRequest ?? 0
+    if (req === seenOpen.current) return
+    seenOpen.current = req
+    if (p.showSearch) setExpanded(true)
+  }, [p.openFindRequest, p.showSearch])
 
   // Crossing the compact threshold: focus moves to the counterpart control,
   // and a focused Find stays open.

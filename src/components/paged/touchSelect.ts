@@ -118,3 +118,46 @@ export function edgeScroll(y: number, top: number, bottom: number, zone = 48, ma
   const over = y < top + zone ? y - (top + zone) : y > bottom - zone ? y - (bottom - zone) : 0
   return Math.sign(over) * Math.min(max, Math.ceil(Math.abs(over) / zone * max))
 }
+
+/** Every character of the document, first page to last; undefined when it has no text. */
+export function allRange(index: TextIndex): SelectionRange | undefined {
+  const pages = index.pages.filter(page => page.lines.some(line => line.text.length > 0)).sort((a, b) => a.index - b.index)
+  const first = pages[0], last = pages[pages.length - 1]
+  if (!first || !last) return undefined
+  const from = first.lines.findIndex(line => line.text.length > 0)
+  let to = last.lines.length - 1
+  while (to > 0 && last.lines[to].text.length === 0) to--
+  return { start: { pageIndex: first.index, lineIndex: from, charIndex: 0 }, end: { pageIndex: last.index, lineIndex: to, charIndex: last.lines[to].text.length } }
+}
+
+/** A selection's text as one Find query: on one line, and no longer than a person would search for. */
+export function findQuery(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 200).trim()
+}
+
+/** The selection menu's box, in CSS px. */
+export const MENU_HEIGHT = 44
+
+/**
+ * The selection menu's top left corner in the scrolled content. Above the selection's start when that is in view,
+ * else under its end; and when the selection runs past both edges of the view (after Select all), at the top of
+ * the view, so the menu is never out of reach. Always inside the pane's width.
+ */
+export function menuPlace(
+  selection: { start: { left: number; top: number }; end: { left: number; bottom: number } },
+  view: { top: number; height: number; width: number },
+  menuWidth: number,
+): { left: number; top: number } {
+  const bottom = view.top + view.height
+  const above = selection.start.top - MENU_HEIGHT - 10
+  const below = selection.end.bottom + HANDLE_TARGET_PX / 2 + 13
+  const oneLine = Math.abs(selection.end.bottom - selection.start.top) < MENU_HEIGHT && selection.end.left >= selection.start.left
+  const middle = (selection.start.left + selection.end.left) / 2
+  let top = above, centre = oneLine ? middle : selection.start.left
+  if (above >= view.top + 4 && above + MENU_HEIGHT <= bottom) { /* above the start */ }
+  else if (below >= view.top && below + MENU_HEIGHT <= bottom - 4) { top = below; centre = oneLine ? middle : selection.end.left }
+  else if (selection.start.top < bottom && selection.end.bottom > view.top) { top = view.top + 8; centre = view.width / 2 }
+  const half = menuWidth / 2
+  const left = Math.max(4, Math.min(view.width - menuWidth - 4, centre - half))
+  return { left, top }
+}
