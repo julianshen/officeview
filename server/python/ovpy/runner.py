@@ -93,8 +93,11 @@ def serial(value, date1904):
     if isinstance(value, datetime.datetime):
         if value.tzinfo is not None:
             value = value.replace(tzinfo=None)
-        epoch = datetime.datetime(1904, 1, 1) if date1904 else datetime.datetime(1899, 12, 30)
-        return (value - epoch) / datetime.timedelta(days=1)
+        if date1904:
+            return (value - datetime.datetime(1904, 1, 1)) / datetime.timedelta(days=1)
+        # The 1900 system has a 29 February 1900 that never was, at serial 60. Real days before it are one lower.
+        days = (value - datetime.datetime(1899, 12, 30)) / datetime.timedelta(days=1)
+        return days if value >= datetime.datetime(1900, 3, 1) else days - 1
     return serial(datetime.datetime(value.year, value.month, value.day), date1904)
 
 

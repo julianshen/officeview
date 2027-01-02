@@ -136,6 +136,14 @@ class RunnerTest(unittest.TestCase):
         # A remainder written with spaces is arithmetic, not a reference.
         self.assertEqual(run.cell('P2 = 3\n7 % P2 % 2', one)['value'], 1)
 
+    def test_the_day_1900_never_had(self):
+        run = self.run_of('import datetime')
+        self.assertEqual(run.cell('datetime.date(1900, 1, 1)')['value'], 1)
+        self.assertEqual(run.cell('datetime.date(1900, 2, 28)')['value'], 59)
+        self.assertEqual(run.cell('datetime.date(1900, 3, 1)')['value'], 61)
+        self.assertEqual(run.cell('datetime.datetime(1900, 2, 28, 12)')['value'], 59.5)
+        self.assertEqual(run.cell('datetime.date(2000, 1, 1)')['value'], 36526)
+
     def test_the_1904_date_system(self):
         run = self.run_of('import datetime', date1904=True)
         self.assertEqual(run.cell('datetime.date(1904, 1, 2)')['value'], 1)
