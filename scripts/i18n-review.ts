@@ -44,6 +44,7 @@ const WHERE: Record<AreaOf<Key>, string> = {
   paged: 'Page toolbar, status line and thumbnails',
   stream: 'Pages streamed from a server: search, copy and print',
   macros: 'The panel that shows the macros of a file',
+  python: 'The panel that shows the Python code and saved results of a workbook',
   macroRun: 'The panel that runs macros: what a person reads before agreeing to run code',
   errors: 'A file that does not open, and notices about one that does',
   sheet: 'The spreadsheet viewer: headers, tabs, sort, filter, status line and notices',

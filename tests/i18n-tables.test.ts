@@ -56,14 +56,14 @@ describe.each(Object.entries(TABLES))('%s', (tag, table) => {
   })
 })
 
-/** Words that a language writes as English does. */
+/** Words that a language writes as English does. `python.button` is the name Python in every language. */
 const SAME: Record<string, string[]> = {
-  'zh-CN': ['sheet.ruleOne', 'pivot.quarterLabel'],
-  'zh-TW': ['sheet.ruleOne', 'pivot.quarterLabel', 'pivot.periodInYear', 'pivot.periodRange'],
-  ja: ['sheet.ok', 'pivot.quarterLabel'],
-  de: ['controls.zoom', 'controls.system', 'sheet.ruleOne', 'sheet.ok', 'sheet.operator', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'pivot.quarterLabel', 'pivot.monthInYear', 'show.trigger', 'show.link', 'show.timer'],
-  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'sheet.ruleOne', 'pivot.formatGeneral', 'pivot.monthInYear'],
-  ko: ['controls.chartValues'],
+  'zh-CN': ['python.button', 'sheet.ruleOne', 'pivot.quarterLabel'],
+  'zh-TW': ['python.button', 'sheet.ruleOne', 'pivot.quarterLabel', 'pivot.periodInYear', 'pivot.periodRange'],
+  ja: ['python.button', 'sheet.ok', 'pivot.quarterLabel'],
+  de: ['controls.zoom', 'controls.system', 'python.button', 'sheet.ruleOne', 'sheet.ok', 'sheet.operator', 'sheet.kindText', 'pivot.asIndex', 'pivot.formatText', 'pivot.quarterLabel', 'pivot.monthInYear', 'show.trigger', 'show.link', 'show.timer'],
+  es: ['controls.zoom', 'controls.kindDocument', 'macros.button', 'python.button', 'sheet.ruleOne', 'pivot.formatGeneral', 'pivot.monthInYear'],
+  ko: ['controls.chartValues', 'python.button'],
 }
 it('a complete table translates every message', () => {
   for (const [tag, table] of Object.entries({ 'zh-CN': zhCN, 'zh-TW': zhTW, ja, ko, de, es }))

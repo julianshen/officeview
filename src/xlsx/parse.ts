@@ -18,7 +18,7 @@ import type {
 import { parseDefinedNames } from './formula/names'
 import { parseTableMetadata, isTablePartSource } from './formula/tables'
 import { collectDeclaredTable, createDeclaredBudget, declaredSheetBuilder, hasDeclaredFiltering, parseDeclaredContainer, type DeclaredSheetFilters } from './view/declaredFilters'
-import { parseWorksheetDrawings, collectXlsxImages, settleChartFallbacks } from './drawing'
+import { parseWorksheetDrawings, placeCellPicture, type CellPictureEdges, collectXlsxImages, settleChartFallbacks } from './drawing'
 import { hasXlsxCharts, loadChartModule } from './chartLoader'
 import { ensureCfParser, hasConditionalFormatting } from './cfLoader'
 import { frozenPaneFrom, sheetViewRightToLeft } from './frozenPane'
@@ -29,6 +29,8 @@ import { computeDocumentClockTaint, evaluateWorkbookFormulas, markSavedValuesOnl
 import { recordDocumentLoadClock } from './formula/loadClock'
 import { initializeSavedSpills } from './formula/saved-spills'
 import { dynamicMetadataIndices } from './metadata'
+import { PYTHON_RELATIONSHIP, readPython, unsavedPythonCells, type PythonCellPicture } from './python'
+import { openRichValues } from './richValues'
 import { decodeXlsxString } from './strings'
 import { resolveSheetColor, type SheetColorContext } from './sheetColors'
 import { defaultColumnWidthPx, defaultRowPtOf, maxDigitWidthPx, sheetFormat } from './columnWidth'
@@ -281,6 +283,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // inventory only (never inferred from a producer or a missing part).
   let calcChainPresent = false
   let metadataPath: string | undefined
+  let pythonPath: string | undefined
   if (rels) {
     for (const rel of getChildren(rels, 'Relationship')) {
       const a = attrs(rel)
@@ -289,6 +292,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
       if (a.Type?.endsWith('/theme') && a.TargetMode !== 'External' && a.Target) themePath = resolvePartTarget('xl/workbook.xml', a.Target)
       if (a.Type?.endsWith('/calcChain') && a.TargetMode !== 'External' && a.Target) calcChainPresent = true
       if (a.Type === 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata' && a.TargetMode !== 'External' && a.Target) metadataPath = resolvePartTarget('xl/workbook.xml',a.Target)
+      if (a.Type === PYTHON_RELATIONSHIP && a.TargetMode !== 'External' && a.Target) pythonPath = resolvePartTarget('xl/workbook.xml', a.Target)
     }
   }
   const strings = await sharedStrings(pkg)
@@ -577,6 +581,7 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   // validation run pins, shared by the load-time evaluation and the recorded load clock (`formula/loadClock.ts`).
   const loadNow = options.evaluation?.now ?? Date.now
   const loadEpochMs = loadNow()
+  const unsavedPython = unsavedPythonCells(sheets)
   if (options.valuePolicy === 'cached') markSavedValuesOnly(doc)
   else evaluateWorkbookFormulas(doc, { fullCalcOnLoad, ...options.evaluation, now: () => loadEpochMs })
   recordDocumentLoadClock(doc, { epochMs: loadEpochMs, timeZone: options.evaluation?.timeZone ?? doc.semantics?.timeZone ?? timeZone, dateSystem: doc.semantics?.dateSystem ?? semantics.dateSystem, taint: computeDocumentClockTaint(doc) })
@@ -601,6 +606,25 @@ export async function parseXlsx(pkg: OfficePackage, options: ParseXlsxOptions = 
   }
   // Sparkline points are read from the final cell values (same policy as the grid and the chart fill above).
   resolveWorkbookSparklines(sheets, { cached: options.valuePolicy === 'cached' })
+  // Python cells are reported, never run: each keeps the result the file saved.
+  const workbookRelTypes = new Map<string, string>()
+  for (const [id, type] of relTypes) { const target = relMap.get(id); if (target !== undefined) workbookRelTypes.set(type, resolvePartTarget('xl/workbook.xml', target)) }
+  // The rich values are opened by a module-level function: a closure here would pin `pkg` in this scope's context.
+  const cellPictures: PythonCellPicture[] = []
+  const python = await readPython(pkg, pythonPath, sheets, unsavedPython, openRichValues, metadataPath, workbookRelTypes, cellPictures)
+  if (python) {
+    doc.python = python
+    // A plot saved as a picture inside its cell is drawn there, like any worksheet picture.
+    let placed = false
+    const edges: CellPictureEdges = new Map()
+    for (const picture of cellPictures) {
+      if (placeCellPicture(picture.sheet, picture.cell.row, picture.cell.col, picture.cell.ref, picture, edges)) placed = true
+      // A picture that could not be placed leaves the cell with what the file saved under it, not with nothing.
+      else Object.assign(picture.cell, picture.fallback)
+    }
+    // The pictures are indexed for decoding once more, now that these are among them.
+    if (placed) doc.images = collectXlsxImages(sheets)
+  }
   const macros = await detectMacros(pkg, 'xlsx')
   if (macros) {
     doc.macros = macros
@@ -845,6 +869,7 @@ async function parseSheet(
         sharedFormula,
         arrayRef,
         ...(/^\d+$/.test(ca.cm??'')&&dynamicIndices.has(Number(ca.cm))&&formulaType==='array'?{dynamicArray:true}:{}),
+        ...(formula !== undefined && /^\d{1,9}$/.test(ca.vm ?? '') ? { valueMeta: Number(ca.vm) } : {}),
         formulaType,
         ca: calcAlways ? true : undefined,
       }

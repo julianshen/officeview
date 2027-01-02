@@ -213,6 +213,7 @@ export interface InteractiveSheetDocProps {
   doc: XlsxDocument
   /** Show the macro line for a workbook that carries macros (default true). */
   macroNotice?: boolean
+  pythonNotice?: boolean
   allowMacroExecution?: boolean
   /** Internal, source coordinates only. */
   macroLayer?: import('./MacroSheet').MacroLayer
@@ -3040,7 +3041,7 @@ function SheetViewer(props: InteractiveSheetDocProps & { docId: string; navigati
     const timer = setInterval(() => { if (!refresh()) clearInterval(timer) }, 100)
     return () => clearInterval(timer)
   }, [source, live])
-  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.text ? loaderNotice(textSource, d.text, d.message) : t('sheet.notice', { detail: d.message })), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => t('sheet.notice', { detail: d.message })), ...(valueNotice ? [savedValuesText(textSource, valueNotice)] : []), ...(props.macroNotice !== false && doc.macros?.length ? [coreText('core.macros')] : [])])]
+  const notices = [...new Set([...(doc.diagnostics ?? []).filter(d => d.feature !== SAVED_VALUES_DIAGNOSTIC && ['alternate-content-data', 'large-file-compatibility', 'possibly-damaged'].includes(d.feature)).map(d => d.text ? loaderNotice(textSource, d.text, d.message) : t('sheet.notice', { detail: d.message })), ...(source.openDiagnostics ?? []).filter(d => d.code !== SAVED_VALUES_DIAGNOSTIC).map(d => t('sheet.notice', { detail: d.message })), ...(valueNotice ? [savedValuesText(textSource, valueNotice)] : []), ...(props.macroNotice !== false && doc.macros?.length ? [coreText('core.macros')] : []), ...(props.pythonNotice !== false && doc.python?.cellCount ? [coreText('core.python')] : [])])]
   // A worker-backed sheet is complete only once its import finished (LIFE-03).
   const loadState = shared?.loadState(activeSheetId)
   // Retained font diagnostics (§9.1): bounded and deduplicated by family.
