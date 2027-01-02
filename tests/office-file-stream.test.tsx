@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
+import { OfficeDoc } from '../src/components/OfficeDoc'
 import { OfficeFile, useOfficeFile, type OfficeFileState } from '../src/components/OfficeFile'
 import type { OfficeViewerHandle } from '../src/components/present'
 import { StreamSessionError } from '../src/stream/remote/errors'
@@ -59,6 +60,27 @@ describe('<OfficeFile data={StreamSource}>', () => {
     await waitFor(() => expect(view.container.querySelectorAll('canvas').length).toBe(2))
     expect(view.container.textContent).not.toContain("Text selection and search aren't available in this view.")
     expect(view.container.querySelectorAll('[role="status"][data-officeview-notice]').length).toBe(1)
+  })
+  it('Python: a document with fresh results is shown in place of the one the host holds, which still owns both', async () => {
+    const saved = fakeDoc('saved'), fresh = fakeDoc('fresh')
+    let tell!: (d: RemoteOfficeDoc) => void
+    const stopped = vi.fn()
+    ;(saved as { onFresh?: RemoteOfficeDoc['onFresh'] }).onFresh = (listener) => { tell = listener; return stopped }
+    h.open.mockReset(); h.open.mockResolvedValueOnce(saved)
+    const states: OfficeFileState[] = []
+    function Probe() { const s = useOfficeFile(src); states.push(s); return s.status === 'ready' ? <OfficeDoc document={s.document} /> : null }
+    const src = stream()
+    const view = render(<Probe />)
+    await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('saved'))
+    tell(fresh)
+    await waitFor(() => expect(view.getByRole('document').getAttribute('aria-label')).toBe('fresh'))
+    // Nothing was opened by the view, and the host's document is the one it was given.
+    expect(h.open).toHaveBeenCalledTimes(1)
+    expect(states.at(-1)).toMatchObject({ status: 'ready', document: saved })
+    expect(saved.close).not.toHaveBeenCalled()
+    view.unmount()
+    expect(stopped).toHaveBeenCalledTimes(1)
+    expect(saved.close).toHaveBeenCalledTimes(1)
   })
   it('replacing the source mid-open closes the first document exactly once; unmount closes the second', async () => {
     const first = fakeDoc('a'), second = fakeDoc('b'), d1 = deferred<RemoteOfficeDoc>()

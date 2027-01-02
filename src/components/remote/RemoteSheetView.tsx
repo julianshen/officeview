@@ -24,6 +24,7 @@ import type { Accent, ThemeMode } from '../theme'
 import { useRemotePrint } from './RemotePrint'
 import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
+import { pythonNoticeKey } from '../../core/python'
 import { copyFailure } from './RemoteText'
 import { TextContext, useText } from '../../i18n/react'
 import type { RemoteBridge } from '../controller/remoteBridge'
@@ -33,6 +34,8 @@ export interface RemoteSheetViewProps {
   document: RemoteOfficeDoc
   /** Show the macro line when the session says the upload carries macros (default true). */
   macroNotice?: boolean
+  /** The line about the workbook's Python cells: running, run by this server, or saved results (default true). */
+  pythonNotice?: boolean
   theme?: ThemeMode
   accent?: Accent
   customAccent?: string
@@ -70,7 +73,7 @@ export function streamShellFor(document: RemoteOfficeDoc): StreamShell {
 }
 
 export default function RemoteSheetView(props: RemoteSheetViewProps): ReactElement {
-  const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, showToolbar, showAppearance, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true } = props
+  const { document: doc, theme, accent, customAccent, className, style, background, allowPrint = true, title, showToolbar, showAppearance, onFrame, controllerRef, allowCopy: hostCopy, macroNotice = true, pythonNotice = true } = props
   const t = useText(WORDS), tag = useContext(TextContext)?.tag
   // A copy's failure is worded each time it is shown, so it follows the language.
   const words = useRef(t); words.current = t
@@ -91,6 +94,8 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
   const [, setManifestRev] = useState(0)
   useEffect(() => doc.onManifestChange?.(() => setManifestRev((n) => n + 1)), [doc])
   const sheetView = doc.manifest.sheetView === 1
+  // What the session says of the workbook's Python cells (re-read on every manifest change: a run's end changes it).
+  const pythonKey = pythonNotice ? pythonNoticeKey(doc.manifest.notices) : undefined
   const allowCopy = doc.manifest.can.copy && sheetView
   // P10: the grid's text follows `caps.a11y` (re-read on every manifest change, as copy is; Review Focus 2).
   const a11y = sheetView ? doc.manifest.caps.a11y : 'off'
@@ -100,7 +105,7 @@ export default function RemoteSheetView(props: RemoteSheetViewProps): ReactEleme
       <InteractiveSheetDoc doc={shell.doc} source={shell.source}
         {...(theme !== undefined ? { theme } : {})} {...(accent !== undefined ? { accent } : {})} {...(customAccent !== undefined ? { customAccent } : {})} {...(title !== undefined ? { title } : {})} {...(showToolbar !== undefined ? { showToolbar } : {})} {...(showAppearance !== undefined ? { showAppearance } : {})} {...(background !== undefined ? { background } : {})} {...(onFrame ? { onFrame } : {})}
         allowCopy={allowCopy} showSearch={sheetView} {...(controllerRef ? { controllerRef: controllerRef as RefObject<SheetBridge | null> } : {})}
-        remoteChrome={{ textUnavailable: t('stream.textOff'), macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), print: print.start, toolbar: print.ui, copyFailure: (e) => { const line = copyFailure(e, doc.manifest.caps.copy); return () => line(words.current) }, a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
+        remoteChrome={{ textUnavailable: t('stream.textOff'), macros: macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE), ...(pythonKey === undefined ? {} : pythonKey === 'core.python' ? { python: true as const } : { python: t(pythonKey) }), print: print.start, toolbar: print.ui, copyFailure: (e) => { const line = copyFailure(e, doc.manifest.caps.copy); return () => line(words.current) }, a11y, copyAllowed: () => hostCopy !== false && doc.manifest.can.copy && doc.manifest.sheetView === 1 }} />
     </div>
   )
 }

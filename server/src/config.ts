@@ -35,6 +35,13 @@ export interface ServerConfig {
   media: { OV_MEDIA: 'on' | 'off'; OV_FFMPEG?: string; OV_FFPROBE?: string }
   /** Equations drawn as math, in Word, PowerPoint and Excel pages (`OV_OFFICE_MATH`, 0 or 1, default 0): passed to the pool, and part of every document's layout fingerprint. */
   officeMath: boolean
+  /**
+   * Python cells (sandbox design, "Settings"). `OV_PYTHON`: `off` (default; saved results are shown and nothing runs),
+   * `missing` (a cell with no usable saved result is run) or `always` (every Python cell is run). `OV_PYTHON_RUNNER`:
+   * the absolute path of the runner service's Unix socket (`ov-pyrunner`). Workbook code never runs in this process:
+   * a mode other than `off` with no runner is an error, and so is a runner address this build cannot reach.
+   */
+  python: { mode: 'off' | 'missing' | 'always'; runner?: string }
   /** The regional settings sheets are read with (`OV_REGION`, a BCP 47 tag of a supported region; default United States, left unset). */
   region?: string
   /**
@@ -148,6 +155,19 @@ function flag(argv: readonly string[], name: string): string | undefined {
   return v
 }
 
+function loadPython(env: Record<string, string | undefined>): ServerConfig['python'] {
+  const mode = env.OV_PYTHON ?? 'off', runner = env.OV_PYTHON_RUNNER
+  if (mode !== 'off' && mode !== 'missing' && mode !== 'always') throw new ConfigError('bad-arg', 'OV_PYTHON must be off, missing or always')
+  if (runner !== undefined && runner !== '') {
+    if (/^https?:/i.test(runner)) throw new ConfigError('bad-arg', 'OV_PYTHON_RUNNER: a runner service at a network address is not in this build yet; give the path of its Unix socket')
+    if (!isAbsolute(runner)) throw new ConfigError('bad-arg', 'OV_PYTHON_RUNNER must be the absolute path of the runner service\'s Unix socket')
+    return { mode, runner }
+  }
+  // Fail closed: with nowhere isolated to run it, the server does not start, and never runs the code itself.
+  if (mode !== 'off') throw new ConfigError('bad-arg', `OV_PYTHON=${mode} needs OV_PYTHON_RUNNER: Python cells run only in the runner service's sandbox`)
+  return { mode }
+}
+
 export function loadConfig(env: Record<string, string | undefined>, argv: readonly string[]): ServerConfig {
   const demo = argv.includes('--demo')
   const portArg = flag(argv, '--port') ?? env.PORT ?? '8787'
@@ -170,6 +190,7 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   if (math !== undefined && math !== '0' && math !== '1') throw new ConfigError('bad-arg', 'OV_OFFICE_MATH must be 0 or 1')
   const regionTag = env.OV_REGION, region = regionTag ? resolveRegion(regionTag) : undefined
   if (regionTag && !region) throw new ConfigError('bad-arg', `OV_REGION must be one of ${REGION_TAGS.join(', ')}`)
+  const python = loadPython(env)
   let trustedProxies: Cidr[]
   try { trustedProxies = parseCidrs(list(env.OV_TRUSTED_PROXIES)) } catch (e) { throw new ConfigError('bad-arg', `OV_TRUSTED_PROXIES: ${(e as Error).message}`) }
   const workers = intSetting(env, 'OV_WORKERS', 1, 64), maxSockets = intSetting(env, 'OV_MAX_SOCKETS', 1, 65535)
@@ -183,5 +204,5 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   if (logFormat !== 'text' && logFormat !== 'json') throw new ConfigError('bad-arg', 'OV_LOG_FORMAT must be text or json')
   const image = env.OV_IMAGE || undefined
   if (image !== undefined && !/^[\x21-\x7e]{1,200}$/.test(image)) throw new ConfigError('bad-arg', 'OV_IMAGE must be at most 200 printable characters without spaces')
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits, ...(metricsPort !== undefined ? { metricsPort } : {}), drainSeconds, ...(image !== undefined ? { image } : {}), logFormat }
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', python, ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits, ...(metricsPort !== undefined ? { metricsPort } : {}), drainSeconds, ...(image !== undefined ? { image } : {}), logFormat }
 }

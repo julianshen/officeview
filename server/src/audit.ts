@@ -2,6 +2,7 @@
  * Stage 2a also issues the Layer-1 token, salt and keyed message (§13.2).
  * Backed by the durable AuditStore (Stage 2b). Stage 3a adds the resolved
  * text services (open row + append-only changes) and per-copy records. */
+import type { PythonJobReport } from './python/job'
 import { extendedCodeword } from './mark/bch'
 import { insertMessage } from './mark/message'
 import { CODEC_ID } from './mark/params'
@@ -44,6 +45,12 @@ export interface AuditRow {
   /** Stage 4a: the sid's sheet mode, fixed at open (`'tiles'` only for an XLSX client that sent `sheet-tiles@1`). A row
    * stored before Stage 4a has none (units). */
   sheetMode?: 'units' | 'tiles'
+  /**
+   * Python cells, for a workbook that has them on a server with `OV_PYTHON` on. `shown`: what this session was
+   * opened with: `fresh` (a run's results, described by `run`), `saved` while a run was started or awaited
+   * (`running`), or `saved` with nothing run for it (`not-run`, with why). No script text and no cell value is kept.
+   */
+  python?: { shown: 'fresh'; run: PythonJobReport } | { shown: 'saved'; state: 'running' } | { shown: 'saved'; state: 'not-run'; why: string }
   /** The build that served the session: its version, and the container image when the deployment names one
    * (`OV_IMAGE`). The trace tool must re-render with the same build. A row stored before this has none. */
   server?: { version: string; image?: string }

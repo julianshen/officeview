@@ -17,6 +17,7 @@
  * room under UNIT_FIRST_CAP; a re-send for room under UNIT_RESEND_CAP; nothing
  * charged is sent while a `rate-limited` refusal blocks the log.
  */
+import { PYTHON_NOTICE_CODE, PYTHON_READY_CODE, PYTHON_RUNNING_CODE, PYTHON_STATE_MESSAGE } from '../../core/python'
 import { decodeAssets } from '../asset-wire'
 import { FRAGMENT_CAP, HEADER_BYTES, Kind, Reassembler, REASSEMBLY_MS, type FrameResult } from '../frame'
 import { validateManifest, type Manifest } from '../manifest'
@@ -1620,6 +1621,16 @@ export class StreamSession {
     if (m.type === 'renew' && typeof m.token === 'string' && typeof m.jti === 'string' && jtiOf(m.token) === m.jti) {
       this.send({ reqId: this.allocId(), type: 'renew-ack', jti: m.jti })
       this.token = m.token
+      return
+    }
+    // The run this session's workbook was waiting for has ended. The manifest's notice follows: fresh results are
+    // ready for the next open, or the saved ones stand. Nothing this session shows changes under the viewer.
+    if (m.type === PYTHON_STATE_MESSAGE && m.reqId === undefined) {
+      if ((m.state !== 'ready' && m.state !== 'saved') || !this.manifest.notices.includes(PYTHON_RUNNING_CODE)) return
+      const now = m.state === 'ready' ? PYTHON_READY_CODE : PYTHON_NOTICE_CODE
+      this.manifest = { ...this.manifest, notices: this.manifest.notices.map((n) => n === PYTHON_RUNNING_CODE ? now : n) }
+      this.o.onNotice?.({ code: now })
+      for (const l of [...this.manifestListeners]) { try { l() } catch { /* a listener never breaks the session */ } }
       return
     }
     // Stage 4a: a live `sheet-layout` or `tiles` request's answer.

@@ -44,6 +44,9 @@ import { encodeNotesBody, NOTES_ENCODED_CAP, notesBasisLabel } from './notes'
 import { encodePrintBody, planPrint, PRINT_ENCODED_CAP, PRINT_SEND_HIGH_WATER, printArgs, printSizeOk, runPrint, type PrintJob, type PrintSlot } from './print'
 import { IpRates, SessionRates, type RateOverrides } from './rate'
 import { MACROS_NOTICE_CODE } from '../../src/core/macros'
+import { PYTHON_FEATURE, PYTHON_NOTICE_CODE, PYTHON_PARTIAL_CODE, PYTHON_RAN_CODE, PYTHON_RUNNING_CODE, PYTHON_STATE_MESSAGE, type PythonStateMessage } from '../../src/core/python'
+import { pythonDocRef, type PythonOutcome, type PythonRuns } from './python/runs'
+import type { AuditRow } from './audit'
 import { layoutFingerprint, SCALE_BUCKETS, type MarkSpec, type MediaUnitRefs, type NotesPlan, type NotesRaster, type RenderedUnit, type UnitSize } from './render'
 import { SessionTable, type Session } from './sessionTable'
 import { a11yArgs, rangeArg, runA11y, runCopy, runSearch, runSelect, searchArgs, TEXT_MESSAGE_BYTES, type SearchRun, type TextSlot } from './text/ops'
@@ -149,6 +152,14 @@ function chunkFindHits(reqId: number, hits: ReadonlyArray<readonly [number, numb
   return out
 }
 
+/** The manifest's notice for a workbook's Python cells, on a server that runs Python. */
+function pythonNotices(python: AuditRow['python']): string[] {
+  if (!python) return []
+  if (python.shown === 'saved') return [python.state === 'running' ? PYTHON_RUNNING_CODE : PYTHON_NOTICE_CODE]
+  // Mixed: the run stopped before its last cell, or a cell ran and still shows what the file saved.
+  return [python.run.ended !== undefined || python.run.kept > 0 ? PYTHON_PARTIAL_CODE : PYTHON_RAN_CODE]
+}
+
 export interface StreamServerOptions {
   keys: Keys
   originAllowlist: readonly string[]
@@ -179,6 +190,9 @@ export interface StreamServerOptions {
   trustedProxies?: readonly Cidr[]
   /** Audit table over its durable store (default: in-memory). */
   audit?: AuditTable
+  /** Python cells (`OV_PYTHON` other than `off`): the server's runs. Absent: nothing is ever run, and a workbook with
+   * Python cells shows what the file saved. */
+  python?: PythonRuns
   /** TEST-ONLY: wedge each Layer-1 encode (forwarded only by a testHooks pool). */
   encodeHangMs?: number
   /** TEST-ONLY: replaces the print job planner (e.g. to force a too-large refusal). */
@@ -319,7 +333,7 @@ type WS = ServerWebSocket<Conn>
 /** `hidden`: unit indices of hidden slides (pptx under 'full'); the show skips them and notes refuse them. */
 /** `anim` (D5): shown units with timing, a transition or both; `morph` (Task 7): those entered by Morph. */
 /** `media` (piece 5, D19): shown units whose plan ships an audio record or a transition sound. */
-interface DocState { docRef: string; name: string; bytes: Uint8Array; units: UnitSize[]; hidden: ReadonlySet<number>; anim: ReadonlySet<number>; morph: ReadonlySet<number>; media: ReadonlySet<number>; fingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; /** The upload carries macros (never run): the manifest's `macros-not-run` notice. */ macros?: true; refs: number; /** XLSX: the projected (visible) sheet names in tab order (Stage 4a). */ sheets?: readonly string[] }
+interface DocState { docRef: string; name: string; bytes: Uint8Array; /** What the document costs in the ledger: the file, and for a workbook shown with fresh Python results the results kept to read it again. */ charge: number; units: UnitSize[]; hidden: ReadonlySet<number>; anim: ReadonlySet<number>; morph: ReadonlySet<number>; media: ReadonlySet<number>; fingerprint: string; contentPolicyId: string; format: 'docx' | 'xlsx' | 'pptx'; /** The upload carries macros (never run): the manifest's `macros-not-run` notice. */ macros?: true; /** A workbook with Python cells, on a server that runs them: what this document shows, as the audit row records it. */ python?: NonNullable<AuditRow['python']>; /** How the run this session waited for ended, once it has: sent then, and again to a socket that resumes. */ pythonEnded?: 'ready' | 'saved'; refs: number; /** XLSX: the projected (visible) sheet names in tab order (Stage 4a). */ sheets?: readonly string[] }
 
 const isU32 = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 0xffffffff
 
@@ -509,15 +523,25 @@ export function createStreamServer(o: StreamServerOptions) {
     let clock: SheetClock
     try { clock = sheetClockAt(now(), zoneOf(decision) as string) } catch { return close(ws, 'policy-refused') }
     const requestedMode = sheetModeOf(admitted.format, features)
-    const docRef = await docRefOf(o.keys.kDoc, resolved.bytes)
+    const savedRef = await docRefOf(o.keys.kDoc, resolved.bytes)
     if (gone(ws)) return
+    // Python cells: only for a workbook, a viewer whose policy allows it and a client that can react. A workbook
+    // whose run has finished is opened with its results, as a document of its own; otherwise it opens as saved.
+    const runs = o.python && admitted.format === 'xlsx' && policy.python && features.includes(PYTHON_FEATURE) ? o.python : undefined
+    const known: PythonOutcome | undefined = runs?.known(savedRef, policy.contentPolicy)
+    // Fresh results are kept with the file for as long as the document is open, so they are charged with it. Results
+    // that could never fit beside their file are not shown: the workbook opens with what it saved.
+    const ready = known?.state === 'ready' ? known : undefined
+    const fresh = ready && DocumentLedger.charge(resolved.bytes.length + ready.bytes) <= ledger.limit ? ready : undefined
+    const docRef = fresh ? pythonDocRef(savedRef, fresh.id) : savedRef
     // Charge the document BEFORE parsing; one that cannot fit is refused at admission.
-    if (!ledger.touch(docRef, policy.contentPolicy, resolved.bytes.length)) return close(ws, 'unsupported-format')
+    const charge = resolved.bytes.length + (fresh ? fresh.bytes : 0)
+    if (!ledger.touch(docRef, policy.contentPolicy, charge)) return close(ws, 'unsupported-format')
     acquireDoc(docRef)
     let committed = false
     try {
       let opened
-      try { opened = admitted.format === 'xlsx' ? await o.pool.open(docRef, resolved.bytes, policy.contentPolicy, { sheetMode: requestedMode }) : await o.pool.open(docRef, resolved.bytes, policy.contentPolicy) } catch (e) {
+      try { opened = admitted.format === 'xlsx' ? await o.pool.open(docRef, resolved.bytes, policy.contentPolicy, { sheetMode: requestedMode, ...(fresh ? { python: fresh.patch } : {}) }) : await o.pool.open(docRef, resolved.bytes, policy.contentPolicy) } catch (e) {
         return close(ws, (e as RenderFailed).refusal === 'unsupported-format' ? 'unsupported-format' : 'auth-failed')
       }
       if (gone(ws)) return
@@ -535,20 +559,37 @@ export function createStreamServer(o: StreamServerOptions) {
       const sid = newSid()
       const token = await issueToken(o.keys.kToken, { docRef, sid, ttlSec: ttl, now: nowSec() })
       if (gone(ws)) return
+      // What this session shows of the workbook's Python, when the server runs Python at all. Saved results with a run
+      // to wait for (`running`), or with none: the viewer's policy, a client that cannot react, or nothing to run.
+      const python: AuditRow['python'] = !o.python || !opened.python ? undefined
+        : fresh ? { shown: 'fresh', run: fresh.report }
+        : !runs ? { shown: 'saved', state: 'not-run', why: policy.python ? 'client' : 'policy' }
+        : known ? { shown: 'saved', state: 'not-run', why: known.state === 'nothing' ? known.why : 'results-too-large' }
+        : { shown: 'saved', state: 'running' }
       // Commit synchronously: nothing below awaits, so no close can interleave.
       // The issuance row is durable before anything is committed or sent; a failed write refuses the session.
       const startedAt = nowSec()
       try {
-        audit.record(sid, { ...(o.serverInfo ? { server: o.serverInfo } : {}), ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode })
+        audit.record(sid, { ...(o.serverInfo ? { server: o.serverInfo } : {}), ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), ip: ws.data.ip, startedAt, keyGeneration: o.keys.keyGeneration, policyId: opened.contentPolicyId, markSettings: { visible: policy.visibleMark, forensicRequested: policy.forensicRequested }, relaxed: policy.relaxed, services: { copy: policy.copy, textA11y: policy.textA11y, print: policy.print, notes: canNotes(policy), media: canMedia }, forensic: forensic ? { codec: CODEC_ID, token24: forensic.token24, salt8: forensic.salt8, msg40: msgHex(forensic.msg40) } : null, docRef, contentPolicy: policy.contentPolicy, visibleMark: markOf(policy, decision), sheetMode, ...(python ? { python } : {}) })
       } catch { return close(ws, 'policy-refused') }
       table.create({ sid, docRef, ...(decision.viewerId ? { viewerId: decision.viewerId } : {}), role: policy.role, effectivePolicy: policy, activeSocket: ws as never, jti: token.jti, startedAt })
-      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
+      sessionDoc.set(sid, { doc: { docRef, name: resolved.name ?? 'document', bytes: resolved.bytes, charge, units: opened.units, hidden: new Set(opened.hidden), anim: new Set(opened.anim.filter((i) => !opened.hidden.includes(i))), morph: new Set(opened.morph.filter((i) => !opened.hidden.includes(i))), media: new Set((opened.media ?? []).filter((i) => !opened.hidden.includes(i))), fingerprint: opened.layoutFingerprint, contentPolicyId: opened.contentPolicyId, format: opened.format, ...(opened.macros ? { macros: true as const } : {}), ...(python ? { python } : {}), refs: 0, ...(opened.sheets ? { sheets: opened.sheets } : {}) }, policy, decision, openedAt: openedAt(req.url), tokenExp: token.exp, features, sheetMode, sheetView: sheetMode === 'tiles' && features.includes(SHEET_VIEW_FEATURE), clock, tiles: { batches: new Map(), slots: new TileSlots(o.pool.admission.caps.perSessionOutstanding), views: new Set() }, views: new SessionViews(viewLedger), lists: new ListLedger(), viewOps: new Map(), copiedParagraphs: 0, printedPages: 0, mediaKey: new Uint8Array(randomBytes(32)), media: { uses: new Map(), refs: new Map(), wakes: new Set(), plans: new Map() }, ...(forensic ? { forensic } : {}) })
       sessionRates.set(sid, ws.data.rates)
       ws.data.sid = sid
       committed = true
       counters.sessionsOpened++
       sendManifest(ws, reqId, sid, token.token)
       scheduleRenew(ws, sid, token.exp)
+      // The run is the workbook's, not this session's: it goes on if this viewer leaves, and the next open finds it.
+      // This session is told once how it ended, if it is still here.
+      if (runs && python?.shown === 'saved' && python.state === 'running') {
+        void runs.run(savedRef, policy.contentPolicy, resolved.bytes).then((outcome) => {
+          const held = sessionDoc.get(sid), socket = table.get(sid)?.activeSocket as unknown as WS | undefined
+          if (!held) return
+          held.doc.pythonEnded = outcome.state === 'ready' ? 'ready' : 'saved'
+          if (socket?.data) send(socket, { type: PYTHON_STATE_MESSAGE, state: held.doc.pythonEnded } satisfies PythonStateMessage)
+        })
+      }
     } finally { if (!committed) releaseDoc(docRef) }
   }
 
@@ -604,6 +645,8 @@ export function createStreamServer(o: StreamServerOptions) {
     ws.data.sid = s.sid
     ws.data.rates = sessionRates.get(s.sid) ?? ws.data.rates
     sendManifest(ws, reqId, s.sid, token.token)
+    // The run ended while no socket was here, or this socket missed the message: say it again.
+    if (sd.doc.pythonEnded) send(ws, { type: PYTHON_STATE_MESSAGE, state: sd.doc.pythonEnded } satisfies PythonStateMessage)
     scheduleRenew(ws, s.sid, token.exp)
   }
 
@@ -652,7 +695,7 @@ export function createStreamServer(o: StreamServerOptions) {
       // D18: off, `caps` stays piece 4's (absent `caps.media` validates as null, media off).
       recorder: { commands: 'ovsd-1', textMode: 'text', scalesBuckets: [...SCALE_BUCKETS], requiredFaces: p.projection === 'commands' ? requiredFacesOf(pack.faces.map((f) => f.id), pack) : [], projection: p.projection },
       limits: { maxUnitPx: 8192, maxAssetBytes: 8 * 1024 * 1024, wsFrameBytes: FRAGMENT, tilePx: 512 },
-      notices: [...forensicNotices(p), ...(p.relaxed ? ['relaxed-session'] : []), ...(sd.doc.macros ? [MACROS_NOTICE_CODE] : [])],
+      notices: [...forensicNotices(p), ...(p.relaxed ? ['relaxed-session'] : []), ...(sd.doc.macros ? [MACROS_NOTICE_CODE] : []), ...pythonNotices(sd.doc.python)],
       // Stage 4a: tiles mode only; a units-mode manifest is Stage 3's, key for key.
       ...(sd.sheetMode === 'tiles' ? {
         sheetMode: 'tiles' as const,
@@ -698,7 +741,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (rate === 'refuse') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
     // Every request re-charges its parse: an evicted document re-enters the ledger on reparse.
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const p = sd.policy
     const missing = p.projection === 'commands' ? [...ws.data.missingFaces].sort() : undefined
     const alive = () => owns(ws, s.sid) && ws.data.phase === 'stream'
@@ -821,13 +864,13 @@ export function createStreamServer(o: StreamServerOptions) {
     // R5: a 'text' overflow is a refusal only (never a breach toward 4008).
     if (ws.data.rates.check('text', now()) !== 'ok') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     // runSearch takes the sid's search slot (superseding the running one) before its first await.
     const running = runSearch({
       slot: sd, reqId, ...args, unitCount: sd.doc.units.length,
       batch: (job) => {
         // A long walk can outlive the parse: every job re-charges it.
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return Promise.reject(new Error('document cache full'))
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return Promise.reject(new Error('document cache full'))
         return o.pool.text(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, ...job }, undefined, ws.data.gone.signal)
       },
       alive: textAlive(ws, s.sid, sd),
@@ -853,7 +896,7 @@ export function createStreamServer(o: StreamServerOptions) {
     const range = rangeArg(msg.range, sd.doc.units.length)
     if (!range) return refuse(ws, reqId, 'policy-refused')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     // runSelect takes the sid's select slot (superseding the running one) before its first await.
     const running = runSelect({
       slot: sd, reqId, range,
@@ -882,7 +925,7 @@ export function createStreamServer(o: StreamServerOptions) {
       caps: () => sd.policy.copy,
       job: (job) => {
         // A queued copy can outlive the parse: charge it when it runs.
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return Promise.reject(new Error('document cache full'))
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return Promise.reject(new Error('document cache full'))
         return o.pool.text(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, ...job }, undefined, ws.data.gone.signal)
       },
       record: (r) => audit.recordCopy({ sid: s.sid, kind: 'copy', ...r }),
@@ -910,7 +953,7 @@ export function createStreamServer(o: StreamServerOptions) {
       mode: () => sd.policy.textA11y,
       caps: () => sd.policy.copy,
       job: (job) => {
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return Promise.reject(new Error('document cache full'))
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return Promise.reject(new Error('document cache full'))
         return o.pool.text(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, ...job }, undefined, ws.data.gone.signal)
       },
       record: (r) => audit.recordCopy({ sid: s.sid, kind: 'a11y', paragraphs: r.paragraphs, fromUnit: args.unit, toUnit: args.unit }),
@@ -938,7 +981,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (rate === 'close') return close(ws, 'rate-limited')
     if (rate === 'refuse') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const alive = textAlive(ws, s.sid, sd)
     let parts: object[]
     try {
@@ -1048,7 +1091,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (!a) return
     const { s, sd } = a
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const alive = () => textAlive(ws, s.sid, sd)()
     let extent: SheetExtent
     // A sheet whose layout cannot be built (over an R14 cap, a diagnostic geometry) has no grid to bound tiles on.
@@ -1097,7 +1140,7 @@ export function createStreamServer(o: StreamServerOptions) {
    * order, so a tile over its frame cap leaves no row. `undefined`: the caller died meanwhile (send nothing). */
   async function deliverTile(alive: () => boolean, sid: string, sd: { doc: DocState; policy: EffectivePolicy; decision: AuthDecision; clock: SheetClock; forensic?: Issued; features: readonly string[] }, a: TilesArgs, sizes: WireSizes, view: CanonicalView, t: TileCoord, reqId: number, signal: AbortSignal): Promise<Uint8Array[][] | TileRefusalCode | undefined> {
     // A long batch can outlive the parse: every tile re-charges it.
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return 'policy-refused'
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return 'policy-refused'
     const mark = markOf(sd.policy, sd.decision)
     const key = renderKey(tileKeyFields(sd.doc, mark, sd.clock, a, sizes, view, sd.policy.contentPolicy, t))
     let tile = renderCache.get(key) as RenderedTile | undefined
@@ -1177,7 +1220,7 @@ export function createStreamServer(o: StreamServerOptions) {
     try {
       if (args.viewGen !== sd.views.viewGen(args.sheetIndex)) return refuse(ws, reqId, 'stale-view')
       if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
       const alive = textAlive(ws, s.sid, sd)
       let base: ServerSheetLayout
       try { base = await baseLayout(s.sid, sd, args.sheetIndex) } catch (e) { return alive() ? refuse(ws, reqId, e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused') : undefined }
@@ -1222,7 +1265,7 @@ export function createStreamServer(o: StreamServerOptions) {
       // The sizes of that viewGen: no resize can land meanwhile (one 'sheet' op in flight).
       const sizes = sd.views.canonical(args.sheetIndex), view = sd.views.view(args.sheetIndex)
       if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
       const alive = textAlive(ws, s.sid, sd)
       let base: ServerSheetLayout
       try { base = await baseLayout(s.sid, sd, args.sheetIndex) } catch (e) { return alive() ? refuse(ws, reqId, e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused') : undefined }
@@ -1306,7 +1349,7 @@ export function createStreamServer(o: StreamServerOptions) {
       at = { range: c.entry.range, col: c.entry.col, offset: c.offset, list: c.list, part: args.cursor.slice(0, args.cursor.lastIndexOf(':')), count: c.entry.count, ...(c.search ? { search: c.search } : {}) }
     } else at = { range: args.range, col: args.col, offset: 0, ...(args.search ? { search: args.search } : {}) }
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return deny('policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return deny('policy-refused')
     const alive = textAlive(ws, sid, sd)
     let base: ServerSheetLayout
     try { base = await baseLayout(sid, sd, sheetIndex) } catch (e) { return alive() ? deny(e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused') : undefined }
@@ -1383,7 +1426,7 @@ export function createStreamServer(o: StreamServerOptions) {
     rates.sheetBusy = true
     try {
       if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return deny('policy-refused')
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return deny('policy-refused')
       const alive = textAlive(ws, s.sid, sd)
       let r: SheetViewReply
       try {
@@ -1468,7 +1511,7 @@ export function createStreamServer(o: StreamServerOptions) {
       if (op.cancelled) return deny('cancelled')
       if (viewGen !== sd.views.viewGen(i)) return deny('stale-view')
       if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return deny('policy-refused')
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return deny('policy-refused')
       const alive = textAlive(ws, s.sid, sd)
       let base: ServerSheetLayout
       try { base = await baseLayout(s.sid, sd, i) } catch (e) { return alive() ? deny(e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused') : undefined }
@@ -1494,7 +1537,7 @@ export function createStreamServer(o: StreamServerOptions) {
       const next = sheetViewNext(job)
       if (!isIdentityView(next) && isIdentityView(current) && sd.views.orderedSheets() >= MAX_ORDERED_SHEETS) return deny('view-state-limit')
       if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return deny('policy-refused')
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return deny('policy-refused')
       if (op.cancelled) return deny('cancelled')
       // R2: the next view is held from before the job (which leaves it cached in the worker) until this op ends, so
       // the cached view is charged throughout, and released (and dropped there) when the op does not commit it.
@@ -1572,7 +1615,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (rate === 'close') return close(ws, 'rate-limited')
     if (rate === 'refuse') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const alive = textAlive(ws, s.sid, sd)
     const i = args.sheetIndex, viewGen = sd.views.viewGen(i), view = sd.views.view(i)
     let r: SheetViewReply
@@ -1619,7 +1662,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (!args) return refuse(ws, reqId, 'policy-refused')
     if (ws.data.rates.check('text', now()) !== 'ok') return refuse(ws, reqId, 'rate-limited')
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const alive = textAlive(ws, s.sid, sd)
     const out = (m: object) => send(ws, m)
     const prev = sd.sheetFind
@@ -1645,7 +1688,7 @@ export function createStreamServer(o: StreamServerOptions) {
       for (const sheetIndex of sheets) {
         if (!current()) return
         // A long walk can outlive the parse: every job re-charges it.
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return fail()
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return fail()
         const limit = FIND_MAX_HITS - run.sent
         let r: SheetTextReply
         try {
@@ -1692,7 +1735,7 @@ export function createStreamServer(o: StreamServerOptions) {
       caps: () => sd.policy.copy,
       job: (sizes, maxBytes) => {
         // A queued copy can outlive the parse: charge it when it runs.
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return Promise.reject(new Error('document cache full'))
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return Promise.reject(new Error('document cache full'))
         return o.pool.sheetText(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, clock: sd.clock, op: 'copy', sheetIndex: i, selection: args.selection, sizes, ...viewField(sd.views.view(i)), maxBytes }, undefined, ws.data.gone.signal)
       },
       record: (r) => audit.recordCopy({ sid: s.sid, kind: 'copy', ...r }),
@@ -1731,7 +1774,7 @@ export function createStreamServer(o: StreamServerOptions) {
       caps: () => sd.policy.copy,
       job: (sizes) => {
         // A queued request can outlive the parse: charge it when it runs.
-        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return Promise.reject(new Error('document cache full'))
+        if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return Promise.reject(new Error('document cache full'))
         return o.pool.sheetText(s.sid, { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, clock: sd.clock, op: 'a11y', sheetIndex: i, rows: args.rows, cols: args.cols, sizes, ...viewField(sd.views.view(i)) }, undefined, ws.data.gone.signal)
       },
       record: (r) => audit.recordCopy({ sid: s.sid, kind: 'a11y', ...r }),
@@ -1781,7 +1824,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (caps.maxPages !== null && n > caps.maxPages) return refuse(ws, reqId, 'print-too-large', { limit: caps.maxPages, requested: n })
     if (caps.maxSessionPages !== null && sd.printedPages + n > caps.maxSessionPages) return refuse(ws, reqId, 'print-quota-exhausted', { limit: caps.maxSessionPages, requested: n })
     if (fingerprintOf(sd.doc.contentPolicyId) !== sd.doc.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return refuse(ws, reqId, 'policy-refused')
+    if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return refuse(ws, reqId, 'policy-refused')
     const { scale } = plan
     try { audit.recordPrint({ sid: s.sid, pages: n, fromUnit: from, toUnit: to, scale }) } catch { return refuse(ws, reqId, 'policy-refused') }
     // P3: charged now; a job that fails later stays charged.
@@ -1796,7 +1839,7 @@ export function createStreamServer(o: StreamServerOptions) {
         ready: () => belowHighWater(ws, job, alive),
         page: async (unitIndex) => {
           // A long job can outlive the parse: every page re-charges it.
-          if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return 'policy-refused'
+          if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return 'policy-refused'
           const unit = await obtainUnit(s.sid, sd, unitIndex, scale, 'final-raster')
           if (!alive()) return undefined
           if (typeof unit === 'string') return pageCode(unit)
@@ -1836,7 +1879,7 @@ export function createStreamServer(o: StreamServerOptions) {
     const ui = unit as number, sc = scale as 1 | 2
     const job = { docRef: sd.doc.docRef, contentPolicy: sd.policy.contentPolicy, unitIndex: ui, scale: sc, mark: markOf(sd.policy, sd.decision) }
     const run = async <T extends NotesPlan | NotesRaster>(draw: boolean, estimate: number): Promise<T | 'rate-limited' | 'policy-refused' | undefined> => {
-      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.bytes.length)) return 'policy-refused'
+      if (!ledger.touch(sd.doc.docRef, sd.policy.contentPolicy, sd.doc.charge)) return 'policy-refused'
       let r: NotesPlan | NotesRaster
       try { r = await o.pool.notes(s.sid, { ...job, draw }, estimate, ws.data.gone.signal) } catch (e) { return alive() ? (e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused') : undefined }
       return alive() ? r as T : undefined
@@ -1932,7 +1975,7 @@ export function createStreamServer(o: StreamServerOptions) {
     if (rate === 'close') return close(ws, 'rate-limited')
     if (rate === 'refuse') return deny(reqId, 'rate-limited')
     if (fingerprintOf(d.contentPolicyId) !== d.fingerprint) return close(ws, 'layout-changed')
-    if (!ledger.touch(d.docRef, sd.policy.contentPolicy, d.bytes.length)) return deny(reqId, 'policy-refused')
+    if (!ledger.touch(d.docRef, sd.policy.contentPolicy, d.charge)) return deny(reqId, 'policy-refused')
     const alive = textAlive(ws, s.sid, sd)
     const p = sd.policy, mark = markOf(p, sd.decision), strictMarks = o.animation?.strictMarks === true
     const base = { docRef: d.docRef, contentPolicy: p.contentPolicy, scale: scale as 1 | 2, motion: motion as 'full' | 'reduced', mark, strictMarks, media: canMedia }
@@ -2080,7 +2123,7 @@ export function createStreamServer(o: StreamServerOptions) {
             let refs = sd.media.refs.get(u)
             if (!refs) {
               // A long show can outlive the parse: every read re-charges it.
-              if (!ledger.touch(docRef, policy, sd.doc.bytes.length)) throw new Error('document cache full')
+              if (!ledger.touch(docRef, policy, sd.doc.charge)) throw new Error('document cache full')
               refs = await o.pool.mediaRefs(s.sid, docRef, policy, u)
               sd.media.refs.set(u, refs)
             }
@@ -2099,7 +2142,7 @@ export function createStreamServer(o: StreamServerOptions) {
           // Fix round 1 (Important 4): only a use the plan sent for its unit ships playable; before that plan, nothing.
           ahead: (it) => { const sent = sd.media.plans.get(it.unit); return !!sent && sent.has(it.mediaId) && sent.get(it.mediaId) === undefined },
           part: async (partPath) => {
-            if (!ledger.touch(docRef, policy, sd.doc.bytes.length)) throw new Error('document cache full')
+            if (!ledger.touch(docRef, policy, sd.doc.charge)) throw new Error('document cache full')
             const r = await o.pool.mediaPart(s.sid, docRef, policy, partPath, svc.temp.dir)
             return svc.temp.adopt(r.path, r.bytes)
           },

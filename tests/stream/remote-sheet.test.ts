@@ -105,7 +105,7 @@ describe('client sheet session (S4 §6.10–6.11)', () => {
     const p = openRemoteDocument({ kind: 'stream', url: 'wss://x/stream' }, { client, streamSheets: 'tiles', streamImages: 'png', faces: async () => [] })
     await settle(); socks[0]!.open(); await settle()
     const hello = socks[0]!.of('hello')[0]!
-    expect(hello.features).toEqual(FEATURES)
+    expect(hello.features).toEqual([...FEATURES, 'python@1'])
     socks[0]!.frame(1, hello.reqId, encodeManifest(unitsManifest()))
     const doc = await p
     expect(doc.sheets).toBeUndefined()
@@ -457,12 +457,12 @@ describe('4b default HELLO (P1, F1)', () => {
   }
 
   it('openRemoteDocument sends sheet-view@1 and raster-webp@1 by default', async () => {
-    expect((await helloOf({})).features).toEqual(['sheet-view@1', 'raster-webp@1'])
-    expect((await helloOf({ streamImages: 'png' })).features).toEqual(['sheet-view@1'])
+    expect((await helloOf({})).features).toEqual(['sheet-view@1', 'raster-webp@1', 'python@1'])
+    expect((await helloOf({ streamImages: 'png' })).features).toEqual(['sheet-view@1', 'python@1'])
   })
 
   it('a backend that cannot decode lossless WebP does not ask for it', async () => {
-    expect((await helloOf({}, false)).features).toEqual(['sheet-view@1'])
+    expect((await helloOf({}, false)).features).toEqual(['sheet-view@1', 'python@1'])
     expect(Object.keys(await helloOf({ streamSheets: 'units' }, false)).sort()).toEqual(['client', 'recVersions', 'reqId', 'type'])
   })
 
@@ -488,8 +488,8 @@ describe('4b default HELLO (P1, F1)', () => {
   })
 
   it('explicit tiles sends sheet-tiles@1 in place of sheet-view@1', async () => {
-    expect((await helloOf({ streamSheets: 'tiles' })).features).toEqual(['sheet-tiles@1', 'raster-webp@1'])
-    expect((await helloOf({ streamSheets: 'tiles', streamImages: 'png' })).features).toEqual(['sheet-tiles@1'])
+    expect((await helloOf({ streamSheets: 'tiles' })).features).toEqual(['sheet-tiles@1', 'raster-webp@1', 'python@1'])
+    expect((await helloOf({ streamSheets: 'tiles', streamImages: 'png' })).features).toEqual(['sheet-tiles@1', 'python@1'])
   })
 
   it("streamSheets: 'units' with PNG images sends Stage 3's HELLO", async () => {

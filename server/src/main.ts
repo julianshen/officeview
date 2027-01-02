@@ -5,6 +5,7 @@
  *   OV_STREAM_KEY=<base64 32 B> OV_AUDIT_DB=/var/lib/ov/audit.db bun --preload ./scripts/stream-s0/napi-preload.ts \
  *     server/src/main.ts --doc-dir ./docs-to-serve --origin https://app.example
  */
+import { PythonRuns } from './python/runs'
 import { AuditTable } from './audit'
 import { AuditStore } from './audit-store'
 import { callbackHooks } from './callback-hooks'
@@ -38,7 +39,10 @@ export async function startServer(argv: readonly string[], env: Record<string, s
   // gets no media config, so its workers never probe.
   const media = await createMediaServices({ env: config.media, enabled: MEDIA_ENABLED_DEFAULT })
   const pool = new Pool({ ...(config.limits.workers !== undefined ? { workers: config.limits.workers } : {}), ...(media.info ? { media: { info: media.info, dir: media.temp.dir } } : {}), ...(config.officeMath ? { officeMath: true } : {}), ...(config.region ? { region: config.region } : {}) })
-  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, serverInfo: { version: SERVER_VERSION, ...(config.image ? { image: config.image } : {}) }, trustedProxies: config.trustedProxies, ...(config.limits.maxSockets !== undefined ? { maxSockets: config.limits.maxSockets } : {}), ...(config.limits.renderCacheBytes !== undefined ? { renderCacheBytes: config.limits.renderCacheBytes } : {}), ...(config.limits.documentCacheBytes !== undefined ? { documentCacheBytes: config.limits.documentCacheBytes } : {}), ...hooks })
+  // Python cells: off unless `OV_PYTHON` says otherwise (and then `OV_PYTHON_RUNNER` is set, or the config refused).
+  const python = config.python.mode !== 'off' && config.python.runner ? new PythonRuns({ mode: config.python.mode, runner: config.python.runner, ...(config.region ? { region: config.region } : {}) }) : undefined
+  if (python) console.error(`[python] Python cells are run (${config.python.mode}) through the runner service at ${config.python.runner}`)
+  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, ...(python ? { python } : {}), animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, serverInfo: { version: SERVER_VERSION, ...(config.image ? { image: config.image } : {}) }, trustedProxies: config.trustedProxies, ...(config.limits.maxSockets !== undefined ? { maxSockets: config.limits.maxSockets } : {}), ...(config.limits.renderCacheBytes !== undefined ? { renderCacheBytes: config.limits.renderCacheBytes } : {}), ...(config.limits.documentCacheBytes !== undefined ? { documentCacheBytes: config.limits.documentCacheBytes } : {}), ...hooks })
   const server = Bun.serve({ port: config.port, fetch: stream.fetch as never, websocket: stream.websocket as never })
   const snapshot = (): OpsSnapshot => {
     const s = stream.stats()

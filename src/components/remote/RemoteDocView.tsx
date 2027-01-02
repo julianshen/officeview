@@ -32,6 +32,7 @@ import { bucketFor } from '../../stream/remote/remote-doc'
 import { hubOf } from '../controller/sheetHub'
 import { REMOTE_ALERT_CLS, WORDS } from './notices'
 import { MACROS_NOTICE_CODE } from '../../core/macros'
+import { pythonNoticeKey } from '../../core/python'
 import { core } from '../../i18n/en/core'
 import { TextContext, useText } from '../../i18n/react'
 import type { TextSource } from '../../i18n/types'
@@ -40,6 +41,8 @@ export interface RemoteDocViewProps {
   document: RemoteOfficeDoc
   /** Show the macro line when the session says the upload carries macros (default true). */
   macroNotice?: boolean
+  /** The line about a workbook's Python cells: running, run by this server, or saved results (default true). */
+  pythonNotice?: boolean
   theme?: ThemeMode
   accent?: Accent
   customAccent?: string
@@ -104,18 +107,30 @@ const RemoteSheetView = lazy(() => import('./RemoteSheetView').catch((e: unknown
  * prop, the viewer's @internal ones included, passes through to it. */
 export default function RemoteDocView(props: RemoteDocViewProps): ReactElement | null {
   // Its code and its language load side by side; nothing shows until both are here.
-  if (!useContext(TextContext)) return null
-  if (props.document.sheets) return <Suspense fallback={null}><RemoteSheetView {...props} /></Suspense>
-  return <RemoteUnitsView {...props} />
+  const ready = useContext(TextContext)
+  // Python cells: a run's fresh results are a second document (`onFresh`). It is shown in place of the one the host
+  // handed over, in a view of its own, and the host's document still closes both.
+  const [fresh, setFresh] = useState<{ of: RemoteOfficeDoc; document: RemoteOfficeDoc }>()
+  const given = props.document
+  useEffect(() => given.onFresh?.((document) => setFresh({ of: given, document })), [given])
+  if (!ready) return null
+  const shown = fresh?.of === given ? { ...props, document: fresh.document } : props
+  const key = shown === props ? 'saved' : 'fresh'
+  if (shown.document.sheets) return <Suspense fallback={null}><RemoteSheetView key={key} {...shown} /></Suspense>
+  return <RemoteUnitsView key={key} {...shown} />
 }
 
 function RemoteUnitsView({
   document: doc, theme: hostTheme, accent: hostAccent, customAccent: hostCustomAccent, className, style, background, pageGapPx = 16, allowPrint = true, title,
   allowPresent = true, presentShortcuts = true, slideShowMotion = 'auto', onSlideShowStart, onSlideShowEnd, onSlideShowSlideChange, onSlideShowDiagnostic,
-  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true,
+  presentRef, __presentPlatform = defaultPlatform, controllerRef, allowCopy, macroNotice = true, pythonNotice = true,
 }: RemoteDocViewProps): ReactElement {
   const { theme, accent, customAccent } = useAppearance(hostTheme, hostAccent, hostCustomAccent)
   const coreText = useText(core), t = useText(WORDS), source = useContext(TextContext), tag = source?.tag
+  // A run's end changes the manifest's Python notice: read it again then.
+  const [, setNoticeRev] = useState(0)
+  useEffect(() => doc.onManifestChange?.(() => setNoticeRev((n) => n + 1)), [doc])
+  const pythonKey = pythonNotice ? pythonNoticeKey(doc.manifest.notices) : undefined
   const canvases = useRef<Array<HTMLCanvasElement | null>>([])
   const units = doc.manifest.units.list
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -276,7 +291,7 @@ function RemoteUnitsView({
         style={{ position: 'relative', overflow: 'auto', height: '100%', background: background ?? 'var(--ov-color-backdrop)', touchAction: 'pan-x pan-y' }}>
         {/* One line is always reserved: a copy message coming or going must not
             shift the units under a drag in progress. It comes first, so no floating control covers it. */}
-        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh', ...STAY }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : ''].filter(Boolean).join(' · ')}</div>
+        <div role="status" data-officeview-notice="" data-ov-remote-chrome="" lang={tag} className="ov:text-sm ov:text-muted ov:px-3" style={{ minHeight: '1lh', ...STAY }}>{text.message ?? [textOff ? t('stream.textOff') : '', macroNotice && doc.manifest.notices.includes(MACROS_NOTICE_CODE) ? coreText('core.macros') : '', pythonKey === undefined ? '' : pythonKey === 'core.python' ? coreText('core.python') : t(pythonKey)].filter(Boolean).join(' · ')}</div>
         {/* The alert rows come before the floating Print/Present row too (ruling S5-C5): the bar, its wrapped
             mid-print chip and Find, all placed under that row, then cover none of them. */}
         {present.notice ? <div role="alert" data-ov-present-notice="" data-ov-remote-chrome="" lang={showFailed ? tag : tag && 'en'} className={REMOTE_ALERT_CLS} style={STAY}>{showFailed ? coreText(showFailed) : present.notice}</div> : null}
