@@ -217,12 +217,12 @@ export function jailedFirecrackerBackend(options: JailOptions): SandboxBackend {
         give(null)
         busy.delete(slot)
       }
-      void proc.exited.then(kill)
+      // The helper's process ending says nothing: the jailer moves Firecracker into a new process namespace and
+      // exits. The microVM is known alive by its connection, and dead when that closes or a limit passes.
 
       let timer: ReturnType<typeof setTimeout> | undefined
       const booted = await Promise.race([
         connection.then(() => true),
-        proc.exited.then(() => false),
         new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), options.bootMs ?? 8_000) }),
       ])
       clearTimeout(timer)
