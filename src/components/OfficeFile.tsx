@@ -144,7 +144,9 @@ export function useOfficeFile(
     setState({ status: 'loading' })
     // §6.3: the mode is the branch. A stream source (or a promise of one) opens
     // a session through the lazy remote chunk and never reaches a byte reader.
-    const openRemote = (src: StreamSource) => import('../stream/remote/open').then((m) => m.openRemoteDocument(src, {
+    // The stream source this load opened, kept to open it again (a promised source resolves once).
+    let opened: StreamSource | undefined
+    const openRemote = (src: StreamSource) => (opened = src, import('../stream/remote/open')).then((m) => m.openRemoteDocument(src, {
       signal: controller.signal, client: latest.current.streamClient, fonts: latest.current.streamFonts, streamSheets: latest.current.streamSheets, streamImages: latest.current.streamImages,
       onNotice: (n) => { if (!cancelled) latest.current.onStreamNotice?.(n) },
     }))
@@ -154,6 +156,13 @@ export function useOfficeFile(
       else show()
     }
     const load = (src: ByteSource | StreamSource): Promise<AnyDoc | RemoteOfficeDoc> => isStreamSource(src) ? openRemote(src) : loadLocal(src)
+    // A session the server no longer holds is opened again once, from the same source (`reopenOnRestart`, loaded
+    // lazily like the rest of the stream code).
+    const watch = (document: RemoteOfficeDoc) => void import('../stream/remote/reopen').then((m) => m.reopenOnRestart(document, () => openRemote(opened!), () => cancelled ? undefined : loaded, (next) => {
+      loaded = next
+      setState({ status: 'ready', document: next })
+      latest.current.onStreamNotice?.({ code: 'reopened' })
+    }), () => {})
     // onProtection: protection events from a cancelled load are dropped: the ref
     // below always points at the latest render's callback, which would otherwise
     // tag the old policy with the current data (see the source-tagged state
@@ -187,7 +196,7 @@ export function useOfficeFile(
         if (cancelled) { release(document); return }
         loaded = document
         setState({ status: 'ready', document })
-        if (isRemote(document)) return
+        if (isRemote(document)) { watch(document); return }
         const notices = documentNotices(document)
         if (notices.length) worded((x) => setState({ status: 'ready', document, notices: x?.notices(document, latest.current.messages) ?? notices, lang: x?.tag }))
       })
