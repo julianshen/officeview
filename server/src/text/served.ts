@@ -14,7 +14,7 @@
  * text kept beyond a segment, off the unit (`places`).
  */
 import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
-import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, wordRangeAt, type CaretPos, type SelectionRange } from '../../../src/core/selection'
+import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, WORD_CHARS, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
 import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
 import { setWatermarkMuted } from '../../../src/core/watermark'
@@ -652,11 +652,23 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
     sel = normalizeRange(resolve(r.anchor, before), resolve(r.focus, !before))
     if (r.words) {
       // Whole words at both ends. The client has no text, so a finger's word is found here.
-      const line = (c: CaretPos) => units.get(c.pageIndex)?.lines[c.lineIndex]
-      const a = line(sel.start), z = line(sel.end)
-      sel = { start: a ? { ...sel.start, charIndex: wordRangeAt(a, sel.start.charIndex).start } : sel.start, end: z ? { ...sel.end, charIndex: wordRangeAt(z, sel.end.charIndex).end } : sel.end }
+      // A caret sits between two characters: the word is the one the character after it is in, so a finger on a
+      // word's first letter stays in that word, and a caret past a word's last letter is that word's end.
+      const text = (c: CaretPos) => units.get(c.pageIndex)?.lines[c.lineIndex]?.text ?? ''
+      const isWord = (t: string, i: number) => i >= 0 && i < t.length && WORD_CHARS.test(t[i]!)
+      const left = (t: string, i: number) => { while (isWord(t, i - 1)) i--; return i }
+      const right = (t: string, i: number) => { while (isWord(t, i)) i++; return i }
+      const one = r.anchor.unit === r.focus.unit && r.anchor.x === r.focus.x && r.anchor.y === r.focus.y
+      if (one) {
+        const t = text(sel.start), c = sel.start.charIndex
+        const at = isWord(t, c) ? c : isWord(t, c - 1) ? c - 1 : -1
+        sel = at < 0 ? { start: sel.start, end: sel.start } : { start: { ...sel.start, charIndex: left(t, at) }, end: { ...sel.start, charIndex: right(t, at) } }
+      } else {
+        const a = text(sel.start), z = text(sel.end)
+        sel = { start: { ...sel.start, charIndex: left(a, sel.start.charIndex) }, end: { ...sel.end, charIndex: right(z, sel.end.charIndex) } }
+      }
       // A hold (one point) away from any text selects nothing: the nearest word counts only within its own height.
-      if (r.anchor.unit === r.focus.unit && r.anchor.x === r.focus.x && r.anchor.y === r.focus.y) {
+      if (one) {
         const { x, y } = r.anchor
         const near = rectsForSelectionOnPage(index, r.anchor.unit, sel).some((b) => x >= b.x - b.height && x <= b.x + b.width + b.height && y >= b.y - b.height && y <= b.y + 2 * b.height)
         if (!near) sel = { start: sel.start, end: sel.start }

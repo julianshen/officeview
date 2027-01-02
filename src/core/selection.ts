@@ -372,7 +372,7 @@ export function isEmptyRange(range: SelectionRange | undefined): boolean {
   return samePos(range.start, range.end)
 }
 
-const WORD_CHARS = /[\p{L}\p{N}_'-]/u
+export const WORD_CHARS = /[\p{L}\p{N}_'-]/u
 
 /** Expand a caret to the word it sits in (double-click behaviour). */
 export function wordRangeAt(line: IndexLine, charIndex: number): { start: number; end: number } {

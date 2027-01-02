@@ -139,6 +139,9 @@ describe('RemoteOfficeDoc text API', () => {
     const word = (await doc.select({ anchor: at, focus: at, words: true })).units[0]!.rects[0]!
     expect(word.x).toBeCloseTo(alfa.r.x, 1)
     expect(word.width).toBeCloseTo(alfa.r.width, 1)
+    // Just inside a word's first letter, and just inside its last, is still that word alone.
+    expect(await doc.copy({ anchor: { ...at, x: sits.r.x + 0.3 }, focus: { ...at, x: sits.r.x + 0.3 }, words: true })).toBe('sits')
+    expect(await doc.copy({ anchor: { ...at, x: alfa.r.x + alfa.r.width - 0.3 }, focus: { ...at, x: alfa.r.x + alfa.r.width - 0.3 }, words: true })).toBe('Alfa')
     // Either order of the two points.
     const to = { unit: sits.unit, x: sits.x, y: sits.y }
     expect(await doc.copy({ anchor: at, focus: to, words: true })).toBe('Alfa sits')
