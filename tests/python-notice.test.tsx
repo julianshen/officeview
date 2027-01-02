@@ -104,3 +104,21 @@ it('the panel lists a bounded number of cells and a bounded length of each scrip
   expect(listed[0]!.querySelector('pre')!.textContent!.length).toBeLessThanOrEqual(PANEL_CODE_CHARS + 2)
   expect(ui.container.querySelector('section')!.lastElementChild!.textContent).toContain('50')
 })
+
+it('cells that show the same picture share one blob URL, revoked when the panel closes', async () => {
+  const { default: PythonPanel } = await import('../src/components/PythonPanel')
+  const made: string[] = [], revoked: string[] = []
+  const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => { made.push(`blob:test-${made.length}`); return made.at(-1)! })
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url: string) => { revoked.push(url) })
+  const data = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const cells = Array.from({ length: 5 }, (_, i) => ({ sheet: 'A', ref: `A${i + 1}`, script: 0, returns: 'value' as const, args: [], hasSavedResult: true, result: { kind: 'image' as const, image: { part: 'xl/media/image1.png', data, mime: 'image/png' as const } } }))
+  const ui = render(<PythonPanel python={{ part: 'xl/python.xml', bytes: 10, scripts: ['1'], cells, cellCount: cells.length }} copy />)
+  fireEvent.click(ui.container.querySelector('button')!)
+  await waitFor(() => expect(ui.container.querySelectorAll('img')).toHaveLength(5))
+  expect(made).toHaveLength(1)
+  expect(new Set([...ui.container.querySelectorAll('img')].map(img => img.getAttribute('src')))).toEqual(new Set(made))
+  expect(revoked).toEqual([])
+  ui.unmount()
+  expect(revoked).toEqual(made)
+  create.mockRestore(); revoke.mockRestore()
+})

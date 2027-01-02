@@ -27,13 +27,21 @@ function Preview({ table, label }: { table: RichArray; label: string }): ReactEl
   </table>
 }
 
+const blobUrls = new WeakMap<Uint8Array, { url: string; uses: number }>()
+
 function Picture({ image, label }: { image: RichImage; label: string }): ReactElement | null {
   const [url, setUrl] = useState<string>()
   useEffect(() => {
     if (!image.data || !image.mime || typeof URL.createObjectURL !== 'function') return
-    const made = URL.createObjectURL(new Blob([image.data as BlobPart], { type: image.mime }))
-    setUrl(made)
-    return () => URL.revokeObjectURL(made)
+    const data = image.data
+    // One blob URL per picture's bytes, however many cells show it: the reader hands cells that share a part the same
+    // bytes. The URL is revoked when its last picture leaves.
+    let shared = blobUrls.get(data)
+    if (!shared) blobUrls.set(data, shared = { url: URL.createObjectURL(new Blob([data as BlobPart], { type: image.mime })), uses: 0 })
+    shared.uses++
+    setUrl(shared.url)
+    const held = shared
+    return () => { if (--held.uses === 0) { URL.revokeObjectURL(held.url); if (blobUrls.get(data) === held) blobUrls.delete(data) } }
   }, [image])
   return url ? <img src={url} alt={image.text || label} draggable={false} style={{ maxWidth: '100%', maxHeight: '40vh', display: 'block' }} /> : null
 }
