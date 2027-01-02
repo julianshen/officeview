@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { firecrackerBackend, firecrackerConfig } from '../src/python/firecracker'
 import { PythonRun } from '../src/python/run'
 import { SANDBOX_LIMITS, type StartedSandbox } from '../src/python/runner'
+import { connect } from './python-connect'
 
 const where = process.env.OV_TEST_FIRECRACKER ? JSON.parse(process.env.OV_TEST_FIRECRACKER) as { binary: string; kernel: string; rootfs: string; consoleLog?: string } : null
 
@@ -120,4 +121,30 @@ describe.skipIf(!where)('escape tests in a Firecracker microVM', () => {
     for (let i = 0; i < 25 && left(); i++) await Bun.sleep(200)
     expect(left()).toBe('')
   }, T)
+})
+
+/**
+ * The whole path as the stream server will use it: a connection to `ov-pyrunner`, which runs as its own user and
+ * starts the microVM. OV_TEST_PYRUNNER_SOCKET names the socket of a service the CI job started.
+ */
+describe.skipIf(!process.env.OV_TEST_PYRUNNER_SOCKET)('a run through ov-pyrunner under its own user', () => {
+  const path = process.env.OV_TEST_PYRUNNER_SOCKET!
+
+  test('the service says what will run the code, and the code runs in a microVM', async () => {
+    const link = await connect(path)
+    expect(link.greeting).toMatchObject({ step: 'runner', kind: 'firecracker', unsafe: false, image: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) })
+    const run = await PythonRun.open(link.sandbox, { code: 'import os, socket\nimport pandas as pd', date1904: false }, { runMs: 60_000, cellMs: 20_000, helloMs: 20_000 })
+    expect(run.ended).toBeNull()
+    expect(await run.cell({ id: 0, returns: 'value', code: 'int(pd.Series(xl(%P2%).iloc[:, 1]).sum())', args: { 2: { rows: 3, cols: 2, values: [[1, 10], [2, 20], [3, 40]] } } })).toMatchObject({ result: { value: 70 } })
+    expect(await run.cell({ id: 1, returns: 'value', code: 'socket.create_connection(("1.1.1.1", 53), 3)', args: {} })).toMatchObject({ result: { type: 'error' } })
+    run.close()
+    await link.closed
+  }, 120_000)
+
+  test('a third run at once is turned away', async () => {
+    const a = await connect(path), b = await connect(path), c = await connect(path)
+    expect(c.greeting).toEqual({ step: 'runner', refused: 'busy' })
+    a.sandbox.kill(); b.sandbox.kill()
+    await Promise.all([a.closed, b.closed, c.closed])
+  }, 120_000)
 })

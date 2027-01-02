@@ -14,7 +14,7 @@
  * `--unsafe-shared-kernel`, which is for development and is no isolation.
  */
 import { createHash } from 'node:crypto'
-import { accessSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { firecrackerBackend } from './firecracker'
 import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
@@ -164,6 +164,9 @@ export function serve(options: ServeOptions): { stop(): void; busy(): number } {
       error(socket) { end(socket) },
     },
   })
+  // Whoever can connect can run code in a sandbox and spend the machine's time, so the socket is for its owner and
+  // its group only. The stream server's user is put in that group; nobody else is.
+  chmodSync(options.listen, 0o660)
   return { stop() { server.stop(true) }, busy: () => gate.busy }
 }
 

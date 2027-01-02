@@ -336,18 +336,53 @@ jobs:
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
 
-      - name: Run the escape tests
+      # The runner service as a real deployment runs it: its own user, none of the server's files or settings, and a
+      # socket only its group can reach. The CI user stands in for the stream server's user.
+      - name: Start ov-pyrunner under its own user
+        run: |
+          sudo groupadd --system ovpy
+          sudo useradd --system --no-create-home --gid ovpy --shell /usr/sbin/nologin ovpyrunner
+          sudo usermod -aG ovpy "$(id -un)"
+          sudo mkdir -p /opt/ovpy/app/server/src /run/ovpy
+          sudo cp -r server/src/python /opt/ovpy/app/server/src/python
+          sudo cp server/python/sandbox/second-boundary.sh /opt/ovpy/
+          sudo cp "$RUNNER_TEMP/fc/firecracker" "$RUNNER_TEMP/fc/vmlinux" "$RUNNER_TEMP/fc/rootfs.ext4" "$(command -v bun)" /opt/ovpy/
+          sudo chmod -R a+rX /opt/ovpy
+          sudo chown ovpyrunner:ovpy /run/ovpy && sudo chmod 0750 /run/ovpy
+          # A stand-in for where the stream server keeps its keys: the second-boundary test must not be able to read it.
+          mkdir -m 0700 "$RUNNER_TEMP/server-private" && echo "not a real key" > "$RUNNER_TEMP/server-private/keys"
+          cd /opt/ovpy
+          sudo -u ovpyrunner env -i PATH=/usr/bin:/bin HOME=/nonexistent BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 \
+            OV_PYRUNNER_LISTEN=/run/ovpy/runner.sock OV_PYRUNNER_FIRECRACKER=/opt/ovpy/firecracker \
+            OV_PYRUNNER_KERNEL=/opt/ovpy/vmlinux OV_PYRUNNER_ROOTFS=/opt/ovpy/rootfs.ext4 OV_PYRUNNER_SERVER_UID="$(id -u)" \
+            nohup /opt/ovpy/bun /opt/ovpy/app/server/src/python/pyrunner.ts > "$RUNNER_TEMP/fc/service.log" 2>&1 &
+          for i in $(seq 1 60); do sudo test -S /run/ovpy/runner.sock && break; sleep 1; done
+          cat "$RUNNER_TEMP/fc/service.log"
+          sudo test -S /run/ovpy/runner.sock
+          sudo stat -c '%U:%G %a' /run/ovpy/runner.sock
+
+      - name: Second boundary (an escaped process finds nothing)
+        run: |
+          sudo -u ovpyrunner env -i PATH=/usr/bin:/bin OV_PYRUNNER_LISTEN=/run/ovpy/runner.sock \
+            /opt/ovpy/second-boundary.sh "$RUNNER_TEMP/server-private" "$RUNNER_TEMP/server-private/keys" /root /etc/shadow /etc/sudoers
+
+      - name: Run the escape tests, in a microVM directly and through ov-pyrunner
         working-directory: server
         run: |
           export OV_TEST_FIRECRACKER="{\"binary\":\"$RUNNER_TEMP/fc/firecracker\",\"kernel\":\"$RUNNER_TEMP/fc/vmlinux\",\"rootfs\":\"$RUNNER_TEMP/fc/rootfs.ext4\",\"consoleLog\":\"$RUNNER_TEMP/fc/console.log\"}"
-          bun test test/python-firecracker.test.ts 2>&1 | tee "$RUNNER_TEMP/fc/tests.log"
-          # A run that skipped the escape tests has proved nothing.
-          grep -q "^ 0 skip\|^ *9 pass" "$RUNNER_TEMP/fc/tests.log"
+          export OV_TEST_PYRUNNER_SOCKET=/run/ovpy/runner.sock
+          # `sg`: the group the CI user was just given, which its running shell does not have yet.
+          sg ovpy -c "$(command -v bun) test test/python-firecracker.test.ts" 2>&1 | tee "$RUNNER_TEMP/fc/tests.log"
+          # A run that skipped any of these has proved nothing.
+          grep -q "^ *11 pass" "$RUNNER_TEMP/fc/tests.log"
           ! grep -q "[1-9][0-9]* skip" "$RUNNER_TEMP/fc/tests.log"
+          ! grep -q "[1-9][0-9]* fail" "$RUNNER_TEMP/fc/tests.log"
 
       - name: Show the guest console when something failed
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP/fc/console.log" || true
+        run: |
+          tail -n 200 "$RUNNER_TEMP/fc/console.log" || true
+          cat "$RUNNER_TEMP/fc/service.log" || true
 
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each

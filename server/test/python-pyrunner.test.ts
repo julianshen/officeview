@@ -1,40 +1,16 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FrameReader } from '../src/python/protocol'
 import { EXIT_REFUSED, main, serve, sharedKernelBackend } from '../src/python/pyrunner'
-import { PythonRun, type Sandbox } from '../src/python/run'
+import { PythonRun } from '../src/python/run'
+import { connect } from './python-connect'
 import type { Probe, SandboxBackend } from '../src/python/runner'
 
 const dirs: string[] = [], stops: Array<() => void> = []
 afterEach(() => { for (const stop of stops.splice(0)) stop(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 const socketPath = () => { const dir = mkdtempSync(join(tmpdir(), 'ovpy-')); dirs.push(dir); return join(dir, 'runner.sock') }
 const PROBE: Probe = { kind: 'shared-kernel', version: 'test', image: 'none', unsafe: true }
-
-/** A client connection as the stream server will hold it: the service's greeting first, then the sandbox's bytes. */
-async function connect(path: string): Promise<{ greeting: Record<string, unknown>; sandbox: Sandbox; closed: Promise<void> }> {
-  const chunks: Array<Uint8Array | null> = [], waiters: Array<(c: Uint8Array | null) => void> = []
-  const give = (c: Uint8Array | null) => { const w = waiters.shift(); if (w) w(c); else chunks.push(c) }
-  let done!: () => void
-  const closed = new Promise<void>(resolve => { done = resolve })
-  const socket = await Bun.connect({ unix: path, socket: { data(_s, c) { give(new Uint8Array(c)) }, close() { give(null); done() }, error() { give(null); done() } } })
-  const read = () => chunks.length ? Promise.resolve(chunks.shift()!) : new Promise<Uint8Array | null>(resolve => waiters.push(resolve))
-  // The greeting is one frame; whatever follows it in the same chunk already belongs to the sandbox.
-  const reader = new FrameReader()
-  let held = new Uint8Array(0)
-  for (;;) {
-    const chunk = await read()
-    if (chunk === null) throw new Error('closed before the greeting')
-    const joined = new Uint8Array(held.length + chunk.length); joined.set(held); joined.set(chunk, held.length); held = joined
-    if (held.length >= 4 && held.length >= 4 + new DataView(held.buffer).getUint32(0)) break
-  }
-  const size = new DataView(held.buffer).getUint32(0)
-  const [frame] = reader.push(held.subarray(0, 4 + size))
-  const rest = held.subarray(4 + size)
-  if (rest.length) chunks.unshift(rest)
-  return { greeting: JSON.parse(new TextDecoder().decode(frame)), sandbox: { write(b) { socket.write(b) }, read, kill() { socket.end() } }, closed }
-}
 
 const INIT = { code: 'import excel', date1904: false }
 const cell = (id: number, code: string) => ({ id, returns: 'value' as const, code, args: {} })
@@ -45,6 +21,8 @@ describe('the runner service', () => {
     stops.push(service.stop)
     const a = await connect(path)
     expect(a.greeting).toEqual({ step: 'runner', ...PROBE })
+    // The socket is never open to every user of the machine: the server reaches it through a shared group.
+    expect(statSync(path).mode & 0o777).toBe(0o660)
     const run = await PythonRun.open(a.sandbox, INIT)
     expect(await run.cell(cell(0, 'x = 41\nx + 1'))).toMatchObject({ result: { value: 42 } })
     // A second connection gets its own interpreter: nothing of the first run is there.
