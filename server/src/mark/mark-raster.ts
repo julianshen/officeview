@@ -8,7 +8,7 @@ import { basis } from './basis'
 import { embed, pedestalFor } from './embed'
 import { DEFAULT_PARAMS } from './params'
 import { decodePng, encodePng } from './png'
-import { encodeWebpLossless } from './webp'
+import { encodeWebpLossless, WEBP_HEAP_PER_RGBA } from './webp'
 import type { Chip, MarkParams } from './types'
 
 export interface MarkRasterInput { png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; params?: MarkParams }
@@ -77,6 +77,10 @@ function sized(input: { png: Uint8Array; w: number; h: number }) {
  * input for real pages), plus the cloned input PNG and the final PNG. Conservative
  * for rendered pages, not incompressible worst case. */
 export const encodeEstimate = (w: number, h: number, pngBytes: number) => w * h * 4 * 4 + 2 * pngBytes
+/** The same for a job that ends in the lossless WebP encoder (`markRasterWebp`, `transcodeWebp`): the decoded RGBA
+ * and its marked copy, the encoder's heap (`WEBP_HEAP_PER_RGBA` × RGBA, which holds its own copy of the pixels and the
+ * output), the cloned input PNG and, when the WebP loses, the PNG of the marked pixels. */
+export const webpEncodeEstimate = (w: number, h: number, pngBytes: number) => w * h * 4 * (2 + WEBP_HEAP_PER_RGBA) + 2 * pngBytes
 
 /**
  * Where a show-plan layer sits on its unit's page at rest (piece 4 D7): `x`, `y` are the layer's top-left in

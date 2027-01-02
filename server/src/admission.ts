@@ -16,7 +16,10 @@ export interface Caps {
 export const DEFAULT_CAPS: Caps = {
   perSessionOutstanding: 8,
   perSessionQueue: 32,
-  sessionTransientBytes: 96 * 1024 * 1024,
+  // 128 MiB since 0.16.0 (was 96): the lossless WebP encode of a Letter or A4 page at scale 2 is charged about
+  // 120 MiB (`webpEncodeEstimate`), and a job over this is not admitted. One session can so hold a quarter of
+  // `renderReservationBytes`, where it could hold 3/16.
+  sessionTransientBytes: 128 * 1024 * 1024,
   renderReservationBytes: 512 * 1024 * 1024,
   processQueuedUnits: 4096,
   renderDeadlineMs: 2000,

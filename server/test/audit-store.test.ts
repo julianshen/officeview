@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { AUDIT_RETENTION_SEC, AuditTable, msgHex } from '../src/audit'
-import { AuditStore, type CopyRecord, type DeliveryRecord, type PrintRecord, type SheetViewRecord, type StoredRow, type TileDeliveryRecord } from '../src/audit-store'
+import { AuditStore, RENDERER_VERSION, type CopyRecord, type DeliveryRecord, type PrintRecord, type SheetViewRecord, type StoredRow, type TileDeliveryRecord } from '../src/audit-store'
 import { messageFor } from '../src/mark/message'
 import { Client, corpus, disposePool, start } from './harness'
 
@@ -42,7 +42,7 @@ describe('AuditStore', () => {
     expect(t2.get('s0')).toEqual(before.r0!); expect(t2.get('s1')).toEqual(before.r1!)
     expect(t2.get('s1')).toMatchObject({ forensicLayers: [], delivered: { marked: 0, unmarked: 1 } })
     expect(s2.deliveries('s0')).toEqual(d0); expect(s2.deliveries('s1')).toEqual(d1)
-    expect(d0).toEqual([{ sid: 's0', unitIndex: 0, scale: 1, status: 'l1', refSha256: 'aa', at: expect.any(Number) }])
+    expect(d0).toEqual([{ sid: 's0', unitIndex: 0, scale: 1, status: 'l1', refSha256: 'aa', at: expect.any(Number), renderer: RENDERER_VERSION }])
     expect(d1[0]).toMatchObject({ status: 'unmarked', reason: 'capacity' })
     expect(t2.nextToken(1)).toBe(3); expect(t2.nextToken(2)).toBe(0)
     // A reloaded msg40 is live: token 3's salt-0 message collides only if live, so seed one.
@@ -182,7 +182,7 @@ describe('serving order', () => {
     const sid = m.session.sid
     expect(store.getRow(sid)).toMatchObject({ docRef: m.docRef, contentPolicy: 'visible-only', visibleMark: { kind: 'fixed' }, forensic: { token24: 0 } })
     c.unit(10, 0); await c.unitMessages(10)
-    expect(store.deliveries(sid)).toEqual([{ sid, unitIndex: 0, scale: 1, status: 'l1', refSha256: sha(h.stream.canonicalOf(sid, 0, 1)!), at: expect.any(Number) }])
+    expect(store.deliveries(sid)).toEqual([{ sid, unitIndex: 0, scale: 1, status: 'l1', refSha256: sha(h.stream.canonicalOf(sid, 0, 1)!), at: expect.any(Number), renderer: RENDERER_VERSION }])
     c.close(); h.stop()
 
     const zip = await JSZip.loadAsync(corpus('pypptx-test.pptx'))
@@ -195,7 +195,7 @@ describe('serving order', () => {
     c2.unit(10, 0); await c2.unitMessages(10)
     const sid2 = m2.session.sid
     expect(store2.getRow(sid2)!.visibleMark).toEqual({ kind: 'viewer', text: 'bob' })
-    expect(store2.deliveries(sid2)).toEqual([{ sid: sid2, unitIndex: 0, scale: 1, status: 'unmarked', reason: 'capacity', refSha256: sha(h2.stream.canonicalOf(sid2, 0, 1)!), at: expect.any(Number) }])
+    expect(store2.deliveries(sid2)).toEqual([{ sid: sid2, unitIndex: 0, scale: 1, status: 'unmarked', reason: 'capacity', refSha256: sha(h2.stream.canonicalOf(sid2, 0, 1)!), at: expect.any(Number), renderer: RENDERER_VERSION }])
     c2.close(); h2.stop()
   }, 30_000)
 })
@@ -367,13 +367,13 @@ describe('print audit (Stage 3b Task 2)', () => {
   it('a tile delivery recorded twice with equal fields is one row; a different refSha256, status or palette adds one', () => {
     const s = AuditStore.open(':memory:'); s.putRow('a', row())
     s.putTileDelivery(tileRec('a')); s.putTileDelivery(tileRec('a', { at: 9 }))
-    expect(s.tileDeliveries('a')).toEqual([tileRec('a')])
+    expect(s.tileDeliveries('a')).toEqual([{ ...tileRec('a'), renderer: RENDERER_VERSION }])
     s.putTileDelivery(tileRec('a', { refSha256: 'r1' }))
     expect(s.tileDeliveries('a').map((d) => d.refSha256)).toEqual(['r0', 'r1'])
     s.putTileDelivery(tileRec('a', { status: 'unmarked', reason: 'capacity' }))
     s.putTileDelivery(tileRec('a', { palette: 'dark' }))
     expect(s.tileDeliveries('a')).toHaveLength(4)
-    expect(s.tileDeliveries('a')[2]).toEqual(tileRec('a', { status: 'unmarked', reason: 'capacity' }))
+    expect(s.tileDeliveries('a')[2]).toEqual({ ...tileRec('a', { status: 'unmarked', reason: 'capacity' }), renderer: RENDERER_VERSION })
     expect(s.tileDeliveries('a')[3]!.palette).toBe('dark')
     s.close()
   })
@@ -430,7 +430,7 @@ describe('print audit (Stage 3b Task 2)', () => {
     t.record('a', row())
     const { at: _a, ...tile } = tileRec('a'), { at: _b, ...view } = viewRec('a')
     t.recordSheetView(view); t.recordTileDelivery(tile)
-    expect(s.tileDeliveries('a')).toEqual([{ ...tile, at: expect.any(Number) }])
+    expect(s.tileDeliveries('a')).toEqual([{ ...tile, at: expect.any(Number), renderer: RENDERER_VERSION }])
     expect(s.sheetView('a', '0', 0)).toEqual({ ...view, at: expect.any(Number) })
     expect(() => t.recordTileDelivery({ ...tile, sid: 'nope' })).toThrow(/no audit row/)
     expect(() => t.recordSheetView({ ...view, sid: 'nope' })).toThrow(/no audit row/)
@@ -441,18 +441,32 @@ describe('print audit (Stage 3b Task 2)', () => {
     s.close()
   })
 
+  it('a store created before 0.16.0 gains the renderer column; its old rows read with no renderer, new ones with this build\'s', () => {
+    const path = dbPath()
+    const s0 = AuditStore.open(path); s0.putRow('s1', row()); s0.close()
+    const raw = new Database(path, { strict: true })
+    raw.exec('ALTER TABLE deliveries DROP COLUMN renderer; ALTER TABLE tile_deliveries DROP COLUMN renderer')
+    raw.exec("INSERT INTO deliveries (sid, unit_index, scale, status, reason, ref_sha256, at) VALUES ('s1', 0, 1, 'l1', NULL, 'aa', 1)")
+    raw.close()
+    const s = AuditStore.open(path)
+    s.putDelivery({ sid: 's1', unitIndex: 1, scale: 1, status: 'l1', refSha256: 'bb', at: 2 }); s.putTileDelivery(tileRec('s1'))
+    expect(s.deliveries('s1').map((d) => d.renderer)).toEqual([undefined, RENDERER_VERSION])
+    expect(s.tileDeliveries('s1').map((d) => d.renderer)).toEqual([RENDERER_VERSION])
+    s.close(); AuditStore.open(path).close()
+  })
+
   it('a store created before Stage 4a gains the tile tables on open, keeps its rows, and reopening is idempotent', () => {
     const path = dbPath()
     const s0 = AuditStore.open(path); s0.putRow('s1', row()); s0.putDelivery({ sid: 's1', unitIndex: 0, scale: 1, status: 'l1', refSha256: 'aa', at: 1 }); s0.close()
     const raw = new Database(path, { strict: true }); raw.exec('DROP TABLE tile_deliveries; DROP TABLE sheet_views'); raw.close()
     const s = AuditStore.open(path)
-    expect(s.columnsOf('tile_deliveries')).toEqual(['sid', 'sheet_id', 'view_gen', 'zoom_step', 'dpr', 'palette', 'col', 'row', 'status', 'reason', 'ref_sha256', 'at'])
+    expect(s.columnsOf('tile_deliveries')).toEqual(['sid', 'sheet_id', 'view_gen', 'zoom_step', 'dpr', 'palette', 'col', 'row', 'status', 'reason', 'ref_sha256', 'at', 'renderer'])
     expect(s.columnsOf('sheet_views')).toEqual(['sid', 'sheet_id', 'view_gen', 'spec', 'clock', 'at'])
     s.putTileDelivery(tileRec('s1')); s.putSheetView(viewRec('s1'))
     expect(s.deliveries('s1')).toHaveLength(1); expect(s.tileDeliveries('s1')).toHaveLength(1)
     s.close()
     const s2 = AuditStore.open(path)
-    expect(s2.tileDeliveries('s1')).toEqual([tileRec('s1')]); expect(s2.sheetView('s1', '0', 0)).toEqual(viewRec('s1'))
+    expect(s2.tileDeliveries('s1')).toEqual([{ ...tileRec('s1'), renderer: RENDERER_VERSION }]); expect(s2.sheetView('s1', '0', 0)).toEqual(viewRec('s1'))
     s2.close()
   })
 

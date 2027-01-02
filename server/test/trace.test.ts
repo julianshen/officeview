@@ -220,6 +220,13 @@ describe('trace fail-closed and durability', () => {
     db.close()
     const a = await timed('reference mismatch', { capture: await decodeImage(s.pngs[0]!), doc, unitIndex: 0, keys: ring1, store })
     expect(a).toEqual({ kind: 'no-signal', reason: 'reference-mismatch' })
+    // The same mismatch on a row another renderer version wrote (or one from before rows carried a version) says so.
+    for (const renderer of [null, 1]) {
+      const db2 = new Database(path)
+      db2.query('UPDATE deliveries SET renderer = ? WHERE sid = ?').run(renderer, t.sid)
+      db2.close()
+      expect(await trace({ capture: await decodeImage(s.pngs[0]!), doc, unitIndex: 0, keys: ring1, store })).toEqual({ kind: 'no-signal', reason: 'older-renderer' })
+    }
     s.client.close(); t.client.close(); h.stop(); store.close()
   }, 60_000)
 

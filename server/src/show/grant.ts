@@ -3,7 +3,7 @@
  * worker. Dependency-free, so the socket layer (`ws.ts`), the pool and the build share one formula.
  *
  * Owner ruling (PR #78 round 13b, "reserve per worker"):
- * - at request time a show job is admitted for `showRequestBytes(grant)` against the session aggregate (96 MiB):
+ * - at request time a show job is admitted for `showRequestBytes(grant)` against the session aggregate (128 MiB):
  *   its place in the queue and its encoded reply, never its preparation workspace;
  * - when the job holds its worker's slot (one job per worker at a time), the pool reserves the full grant against
  *   that worker's preparation reservation, released when the job ends. Server preparation memory is therefore at

@@ -107,6 +107,11 @@ describe('traceTiles (R10)', () => {
     db.query("UPDATE tile_deliveries SET ref_sha256 = ? WHERE rowid = (SELECT rowid FROM tile_deliveries WHERE sid = ? AND col = 1 AND row = 1)").run('0'.repeat(64), s.sids[2]!)
     db.close()
     expect(await traceOf(s, grid, paneCapture(s.tiles.get(s.sids[1]!)!))).toEqual({ kind: 'no-signal', reason: 'reference-mismatch' })
+    // A tile row from a build that drew tiles differently (no renderer version: before 0.16.0) is named as such.
+    const db2 = new Database(s.path)
+    db2.query('UPDATE tile_deliveries SET renderer = NULL WHERE sid = ? AND col = 1 AND row = 1').run(s.sids[2]!)
+    db2.close()
+    expect(await traceOf(s, grid, paneCapture(s.tiles.get(s.sids[1]!)!))).toEqual({ kind: 'no-signal', reason: 'older-renderer' })
   }, 60_000)
 
   test('a marked row without its sheet view fails closed', async () => {

@@ -22,14 +22,21 @@ export interface StoredRow extends AuditRowInput {
   visibleMark: MarkSpec
 }
 /** One `(unitIndex, scale)` delivered to a sid; `refSha256` is the canonical PNG the mark was applied to. */
-export interface DeliveryRecord { sid: string; unitIndex: number; scale: number; status: 'l1' | 'unmarked'; reason?: string; refSha256: string; at: number }
+export interface DeliveryRecord { sid: string; unitIndex: number; scale: number; status: 'l1' | 'unmarked'; reason?: string; refSha256: string; at: number; /** The `RENDERER_VERSION` of the build that wrote the row (the store sets it; absent on a row older than the column). */ renderer?: number }
+/**
+ * The version of the canonical pixels this build renders for pages and sheet tiles. Bump it whenever a change makes
+ * the canonical PNG of an unchanged document differ (`refSha256` then differs too), so the trace tool can tell a
+ * delivery of an older build from a tampered or drifted one. 1 (rows with no version): before 0.16.0. 2: 0.16.0, the
+ * visible mark on sheet tiles sits on a whole-pixel lattice.
+ */
+export const RENDERER_VERSION = 2
 /**
  * Stage 4a (S4 §6.5, F24): one sheet tile delivered to a sid. `sheetId` is the wire id (R12, the decimal index among
  * the visible sheets); `zoomStep` indexes `SHEET_ZOOM_STEPS`; `(col, row)` is the tile on the global 512 device-px grid.
  * `palette` is part of the key because it changes the tile's bytes. `refSha256` is the canonical PNG the mark was
  * applied to. Deduplicated like `DeliveryRecord`.
  */
-export interface TileDeliveryRecord { sid: string; sheetId: string; viewGen: number; zoomStep: number; dpr: 1 | 2; palette: 'light' | 'dark'; col: number; row: number; status: 'l1' | 'unmarked'; reason?: string; refSha256: string; at: number }
+export interface TileDeliveryRecord { sid: string; sheetId: string; viewGen: number; zoomStep: number; dpr: 1 | 2; palette: 'light' | 'dark'; col: number; row: number; status: 'l1' | 'unmarked'; reason?: string; refSha256: string; at: number; /** As `DeliveryRecord.renderer`. */ renderer?: number }
 /** The sheet view a sid's tiles of `(sheetId, viewGen)` were drawn under (R7; Stage 4b: the session's canonical sizes, `[]` for the identity view), with the session clock. Write-once. */
 /** A sheet view's audited spec. 4a/4b wrote `{sort: null, filters: [], sizes}`, which reads back as written (F2). Stage 4c
  * (P12) writes the canonical view `{sort, sortFilter, filter, sizes}`, values rules by list `{range, col}` and positions,
@@ -117,7 +124,7 @@ CREATE TABLE IF NOT EXISTS counters (gen INTEGER PRIMARY KEY, next INTEGER NOT N
 CREATE TABLE IF NOT EXISTS detections (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, log TEXT NOT NULL);
 `
 
-type DeliveryCols = { sid: string; unit_index: number; scale: number; status: 'l1' | 'unmarked'; reason: string | null; ref_sha256: string; at: number }
+type DeliveryCols = { sid: string; unit_index: number; scale: number; status: 'l1' | 'unmarked'; reason: string | null; ref_sha256: string; at: number; renderer: number | null }
 type MediaCols = { sid: string; unit_index: number; media_id: string; kind: 'audio'; source_hash: string | null; out_bytes: number | null; duration_ms: number | null; reason: string | null; at: number; ffmpeg_version: string | null; encode_params_sha: string | null; cache_state: MediaDeliveryRecord['cacheState'] | null }
 const mediaDelivery = (r: MediaCols): MediaDeliveryRecord => ({
   sid: r.sid, unitIndex: r.unit_index, mediaId: r.media_id, kind: r.kind,
@@ -125,9 +132,9 @@ const mediaDelivery = (r: MediaCols): MediaDeliveryRecord => ({
   ...(r.reason !== null ? { reason: r.reason } : {}), at: r.at,
   ...(r.ffmpeg_version !== null ? { ffmpegVersion: r.ffmpeg_version } : {}), ...(r.encode_params_sha !== null ? { encodeParamsSha: r.encode_params_sha } : {}), ...(r.cache_state !== null ? { cacheState: r.cache_state } : {}),
 })
-type TileCols = { sid: string; sheet_id: string; view_gen: number; zoom_step: number; dpr: 1 | 2; palette: 'light' | 'dark'; col: number; row: number; status: 'l1' | 'unmarked'; reason: string | null; ref_sha256: string; at: number }
-const tileDelivery = (d: TileCols): TileDeliveryRecord => ({ sid: d.sid, sheetId: d.sheet_id, viewGen: d.view_gen, zoomStep: d.zoom_step, dpr: d.dpr, palette: d.palette, col: d.col, row: d.row, status: d.status, ...(d.reason !== null ? { reason: d.reason } : {}), refSha256: d.ref_sha256, at: d.at })
-const delivery = (d: DeliveryCols): DeliveryRecord => ({ sid: d.sid, unitIndex: d.unit_index, scale: d.scale, status: d.status, ...(d.reason !== null ? { reason: d.reason } : {}), refSha256: d.ref_sha256, at: d.at })
+type TileCols = { sid: string; sheet_id: string; view_gen: number; zoom_step: number; dpr: 1 | 2; palette: 'light' | 'dark'; col: number; row: number; status: 'l1' | 'unmarked'; reason: string | null; ref_sha256: string; at: number; renderer: number | null }
+const tileDelivery = (d: TileCols): TileDeliveryRecord => ({ sid: d.sid, sheetId: d.sheet_id, viewGen: d.view_gen, zoomStep: d.zoom_step, dpr: d.dpr, palette: d.palette, col: d.col, row: d.row, status: d.status, ...(d.reason !== null ? { reason: d.reason } : {}), refSha256: d.ref_sha256, at: d.at, ...(d.renderer !== null ? { renderer: d.renderer } : {}) })
+const delivery = (d: DeliveryCols): DeliveryRecord => ({ sid: d.sid, unitIndex: d.unit_index, scale: d.scale, status: d.status, ...(d.reason !== null ? { reason: d.reason } : {}), refSha256: d.ref_sha256, at: d.at, ...(d.renderer !== null ? { renderer: d.renderer } : {}) })
 
 /** Clears group/other permission bits (umask-independent); never adds a bit. */
 function tighten(file: string): void {
@@ -166,6 +173,10 @@ export class AuditStore {
     const copiesColumns = db.query<{ name: string }, []>('PRAGMA table_info(copies)').all().map((c) => c.name)
     if (!copiesColumns.includes('sheet_id')) db.exec('ALTER TABLE copies ADD COLUMN sheet_id TEXT')
     if (!copiesColumns.includes('rect')) db.exec('ALTER TABLE copies ADD COLUMN rect TEXT')
+    // One created before 0.16.0 has no `renderer` on its delivery rows; add it, null = written by an older build.
+    for (const table of ['deliveries', 'tile_deliveries']) {
+      if (!db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'renderer')) db.exec(`ALTER TABLE ${table} ADD COLUMN renderer INTEGER`)
+    }
     // The sidecars now exist (WAL mode, schema written). Do not rely on the VFS
     // copying the db's mode, nor on the umask: pre-existing or recreated
     // sidecars hold session rows (IPs, viewer ids) until checkpoint.
@@ -189,8 +200,8 @@ export class AuditStore {
   /** Idempotent on `(sid, unitIndex, scale, refSha256, status)`; throws for a sid with no row. */
   putDelivery(d: DeliveryRecord): void {
     this.writable()
-    this.db.query('INSERT OR IGNORE INTO deliveries (sid, unit_index, scale, status, reason, ref_sha256, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(d.sid, d.unitIndex, d.scale, d.status, d.reason ?? null, d.refSha256, d.at)
+    this.db.query('INSERT OR IGNORE INTO deliveries (sid, unit_index, scale, status, reason, ref_sha256, at, renderer) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(d.sid, d.unitIndex, d.scale, d.status, d.reason ?? null, d.refSha256, d.at, RENDERER_VERSION)
   }
   deliveries(sid: string): DeliveryRecord[] {
     return this.db.query<DeliveryCols, [string]>('SELECT * FROM deliveries WHERE sid = ? ORDER BY rowid').all(sid).map(delivery)
@@ -203,8 +214,8 @@ export class AuditStore {
   /** Idempotent on `(sid, sheetId, viewGen, zoomStep, dpr, palette, col, row, refSha256, status)`; throws for a sid with no row. */
   putTileDelivery(d: TileDeliveryRecord): void {
     this.writable()
-    this.db.query('INSERT OR IGNORE INTO tile_deliveries (sid, sheet_id, view_gen, zoom_step, dpr, palette, col, row, status, reason, ref_sha256, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(d.sid, d.sheetId, d.viewGen, d.zoomStep, d.dpr, d.palette, d.col, d.row, d.status, d.reason ?? null, d.refSha256, d.at)
+    this.db.query('INSERT OR IGNORE INTO tile_deliveries (sid, sheet_id, view_gen, zoom_step, dpr, palette, col, row, status, reason, ref_sha256, at, renderer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(d.sid, d.sheetId, d.viewGen, d.zoomStep, d.dpr, d.palette, d.col, d.row, d.status, d.reason ?? null, d.refSha256, d.at, RENDERER_VERSION)
   }
   tileDeliveries(sid: string): TileDeliveryRecord[] {
     return this.db.query<TileCols, [string]>('SELECT * FROM tile_deliveries WHERE sid = ? ORDER BY rowid').all(sid).map(tileDelivery)

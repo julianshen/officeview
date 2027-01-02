@@ -25,7 +25,7 @@ import { MEDIA_ID } from '../../src/stream/show-plan'
 import type { MediaRefusal } from '../../src/stream/media-types'
 import { AuditTable, ForensicExhausted, msgHex, type Issued } from './audit'
 import { CODEC_ID } from './mark/params'
-import { encodeEstimate } from './mark/mark-raster'
+import { encodeEstimate, webpEncodeEstimate } from './mark/mark-raster'
 import { deriveBasisKey } from './mark/basis'
 import { LeaseFull, ScratchLease } from './scratch'
 import { createRenderCache, DocumentLedger, renderKey, viewStateHash, type RenderKeyFields } from './cache'
@@ -2237,13 +2237,21 @@ export function createStreamServer(o: StreamServerOptions) {
     try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
     try {
       const kBasis = deriveBasisKey(o.keys.kBasisRoot, sd.doc.docRef, label)
-      const r = await o.pool.encode(sid, { png: unit.png, w: unit.w, h: unit.h, kBasis, code: sd.forensic!.code, ...(webp ? { webp: true } : {}), ...(o.encodeHangMs ? { hangMs: o.encodeHangMs } : {}) }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
+      // An image whose WebP encode would not be admitted is marked and sent as PNG, as for a session that did not ask.
+      webp &&= webpFits(unit)
+      const r = await o.pool.encode(sid, { png: unit.png, w: unit.w, h: unit.h, kBasis, code: sd.forensic!.code, ...(webp ? { webp: true } : {}), ...(o.encodeHangMs ? { hangMs: o.encodeHangMs } : {}) }, (webp ? webpEncodeEstimate : encodeEstimate)(unit.w, unit.h, unit.png.length), signal)
       if ('unmarked' in r) { forensicStats.unmarked++; return { unit: webp ? { ...unit, png: r.png } : unit, unmarked: r.unmarked } }
       forensicStats.marked++
       forensicStats.carriers.push(r.carriers); if (forensicStats.carriers.length > 256) forensicStats.carriers.shift()
       return { unit: { ...unit, png: r.png } }
     } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
   }
+
+  /** Whether the WebP encode of `unit` can be admitted at all: the encoder needs about seven times the image's RGBA
+   * (`webpEncodeEstimate`), and a job whose estimate is over the per-job limit is refused outright. Above it the
+   * image is sent as PNG (which the browser accepts in any session), never refused. At the default 128 MiB this is
+   * about 3.7 megapixels: sheet tiles and Letter or A4 pages at scale 2 fit, a Legal page at scale 2 does not. */
+  const webpFits = (unit: { png: Uint8Array; w: number; h: number }) => webpEncodeEstimate(unit.w, unit.h, unit.png.length) <= o.pool.jobByteLimit
 
   /** Canonical PNG → its lossless WebP, kept for as long as the render cache keeps the PNG (the key is the cached
    * bytes themselves), so sessions that share a canonical raster share its transcode. Completed results only: two
@@ -2264,10 +2272,11 @@ export function createStreamServer(o: StreamServerOptions) {
   async function transcoded(sid: string, unit: { png: Uint8Array; w: number; h: number }, signal?: AbortSignal): Promise<Uint8Array | RefusalCode> {
     const hit = webpOf.get(unit.png)
     if (hit) return hit
+    if (!webpFits(unit)) return unit.png
     let release: () => void
     try { release = await leaseFor(sid).acquire() } catch (e) { return e instanceof LeaseFull ? 'rate-limited' : 'policy-refused' }
     try {
-      const out = await o.pool.transcode(sid, { png: unit.png, w: unit.w, h: unit.h }, encodeEstimate(unit.w, unit.h, unit.png.length), signal)
+      const out = await o.pool.transcode(sid, { png: unit.png, w: unit.w, h: unit.h }, webpEncodeEstimate(unit.w, unit.h, unit.png.length), signal)
       // The fast setting can lose to PNG on noisy content (measured: 2× on 5 % isolated noise). The browser takes
       // either form, so the session is sent the smaller one and is never refused a raster that fits as PNG.
       if (out.length >= unit.png.length) { webpOf.set(unit.png, unit.png); return unit.png }
