@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib'
 import type { Server, ServerWebSocket } from 'bun'
 import { encodeMessage } from '../../src/stream/frame'
 import { encodeUnit } from '../../src/stream/unit'
-import { encodeRasterBody, RASTER_WEBP_FEATURE } from '../../src/stream/raster'
+import { encodeRasterBody, RASTER_WEBP_FEATURE, rasterMime } from '../../src/stream/raster'
 import { AssetTooLarge, encodeAssets } from '../../src/stream/asset-wire'
 import { ASSET_ALLOWANCE } from '../../src/stream/remote/reservation'
 import { encodeManifest, MEDIA_AUDIO_CAPS, type Manifest } from '../../src/stream/manifest'
@@ -1101,7 +1101,8 @@ export function createStreamServer(o: StreamServerOptions) {
     }
     let body: Uint8Array
     try { body = encodeTileBody({ sheetIndex: a.sheetIndex, viewGen: a.viewGen, zoomStep: a.zoomStep, dpr: a.dpr, col: t.col, row: t.row, png, w: tile.w, h: tile.h }) } catch { return 'policy-refused' }
-    const f = frame(KIND.XLSX_TILE, reqId, body, webp ? 0 : 6)
+    // By the bytes, not the session: a WebP session can be sent a PNG (the smaller form), which deflate still shrinks.
+    const f = frame(KIND.XLSX_TILE, reqId, body, rasterMime(png) === 'image/webp' ? 0 : 6)
     if (!f) return 'policy-refused'
     // Durable before the tile goes out (never a delivered mark without a record); a failed write refuses it.
     if (sd.forensic) {
@@ -2272,7 +2273,10 @@ export function createStreamServer(o: StreamServerOptions) {
       if (out.length >= unit.png.length) { webpOf.set(unit.png, unit.png); return unit.png }
       keepWebp(unit.png, out)
       return out
-    } catch (e) { return e instanceof AdmissionRefused ? 'rate-limited' : 'policy-refused' } finally { release() }
+    } catch (e) {
+      // A transcode that failed or ran past its deadline is no reason to refuse a page whose PNG is in hand.
+      return e instanceof AdmissionRefused ? 'rate-limited' : unit.png
+    } finally { release() }
   }
 
   /** Frames a unit's messages under every per-kind cap, or undefined (nothing sent). `webp`: a raster unit's `png`
@@ -2288,7 +2292,7 @@ export function createStreamServer(o: StreamServerOptions) {
       const f = frame(KIND.UNIT_COMMANDS, reqId, encodeUnit({ unitId: unitIndex, discriminator: 1, body: unit.ops }))
       return f ? [...out, f] : undefined
     }
-    const f = frame(KIND.UNIT_RASTER, reqId, encodeUnit({ unitId: unitIndex, discriminator: 2, body: encodeRasterBody(unit.w, unit.h, unit.png) }), webp ? 0 : 6)
+    const f = frame(KIND.UNIT_RASTER, reqId, encodeUnit({ unitId: unitIndex, discriminator: 2, body: encodeRasterBody(unit.w, unit.h, unit.png) }), webp && rasterMime(unit.png) === 'image/webp' ? 0 : 6)
     return f ? [f] : undefined
   }
 
