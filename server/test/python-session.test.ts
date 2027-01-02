@@ -5,6 +5,10 @@ import { AuditStore } from '../src/audit-store'
 import { AuditTable } from '../src/audit'
 import type { PythonJobReport, PythonJobResult } from '../src/python/job'
 import { PythonRuns } from '../src/python/runs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serve, sharedKernelBackend } from '../src/python/pyrunner'
 import { Client, disposePool, start } from './harness'
 import { workbookBytes } from './python-workbook'
 
@@ -150,4 +154,33 @@ describe('Python cells in a session', () => {
     d.c.close(); await deck.stop()
     expect(runs.started).toBe(0)
   }, 60_000)
+})
+
+// The whole path with nothing stood in: a session, the run thread, the runner service and real Python with the
+// pinned libraries. The sandbox here is the development one (no isolation); the escape tests cover the real one.
+const PYTHON = process.env.OV_TEST_PYTHON
+describe('Python cells in a session, run for real', () => {
+  test.skipIf(!PYTHON)('a workbook is run through the runner service and the next open shows what Python computed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ovpy-')), path = join(dir, 'runner.sock')
+    const service = serve({ listen: path, backend: sharedKernelBackend(PYTHON), probe: { kind: 'shared-kernel', version: 'test', image: 'none', unsafe: true } })
+    const audit = audited()
+    // A1 computes 7 where the file saved 5; B1 doubles it; A3 reads both through xl() and spills a table of text.
+    const bytes = await workbookBytes(
+      `<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>5</v></c><c r="B1"><f>A1*2</f><v>10</v></c></row><row r="3"><c r="A3"><f>_xlfn._xlws.PY(1,0,A1:B1)</f><v>0</v></c></row>`,
+      ['3 + 4', 'v = xl(%P2%).values.tolist()[0]\n[["north", v[0]], ["south", v[1]]]'])
+    const h = await start({ doc: bytes, python: new PythonRuns({ mode: 'always', runner: path }), audit })
+    try {
+      const first = await open(h.url)
+      expect(first.m.notices).toContain('python-running')
+      expect(await state(first.c)).toEqual({ type: 'python-state', state: 'ready' })
+      const second = await open(h.url)
+      expect(second.m.notices).toContain('python-ran')
+      expect(await finds(second.c, 'north')).toEqual([[0, 2, 0]])
+      expect(await finds(second.c, 'south')).toEqual([[0, 3, 0]])
+      // B4 is the second value Python read: B1, recalculated from the fresh A1 before the second cell ran.
+      expect(await finds(second.c, '14')).toEqual([[0, 0, 1], [0, 3, 1]])
+      expect(audit.get(second.m.session.sid)?.python).toMatchObject({ shown: 'fresh', run: { mode: 'always', cells: 2, ran: 2, replaced: 2, failed: 0, differing: 2, sandbox: { kind: 'shared-kernel', unsafe: true } } })
+      first.c.close(); second.c.close()
+    } finally { await h.stop(); service.stop(); rmSync(dir, { recursive: true, force: true }) }
+  }, 120_000)
 })

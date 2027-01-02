@@ -290,7 +290,7 @@ jobs:
       - name: Run a workbook through the runner service
         working-directory: server
         run: |
-          OV_TEST_PYTHON="$(command -v python)" bun test ./test/python-execute.test.ts ./test/python-runs.test.ts 2>&1 | tee /tmp/execute.log
+          OV_TEST_PYTHON="$(command -v python)" bun test ./test/python-execute.test.ts ./test/python-runs.test.ts ./test/python-session.test.ts 2>&1 | tee /tmp/execute.log
           grep -Eq '^ *0 fail' /tmp/execute.log
           if grep -Eq '^ *[1-9][0-9]* skip' /tmp/execute.log; then echo 'a test was skipped'; exit 1; fi
 
