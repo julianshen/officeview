@@ -12,6 +12,11 @@ in git history.
 
 ### Added
 
+- **Stream server: settings for running it as it ships.** `OV_AUTH_URL` (with `OV_AUTH_SECRET` and `OV_DOC_HOSTS`)
+  asks your own app who may view and where the document is, and `OV_HOOKS` loads a hooks file from a path, so the
+  server no longer has to be edited to connect a sign-in. `OV_TRUSTED_PROXIES` records the reader's address behind a
+  gateway. `OV_WORKERS`, `OV_MAX_SOCKETS`, `OV_RENDER_CACHE_MB` and `OV_DOCUMENT_CACHE_MB` size a process. Each
+  refuses a bad value at start, and the callback refuses the session on any failure. See `server/README.md`.
 - **Python cells are recognised.** A workbook with Python in Excel cells shows one line, "This workbook contains Python. Saved results are shown." (`pythonNotice={false}` hides it), and reports the cells as `python` on its document: the part, the start-up code, each script, and each cell with its script, return kind and references, in calculation order. No Python runs. A cell shows the result the file saved. A cell that holds a Python object shows the text Excel shows, such as `DataFrame`, and its entry carries the saved card: the type, the text form, the table preview or the plot's picture part. A Python cell with no saved result stays empty instead of showing `#NAME?`. A plot saved as a picture inside its cell is drawn in that cell, fitted with its own proportions. `PYTHON_NOTICE`, `PythonInfo`, `PythonCell` and `PythonResult` are exported. A **Python** button beside the viewer opens a read-only panel with the start-up code, each cell's code and its saved card: the table preview or the plot. Copying from it follows `allowCopy`. Large workbooks opened by the worker do not report `python` yet.
 - **Selecting text by touch in Word, PowerPoint and Excel pages.** Press and hold a word to select it, then drag to
   extend the selection. A finished selection has a handle at each end, a loupe shows the text under the finger while

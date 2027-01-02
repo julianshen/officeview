@@ -1,9 +1,10 @@
 /** Server configuration (spec §9.1 `config.ts`): keys and flags, fail-closed. */
 import { loadKeyring, type Keyring } from './keyring'
 import { REGION_TAGS, resolveRegion } from '../../src/xlsx/region'
+import { parseCidrs, type Cidr } from './client-ip'
 
 export class ConfigError extends Error {
-  constructor(readonly code: 'missing-key' | 'bad-key' | 'bad-arg' | 'missing-audit', message: string) {
+  constructor(readonly code: 'missing-key' | 'bad-key' | 'bad-arg' | 'missing-audit' | 'bad-hooks', message: string) {
     super(message)
     this.name = 'ConfigError'
   }
@@ -34,6 +35,69 @@ export interface ServerConfig {
   officeMath: boolean
   /** The regional settings sheets are read with (`OV_REGION`, a BCP 47 tag of a supported region; default United States, left unset). */
   region?: string
+  /**
+   * Where `authorize` and `resolveDocument` come from. `directory` (no setting): the hooks of `demo-hooks.ts`, which
+   * serve `--doc-dir` by bare file name. `callback`: `OV_AUTH_URL` with `OV_AUTH_SECRET` (at least 16 characters),
+   * `OV_DOC_HOSTS` (comma-separated `host` or `host:port`, at least one) and `OV_DOC_MAX_MB` (default 256); see
+   * `callback-hooks.ts`. `module`: `OV_HOOKS=<absolute path>`; see `module-hooks.ts`. Setting both `OV_AUTH_URL` and
+   * `OV_HOOKS`, or either under `--demo`, is an error.
+   */
+  hooks: HooksConfig
+  /** `OV_TRUSTED_PROXIES`: comma-separated addresses or CIDR ranges whose `X-Forwarded-For` is believed
+   * (`client-ip.ts`). Empty (unset): the socket address is the reader's address. */
+  trustedProxies: Cidr[]
+  /**
+   * Process limits, each a positive integer; left out, the defaults in code apply. `OV_WORKERS` (1 to 64; default half
+   * the cores, at most 8), `OV_MAX_SOCKETS` (1 to 65535; default 256), `OV_RENDER_CACHE_MB` (default 512) and
+   * `OV_DOCUMENT_CACHE_MB` (default 1024), both 16 to 1048576.
+   */
+  limits: { workers?: number; maxSockets?: number; renderCacheBytes?: number; documentCacheBytes?: number }
+}
+
+export type HooksConfig =
+  | { kind: 'directory' }
+  | { kind: 'callback'; url: string; secret: string; docHosts: string[]; docMaxBytes: number }
+  | { kind: 'module'; path: string }
+
+const MIB = 1024 * 1024
+
+/** `env[name]` as an integer in `[min, max]`, or undefined when unset; anything else refuses. */
+function intSetting(env: Record<string, string | undefined>, name: string, min: number, max: number): number | undefined {
+  const raw = env[name]
+  if (raw === undefined || raw === '') return undefined
+  const n = Number(raw)
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < min || n > max) throw new ConfigError('bad-arg', `${name} must be a whole number from ${min} to ${max}`)
+  return n
+}
+
+const list = (raw: string | undefined) => (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+
+function loadHooks(env: Record<string, string | undefined>, demo: boolean): HooksConfig {
+  const url = env.OV_AUTH_URL, path = env.OV_HOOKS
+  if (!url && !path) {
+    for (const name of ['OV_AUTH_SECRET', 'OV_DOC_HOSTS', 'OV_DOC_MAX_MB']) if (env[name]) throw new ConfigError('bad-hooks', `${name} is set without OV_AUTH_URL`)
+    return { kind: 'directory' }
+  }
+  if (demo) throw new ConfigError('bad-hooks', '--demo serves its own hooks: unset OV_AUTH_URL and OV_HOOKS')
+  if (url && path) throw new ConfigError('bad-hooks', 'set OV_AUTH_URL or OV_HOOKS, not both')
+  if (path) {
+    if (!path.startsWith('/')) throw new ConfigError('bad-hooks', 'OV_HOOKS must be an absolute path')
+    return { kind: 'module', path }
+  }
+  let parsed: URL
+  try { parsed = new URL(url!) } catch { throw new ConfigError('bad-hooks', 'OV_AUTH_URL is not a URL') }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) throw new ConfigError('bad-hooks', 'OV_AUTH_URL must be an http or https URL without credentials')
+  const secret = env.OV_AUTH_SECRET ?? ''
+  if (secret.length < 16) throw new ConfigError('bad-hooks', 'OV_AUTH_SECRET must be at least 16 characters')
+  const docHosts = list(env.OV_DOC_HOSTS).map((h) => h.toLowerCase())
+  if (!docHosts.length) throw new ConfigError('bad-hooks', 'OV_DOC_HOSTS must name at least one host documents are fetched from')
+  for (const h of docHosts) {
+    let host = ''
+    try { host = new URL(`http://${h}`).host } catch { /* refused below */ }
+    if (host !== h) throw new ConfigError('bad-hooks', `OV_DOC_HOSTS: ${h} is not a host or host:port`)
+  }
+  const docMaxBytes = (intSetting(env, 'OV_DOC_MAX_MB', 1, 4096) ?? 256) * MIB
+  return { kind: 'callback', url: parsed.href, secret, docHosts, docMaxBytes }
 }
 
 /**
@@ -73,5 +137,11 @@ export function loadConfig(env: Record<string, string | undefined>, argv: readon
   if (math !== undefined && math !== '0' && math !== '1') throw new ConfigError('bad-arg', 'OV_OFFICE_MATH must be 0 or 1')
   const regionTag = env.OV_REGION, region = regionTag ? resolveRegion(regionTag) : undefined
   if (regionTag && !region) throw new ConfigError('bad-arg', `OV_REGION must be one of ${REGION_TAGS.join(', ')}`)
-  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}) }
+  const hooks = loadHooks(env, demo)
+  let trustedProxies: Cidr[]
+  try { trustedProxies = parseCidrs(list(env.OV_TRUSTED_PROXIES)) } catch (e) { throw new ConfigError('bad-arg', `OV_TRUSTED_PROXIES: ${(e as Error).message}`) }
+  const workers = intSetting(env, 'OV_WORKERS', 1, 64), maxSockets = intSetting(env, 'OV_MAX_SOCKETS', 1, 65535)
+  const renderMb = intSetting(env, 'OV_RENDER_CACHE_MB', 16, 1048576), documentMb = intSetting(env, 'OV_DOCUMENT_CACHE_MB', 16, 1048576)
+  const limits: ServerConfig['limits'] = { ...(workers !== undefined ? { workers } : {}), ...(maxSockets !== undefined ? { maxSockets } : {}), ...(renderMb !== undefined ? { renderCacheBytes: renderMb * MIB } : {}), ...(documentMb !== undefined ? { documentCacheBytes: documentMb * MIB } : {}) }
+  return { port, demo, docDir, originAllowlist: origins, keyring, auditDb, ephemeral, animation, media, officeMath: math === '1', ...(region && region !== 'en-US' ? { region } : {}), hooks, trustedProxies, limits }
 }

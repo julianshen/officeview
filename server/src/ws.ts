@@ -28,6 +28,7 @@ import { CODEC_ID } from './mark/params'
 import { encodeEstimate } from './mark/mark-raster'
 import { deriveBasisKey } from './mark/basis'
 import { LeaseFull, ScratchLease } from './scratch'
+import { clientAddress, type Cidr } from './client-ip'
 import { createRenderCache, DocumentLedger, renderKey, viewStateHash, type RenderKeyFields } from './cache'
 import { loadPack, requiredFacesOf } from './fonts'
 import { canNotes, effectivePolicy, forensicNotices, resumeInvariant, type AuthDecision, type AuthRequest, type Authorize, type EffectivePolicy, type ResolveDocument } from './hooks'
@@ -165,8 +166,15 @@ export interface StreamServerOptions {
   /** Current layout fingerprint for a policy id (tests inject a change). */
   fingerprint?: (contentPolicyId: string) => string
   path?: string
-  /** §14 document-cache ceiling (tests shrink it). */
+  /** §14 document-cache ceiling (`OV_DOCUMENT_CACHE_MB`; tests shrink it). */
   documentCacheBytes?: number
+  /** §14 render-cache ceiling (`OV_RENDER_CACHE_MB`). Default `RENDER_CACHE_BYTES`. */
+  renderCacheBytes?: number
+  /** Open sockets this process accepts before it answers 503 (`OV_MAX_SOCKETS`). Default 256. */
+  maxSockets?: number
+  /** Ranges whose `X-Forwarded-For` is believed (`OV_TRUSTED_PROXIES`, `client-ip.ts`). Default none: the socket
+   * address is recorded and limited. */
+  trustedProxies?: readonly Cidr[]
   /** Audit table over its durable store (default: in-memory). */
   audit?: AuditTable
   /** TEST-ONLY: wedge each Layer-1 encode (forwarded only by a testHooks pool). */
@@ -343,7 +351,7 @@ export function createStreamServer(o: StreamServerOptions) {
   /** Per-sid rate state survives resume (it belongs to the session, not the socket). */
   const sessionRates = new Map<string, SessionRates>()
   /** Units and (Stage 4a) canonical sheet tiles, under one 512 MiB ceiling; a tile key never equals a unit key (its `tile` field is hashed). */
-  const renderCache = createRenderCache<RenderedUnit | RenderedTile>()
+  const renderCache = createRenderCache<RenderedUnit | RenderedTile>(o.renderCacheBytes)
   /** Stage 4a (F8): sheet extents by `docRef|contentPolicyId|fingerprint|sheetIndex|day|timeZone`, from the sheet's
    * layout (no cell data). Bounded; the oldest entry goes first. */
   const extents = new Map<string, Promise<SheetExtent>>()
@@ -2392,8 +2400,8 @@ export function createStreamServer(o: StreamServerOptions) {
       if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket' || url.pathname !== (o.path ?? '/stream')) return new Response('Not Found', { status: 404 })
       const origin = req.headers.get('origin') ?? ''
       if (!o.originAllowlist.includes(origin)) return new Response('Forbidden', { status: 403 })
-      if (sockets.size >= PROCESS_SOCKETS) return new Response('Busy', { status: 503 })
-      const ip = srv.requestIP(req)?.address ?? 'unknown'
+      if (sockets.size >= (o.maxSockets ?? PROCESS_SOCKETS)) return new Response('Busy', { status: 503 })
+      const ip = clientAddress(srv.requestIP(req)?.address ?? 'unknown', req.headers.get('x-forwarded-for'), o.trustedProxies ?? [])
       const gate = ipRates.admit(ip, now())
       if (gate !== 'ok') return new Response('Too Many Requests', { status: 429 })
       const data: Conn = { ip, origin, url: req.url, headers: req.headers, phase: 'hello', rates: new SessionRates(o.rates), timers: new Set(), missingFaces: [], drainWaiters: new Set(), gone: new AbortController(), turns: {} }

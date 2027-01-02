@@ -1,0 +1,184 @@
+import { afterAll, describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { allowedDocumentUrl, callbackHooks, parseCallbackAnswer } from '../src/callback-hooks'
+import { startServer } from '../src/main'
+import { rejectionMessage } from './fixtures/rejection'
+import { Client, ORIGIN } from './harness'
+
+const deck = new Uint8Array(readFileSync(resolve(import.meta.dir, '../../corpus/pypptx-test.pptx')))
+const SECRET = 'a-shared-secret-of-enough-length'
+
+/** A host app: `/authorize` answers per test, `/files/*` serves the deck. Every request is kept. */
+function hostApp() {
+  const seen: Array<{ path: string; auth: string | null; body?: unknown; headers: Headers }> = []
+  let answer: (body: Record<string, unknown>) => Response | Promise<Response> = () => new Response('no', { status: 403 })
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url)
+      if (url.pathname === '/authorize') {
+        const body = await req.json() as Record<string, unknown>
+        seen.push({ path: url.pathname, auth: req.headers.get('authorization'), body, headers: req.headers })
+        return answer(body)
+      }
+      seen.push({ path: url.pathname, auth: req.headers.get('authorization'), headers: req.headers })
+      if (url.pathname === '/files/deck.pptx') return new Response(deck)
+      if (url.pathname === '/files/redirect') return Response.redirect('http://127.0.0.1:1/elsewhere', 302)
+      if (url.pathname === '/files/slow') return new Promise<Response>(() => {})
+      return new Response('missing', { status: 404 })
+    },
+  })
+  const host = `127.0.0.1:${server.port}`
+  return { server, seen, host, base: `http://${host}`, answers(f: typeof answer) { answer = f } }
+}
+
+const app = hostApp()
+afterAll(() => app.server.stop(true))
+const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } })
+const req = (extra: object = {}) => ({ headers: new Headers({ origin: 'https://app.example' }), ip: '203.0.113.9', url: new URL('ws://s/stream?doc=42'), ...extra })
+const hooks = (over: object = {}) => {
+  const lines: string[] = []
+  return { lines, ...callbackHooks({ url: `${app.base}/authorize`, secret: SECRET, docHosts: [app.host], docMaxBytes: 8 * 1024 * 1024, log: (l) => lines.push(l), ...over }) }
+}
+
+describe('callback answer', () => {
+  it('accepts the documented shape and leaves the policy to effectivePolicy', () => {
+    expect(parseCallbackAnswer({})).toEqual({ decision: { policy: {} } })
+    expect(parseCallbackAnswer({ viewerId: 'a', role: 'presenter', resumeGranted: true, policy: { copy: 'full' }, document: { url: 'https://f/x', headers: { Authorization: 'Bearer t' }, name: 'x.docx' } }))
+      .toEqual({ decision: { viewerId: 'a', role: 'presenter', resumeGranted: true, policy: { copy: 'full' } }, document: { url: 'https://f/x', headers: { Authorization: 'Bearer t' }, name: 'x.docx' } })
+  })
+  it('refuses anything else', () => {
+    for (const bad of [null, [], 'yes', { viewerId: 7 }, { viewerId: '' }, { viewerId: 'x'.repeat(257) }, { role: 'admin' }, { resumeGranted: 'yes' }, { policy: [] }, { policy: 'full' },
+      { document: 'https://f/x' }, { document: {} }, { document: { url: 7 } }, { document: { url: 'https://f/x', headers: [] } }, { document: { url: 'https://f/x', headers: { Host: 'evil' } } },
+      { document: { url: 'https://f/x', headers: { 'X-A': 'a\r\nX-B: b' } } }, { document: { url: 'https://f/x', headers: { 'bad name': 'a' } } }, { document: { url: 'https://f/x', headers: { a: 1 } } },
+      { document: { url: 'https://f/x', name: '' } }, { document: { url: 'https://f/x', headers: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`x-${i}`, 'v'])) } }]) expect(parseCallbackAnswer(bad)).toBeUndefined()
+  })
+  it('a document URL must be http(s), without credentials, on a listed host and port', () => {
+    const hosts = ['files.example.com', 'minio.storage.svc:9000']
+    expect(allowedDocumentUrl('https://files.example.com/a/b.docx?sig=1', hosts)?.pathname).toBe('/a/b.docx')
+    expect(allowedDocumentUrl('https://FILES.example.com:443/a', hosts)).toBeDefined()
+    expect(allowedDocumentUrl('http://minio.storage.svc:9000/bucket/a', hosts)).toBeDefined()
+    for (const bad of ['https://files.example.com:8443/a', 'http://minio.storage.svc/a', 'https://files.example.com.evil.test/a', 'https://user:pw@files.example.com/a', 'file:///etc/passwd', 'ftp://files.example.com/a', 'http://169.254.169.254/latest/meta-data', '/a/b', '']) expect(allowedDocumentUrl(bad, hosts)).toBeUndefined()
+  })
+})
+
+describe('callback hooks', () => {
+  it('posts the request with the secret and fetches the document the host names', async () => {
+    app.seen.length = 0
+    app.answers(() => json({ viewerId: 'alice', policy: { copy: 'full' }, document: { url: `${app.base}/files/deck.pptx`, headers: { 'X-Store-Key': 'k1' } } }))
+    const h = hooks()
+    const decision = await h.authorize(req({ token: 'viewer-token' }))
+    expect(decision).toEqual({ viewerId: 'alice', policy: { copy: 'full' } })
+    expect(app.seen[0]).toMatchObject({ path: '/authorize', auth: `Bearer ${SECRET}`, body: { v: 1, token: 'viewer-token', ip: '203.0.113.9', origin: 'https://app.example', url: 'ws://s/stream?doc=42' } })
+    const doc = await h.resolveDocument(req(), decision!)
+    expect(doc?.name).toBe('deck.pptx')
+    expect(doc?.bytes).toEqual(deck)
+    // The store sees the headers the host asked for, and never the callback secret.
+    expect(app.seen[1]!.headers.get('x-store-key')).toBe('k1')
+    expect(app.seen[1]!.auth).toBeNull()
+    expect(h.lines).toEqual([])
+  })
+  it('a resume carries the sid and needs no document', async () => {
+    app.seen.length = 0
+    app.answers(() => json({ viewerId: 'alice', resumeGranted: true }))
+    expect(await hooks().authorize(req({ resume: { sid: 'abcdef012345' } }))).toEqual({ viewerId: 'alice', resumeGranted: true, policy: {} })
+    expect(app.seen[0]!.body).toMatchObject({ resume: { sid: 'abcdef012345' } })
+    expect('token' in (app.seen[0]!.body as object)).toBe(false)
+  })
+  it('refuses on a "no", an error status, a redirect, a body that is not the shape, an oversized body and a timeout', async () => {
+    const h = hooks({ timeoutMs: 200 })
+    for (const status of [401, 403, 404]) { app.answers(() => new Response('no', { status })); expect(await h.authorize(req())).toBeNull() }
+    expect(h.lines).toEqual([])
+    app.answers(() => new Response('oops', { status: 500 })); expect(await h.authorize(req())).toBeNull()
+    app.answers(() => Response.redirect(`${app.base}/authorize2`, 307)); expect(await h.authorize(req())).toBeNull()
+    app.answers(() => new Response('not json')); expect(await h.authorize(req())).toBeNull()
+    app.answers(() => json({ role: 'root' })); expect(await h.authorize(req())).toBeNull()
+    app.answers(() => json({ viewerId: 'a', policy: { pad: 'x'.repeat(70 * 1024) } })); expect(await h.authorize(req())).toBeNull()
+    app.answers(() => new Promise<Response>(() => {})); expect(await h.authorize(req())).toBeNull()
+    expect(h.lines).toHaveLength(6)
+    // No line carries the secret.
+    expect(h.lines.join('\n')).not.toContain(SECRET)
+  })
+  it('an unreachable callback refuses', async () => {
+    const h = hooks({ url: 'http://127.0.0.1:1/authorize' })
+    expect(await h.authorize(req())).toBeNull()
+  })
+  it('refuses a document on another host, a redirect, a missing file, one over the cap, a slow store, and a decision it did not issue', async () => {
+    const open = async (document: unknown, over: object = {}) => {
+      app.answers(() => json({ viewerId: 'a', document }))
+      const h = hooks(over), d = await h.authorize(req())
+      return d ? h.resolveDocument(req(), d) : 'no decision'
+    }
+    expect(await open({ url: `http://localhost:${app.server.port}/files/deck.pptx` })).toBeNull()
+    expect(await open({ url: `${app.base}/files/redirect` })).toBeNull()
+    expect(await open({ url: `${app.base}/files/none.pptx` })).toBeNull()
+    expect(await open({ url: `${app.base}/files/deck.pptx` }, { docMaxBytes: deck.length - 1 })).toBeNull()
+    expect((await open({ url: `${app.base}/files/deck.pptx` }, { docMaxBytes: deck.length }) as { bytes: Uint8Array }).bytes.length).toBe(deck.length)
+    expect(await open({ url: `${app.base}/files/slow` }, { docTimeoutMs: 200 })).toBeNull()
+    expect(await open(undefined)).toBeNull()
+    expect(await hooks().resolveDocument(req(), { policy: {} })).toBeNull()
+  })
+})
+
+describe('server with OV_AUTH_URL', () => {
+  const env = (over: Record<string, string> = {}) => ({ OV_STREAM_KEY: btoa('k'.repeat(32)), OV_AUDIT_DB: ':memory:', OV_MEDIA: 'off', OV_AUTH_URL: `${app.base}/authorize`, OV_AUTH_SECRET: SECRET, OV_DOC_HOSTS: app.host, ...over })
+
+  it('opens a stream for a viewer the host admits, records the viewer, and refuses one it does not', async () => {
+    app.answers((b) => b.token === 'good' ? json({ viewerId: 'alice@example.com', document: { url: `${app.base}/files/deck.pptx` } }) : new Response('no', { status: 403 }))
+    const s = await startServer(['--port', '0', '--origin', ORIGIN], env())
+    try {
+      const c = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
+      const m = await c.hello({ token: 'good' }); await c.ready()
+      expect(m.session.sid).toMatch(/^[0-9a-f]{12}$/)
+      expect(s.stream.audit.get(m.session.sid)?.viewerId).toBe('alice@example.com')
+      c.close()
+      const refused = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
+      await refused.opened()
+      refused.ws.send(JSON.stringify({ reqId: 1, type: 'hello', client: 'officeview/1.0', recVersions: [1], token: 'bad' }))
+      expect((await refused.closed).code).toBe(4003)
+    } finally { await s.stop() }
+  }, 30_000)
+
+  it('OV_TRUSTED_PROXIES: the audit row holds the forwarded address only when the peer is trusted', async () => {
+    app.answers(() => json({ viewerId: 'v', document: { url: `${app.base}/files/deck.pptx` } }))
+    const sidFor = async (port: number) => {
+      const c = new ForwardingClient(`ws://localhost:${port}/stream?doc=42`, '198.51.100.77')
+      const m = await c.hello(); await c.ready()
+      c.close()
+      return m.session.sid
+    }
+    const trusted = await startServer(['--port', '0', '--origin', ORIGIN], env({ OV_TRUSTED_PROXIES: '127.0.0.0/8,::1' }))
+    try { expect(trusted.stream.audit.get(await sidFor(trusted.server.port!))?.ip).toBe('198.51.100.77') } finally { await trusted.stop() }
+    const plain = await startServer(['--port', '0', '--origin', ORIGIN], env())
+    try { expect(plain.stream.audit.get(await sidFor(plain.server.port!))?.ip).toMatch(/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/) } finally { await plain.stop() }
+  }, 30_000)
+
+  it('OV_MAX_SOCKETS: the next socket is answered 503', async () => {
+    app.answers(() => json({ viewerId: 'v', document: { url: `${app.base}/files/deck.pptx` } }))
+    const s = await startServer(['--port', '0', '--origin', ORIGIN], env({ OV_MAX_SOCKETS: '1', OV_WORKERS: '1' }))
+    try {
+      expect(s.pool.stats().workers).toHaveLength(1)
+      const c = new Client(`ws://localhost:${s.server.port}/stream?doc=42`)
+      await c.hello(); await c.ready()
+      const res = await fetch(`http://localhost:${s.server.port}/stream?doc=42`, { headers: { Origin: ORIGIN, Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version': '13' } })
+      expect(res.status).toBe(503)
+      c.close()
+    } finally { await s.stop() }
+  }, 30_000)
+
+  it('refuses to start with half a callback configuration, or a hooks module that cannot be loaded', async () => {
+    const base = { OV_STREAM_KEY: btoa('k'.repeat(32)), OV_AUDIT_DB: ':memory:' }
+    expect(await rejectionMessage(startServer(['--origin', ORIGIN], { ...base, OV_AUTH_URL: `${app.base}/authorize` }))).toMatch(/OV_AUTH_SECRET/)
+    expect(await rejectionMessage(startServer(['--origin', ORIGIN], { ...base, OV_HOOKS: '/nonexistent/hooks.ts' }))).toMatch(/could not be loaded/)
+  })
+})
+
+/** The harness client with an `X-Forwarded-For` header on its upgrade. */
+class ForwardingClient extends Client {
+  constructor(url: string, forwardedFor: string) {
+    const Real = globalThis.WebSocket
+    globalThis.WebSocket = class extends Real { constructor(u: string | URL, init?: unknown) { super(u, { headers: { ...((init as { headers?: object })?.headers ?? {}), 'X-Forwarded-For': forwardedFor } } as never) } } as typeof WebSocket
+    try { super(url) } finally { globalThis.WebSocket = Real }
+  }
+}

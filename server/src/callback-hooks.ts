@@ -1,0 +1,177 @@
+/**
+ * `authorize` / `resolveDocument` over an HTTP callback (`OV_AUTH_URL`), for a host that runs the server as it ships.
+ *
+ * At each open and each resume the server POSTs to the host's endpoint:
+ *
+ *   POST <OV_AUTH_URL>      authorization: Bearer <OV_AUTH_SECRET>      content-type: application/json
+ *   { "v": 1, "token"?: string, "ip": string, "origin": string, "url": string, "resume"?: { "sid": string } }
+ *
+ * `token` is the viewer's `token` (on a resume whose proof is not the live session token, that proof), `url` the
+ * stream URL the viewer opened, query included. The host answers 200 with
+ *
+ *   { "viewerId"?: string, "role"?: "presenter" | "audience", "resumeGranted"?: boolean, "policy"?: { … },
+ *     "document"?: { "url": string, "headers"?: { name: value }, "name"?: string } }
+ *
+ * `policy` holds the fields of `AuthDecision.policy` (`hooks.ts`); left out, the protected defaults apply.
+ * `document` says where the server fetches the file: required at an open, ignored on a resume.
+ *
+ * Everything fails closed. Any other status, a timeout, a body that is not this shape, a document URL whose host is
+ * not in `OV_DOC_HOSTS`, a redirect, or a file over `OV_DOC_MAX_MB` refuses the session (`auth-failed`). Neither hook
+ * throws, and neither ever falls back to another policy or another document.
+ */
+import type { AuthDecision, AuthRequest, Authorize, ResolveDocument } from './hooks'
+
+export interface CallbackOptions {
+  url: string
+  secret: string
+  /** Lower-case `host` or `host:port` values a document may be fetched from. */
+  docHosts: readonly string[]
+  docMaxBytes: number
+  /** Tests inject. */
+  fetch?: typeof fetch
+  /** The callback's deadline, default 5 s. */
+  timeoutMs?: number
+  /** The document fetch's deadline, default 30 s. */
+  docTimeoutMs?: number
+  /** One line per refusal, with no token, secret or document URL in it. Default `console.warn`. */
+  log?: (line: string) => void
+}
+
+interface DocumentRef { url: string; headers: Record<string, string>; name?: string }
+
+const CALLBACK_BODY_BYTES = 64 * 1024
+const HEADER_NAME = /^[A-Za-z0-9-]{1,64}$/
+const FORBIDDEN_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'upgrade'])
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+function parseDocument(v: unknown): DocumentRef | undefined {
+  if (!isRecord(v) || typeof v.url !== 'string' || v.url.length > 4096) return undefined
+  const headers: Record<string, string> = {}
+  if (v.headers !== undefined) {
+    if (!isRecord(v.headers)) return undefined
+    const names = Object.keys(v.headers)
+    if (names.length > 16) return undefined
+    for (const name of names) {
+      const value = v.headers[name]
+      if (!HEADER_NAME.test(name) || FORBIDDEN_HEADERS.has(name.toLowerCase()) || typeof value !== 'string' || value.length > 4096 || /[\r\n]/.test(value)) return undefined
+      headers[name] = value
+    }
+  }
+  if (v.name !== undefined && (typeof v.name !== 'string' || !v.name || v.name.length > 255)) return undefined
+  return { url: v.url, headers, ...(v.name !== undefined ? { name: v.name } : {}) }
+}
+
+/** The host's answer as a decision, or undefined when any field is not the documented shape. */
+export function parseCallbackAnswer(j: unknown): { decision: AuthDecision; document?: DocumentRef } | undefined {
+  if (!isRecord(j)) return undefined
+  const { viewerId, role, resumeGranted, policy, document } = j
+  if (viewerId !== undefined && (typeof viewerId !== 'string' || !viewerId || viewerId.length > 256)) return undefined
+  if (role !== undefined && role !== 'presenter' && role !== 'audience') return undefined
+  if (resumeGranted !== undefined && typeof resumeGranted !== 'boolean') return undefined
+  if (policy !== undefined && !isRecord(policy)) return undefined
+  let doc: DocumentRef | undefined
+  if (document !== undefined) {
+    doc = parseDocument(document)
+    if (!doc) return undefined
+  }
+  const decision: AuthDecision = {
+    ...(viewerId !== undefined ? { viewerId } : {}),
+    ...(role !== undefined ? { role } : {}),
+    ...(resumeGranted !== undefined ? { resumeGranted } : {}),
+    // `effectivePolicy` reads each field fail-closed, so the values pass through as the host sent them.
+    policy: (policy ?? {}) as AuthDecision['policy'],
+  }
+  return { decision, ...(doc ? { document: doc } : {}) }
+}
+
+/** The document URL, when it is plain http(s), carries no credentials and names an allowed host. */
+export function allowedDocumentUrl(url: string, docHosts: readonly string[]): URL | undefined {
+  let u: URL
+  try { u = new URL(url) } catch { return undefined }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return undefined
+  if (u.username || u.password) return undefined
+  return docHosts.includes(u.host.toLowerCase()) ? u : undefined
+}
+
+/** Reads at most `limit` bytes; undefined when the body is longer or cannot be read. */
+async function readCapped(res: Response, limit: number): Promise<Uint8Array | undefined> {
+  const declared = res.headers.get('content-length')
+  if (declared !== null && Number(declared) > limit) return undefined
+  if (!res.body) return new Uint8Array(0)
+  const reader = res.body.getReader(), chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.length
+      if (total > limit) { await reader.cancel().catch(() => {}); return undefined }
+      chunks.push(value)
+    }
+  } catch { return undefined }
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const c of chunks) { out.set(c, at); at += c.length }
+  return out
+}
+
+export function callbackHooks(o: CallbackOptions): { authorize: Authorize; resolveDocument: ResolveDocument } {
+  const doFetch = o.fetch ?? fetch, log = o.log ?? ((line: string) => console.warn(line))
+  const timeoutMs = o.timeoutMs ?? 5000, docTimeoutMs = o.docTimeoutMs ?? 30_000
+  // Where each decision's document is: the two hooks are called with the same decision object.
+  const documents = new WeakMap<AuthDecision, DocumentRef>()
+
+  const authorize: Authorize = async (req: AuthRequest) => {
+    const body = JSON.stringify({
+      v: 1,
+      ...(req.token !== undefined ? { token: req.token } : {}),
+      ip: req.ip,
+      origin: req.headers.get('origin') ?? '',
+      url: req.url.href,
+      ...(req.resume ? { resume: { sid: req.resume.sid } } : {}),
+    })
+    let res: Response
+    try {
+      res = await doFetch(o.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${o.secret}` }, body, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) })
+    } catch { log('[auth] callback failed or timed out; session refused'); return null }
+    if (res.status !== 200) {
+      await res.body?.cancel().catch(() => {})
+      // 401, 403 and 404 are the host's ordinary "no"; anything else is worth a line.
+      if (res.status !== 401 && res.status !== 403 && res.status !== 404) log(`[auth] callback answered ${res.status}; session refused`)
+      return null
+    }
+    const bytes = await readCapped(res, CALLBACK_BODY_BYTES)
+    let answer: ReturnType<typeof parseCallbackAnswer>
+    try { answer = bytes ? parseCallbackAnswer(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))) : undefined } catch { answer = undefined }
+    if (!answer) { log('[auth] callback answer is not the documented shape; session refused'); return null }
+    if (answer.document) documents.set(answer.decision, answer.document)
+    return answer.decision
+  }
+
+  const resolveDocument: ResolveDocument = async (_req, decision) => {
+    const doc = documents.get(decision)
+    if (!doc) { log('[auth] callback named no document; session refused'); return null }
+    const url = allowedDocumentUrl(doc.url, o.docHosts)
+    if (!url) { log('[auth] document host is not in OV_DOC_HOSTS; session refused'); return null }
+    let res: Response
+    try {
+      res = await doFetch(url, { headers: doc.headers, redirect: 'manual', signal: AbortSignal.timeout(docTimeoutMs) })
+    } catch { log('[auth] document fetch failed or timed out; session refused'); return null }
+    if (res.status !== 200) {
+      await res.body?.cancel().catch(() => {})
+      log(`[auth] document fetch answered ${res.status}; session refused`)
+      return null
+    }
+    const bytes = await readCapped(res, o.docMaxBytes)
+    if (!bytes) { log('[auth] document is larger than OV_DOC_MAX_MB or could not be read; session refused'); return null }
+    const name = doc.name ?? decodeURIComponentSafe(url.pathname.slice(url.pathname.lastIndexOf('/') + 1))
+    return { bytes, ...(name ? { name } : {}) }
+  }
+
+  return { authorize, resolveDocument }
+}
+
+function decodeURIComponentSafe(s: string): string {
+  try { return decodeURIComponent(s).slice(0, 255) } catch { return '' }
+}

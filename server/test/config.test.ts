@@ -55,3 +55,43 @@ describe('docRef', () => {
     expect(await docRefOf(a.kDoc, new TextEncoder().encode('other'))).not.toBe(r1)
   })
 })
+
+describe('deployment settings', () => {
+  const base = { OV_STREAM_KEY: key(32), OV_AUDIT_DB: ':memory:' }
+  const code = (env: Record<string, string>, argv: string[] = []) => { try { loadConfig({ ...base, ...env }, argv); return 'ok' } catch (e) { return (e as ConfigError).code } }
+
+  it('hooks: the directory hooks by default; a callback needs its secret and document hosts', () => {
+    expect(loadConfig(base, []).hooks).toEqual({ kind: 'directory' })
+    const cb = { OV_AUTH_URL: 'https://app.example/ov/authorize', OV_AUTH_SECRET: 's'.repeat(16), OV_DOC_HOSTS: 'Files.Example.com, minio.storage.svc:9000' }
+    expect(loadConfig({ ...base, ...cb }, []).hooks).toEqual({ kind: 'callback', url: 'https://app.example/ov/authorize', secret: 's'.repeat(16), docHosts: ['files.example.com', 'minio.storage.svc:9000'], docMaxBytes: 256 * 1024 * 1024 })
+    expect(loadConfig({ ...base, ...cb, OV_DOC_MAX_MB: '8' }, []).hooks).toMatchObject({ docMaxBytes: 8 * 1024 * 1024 })
+    expect(code({ ...cb, OV_AUTH_SECRET: 'short' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_DOC_HOSTS: '' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_DOC_HOSTS: 'https://files.example.com' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_DOC_HOSTS: 'files.example.com/path' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_AUTH_URL: 'ftp://app.example/x' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_AUTH_URL: 'https://u:p@app.example/x' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_AUTH_URL: 'not a url' })).toBe('bad-hooks')
+    expect(code({ ...cb, OV_DOC_MAX_MB: '0' })).toBe('bad-arg')
+    expect(code({ OV_AUTH_SECRET: 's'.repeat(16) })).toBe('bad-hooks')
+    expect(code({ OV_DOC_HOSTS: 'files.example.com' })).toBe('bad-hooks')
+  })
+  it('hooks: a module by absolute path; never both, and never under --demo', () => {
+    expect(loadConfig({ ...base, OV_HOOKS: '/etc/officeview/hooks.ts' }, []).hooks).toEqual({ kind: 'module', path: '/etc/officeview/hooks.ts' })
+    expect(code({ OV_HOOKS: 'hooks.ts' })).toBe('bad-hooks')
+    expect(code({ OV_HOOKS: '/h.ts', OV_AUTH_URL: 'https://app.example/x', OV_AUTH_SECRET: 's'.repeat(16), OV_DOC_HOSTS: 'f.example' })).toBe('bad-hooks')
+    expect(code({ OV_HOOKS: '/h.ts' }, ['--demo'])).toBe('bad-hooks')
+  })
+  it('trusted proxies: none by default; a bad range refuses', () => {
+    expect(loadConfig(base, []).trustedProxies).toEqual([])
+    expect(loadConfig({ ...base, OV_TRUSTED_PROXIES: '10.0.0.0/8, fd00::/8' }, []).trustedProxies).toHaveLength(2)
+    expect(code({ OV_TRUSTED_PROXIES: '10.0.0.0/40' })).toBe('bad-arg')
+    expect(code({ OV_TRUSTED_PROXIES: 'gateway.internal' })).toBe('bad-arg')
+  })
+  it('limits: unset keeps the defaults in code; each is a whole number in its range', () => {
+    expect(loadConfig(base, []).limits).toEqual({})
+    expect(loadConfig({ ...base, OV_WORKERS: '2', OV_MAX_SOCKETS: '1000', OV_RENDER_CACHE_MB: '64', OV_DOCUMENT_CACHE_MB: '128' }, []).limits)
+      .toEqual({ workers: 2, maxSockets: 1000, renderCacheBytes: 64 * 1024 * 1024, documentCacheBytes: 128 * 1024 * 1024 })
+    for (const bad of <Array<Record<string, string>>>[{ OV_WORKERS: '0' }, { OV_WORKERS: '65' }, { OV_WORKERS: '2.5' }, { OV_WORKERS: 'four' }, { OV_MAX_SOCKETS: '-1' }, { OV_MAX_SOCKETS: '65536' }, { OV_RENDER_CACHE_MB: '15' }, { OV_DOCUMENT_CACHE_MB: '1e3' }]) expect(code(bad)).toBe('bad-arg')
+  })
+})

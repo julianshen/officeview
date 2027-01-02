@@ -7,9 +7,11 @@
  */
 import { AuditTable } from './audit'
 import { AuditStore } from './audit-store'
+import { callbackHooks } from './callback-hooks'
 import { loadConfig } from './config'
 import { demoHooks } from './demo-hooks'
 import { deriveKeys } from './keys'
+import { loadHooksModule } from './module-hooks'
 import { createMediaServices, MEDIA_ENABLED_DEFAULT } from './media/services'
 import { Pool } from './pool'
 import { createStreamServer } from './ws'
@@ -19,6 +21,8 @@ export async function startServer(argv: readonly string[], env: Record<string, s
   if (config.ephemeral) console.warn('EPHEMERAL KEY — sessions die with this process')
   const origins = config.originAllowlist.length ? config.originAllowlist : config.demo ? ['http://localhost:5173'] : []
   if (!origins.length) throw new Error('no allowed origin: pass --origin or OV_STREAM_ORIGINS')
+  // The host's hooks, before anything is opened: a module that cannot be loaded stops the start.
+  const hooks = config.hooks.kind === 'callback' ? callbackHooks(config.hooks) : config.hooks.kind === 'module' ? await loadHooksModule(config.hooks.path) : demoHooks(config)
   const keys = await deriveKeys(config.keyring.keys.get(config.keyring.current)!, config.keyring.current)
   const store = AuditStore.open(config.auditDb), audit = new AuditTable({ store })
   // §9.3 retention: expire at startup, then hourly.
@@ -29,8 +33,8 @@ export async function startServer(argv: readonly string[], env: Record<string, s
   // closed (no `info`: media unavailable). Off (D18's off path) it probes nothing and touches no disk, and the pool
   // gets no media config, so its workers never probe.
   const media = await createMediaServices({ env: config.media, enabled: MEDIA_ENABLED_DEFAULT })
-  const pool = new Pool({ ...(media.info ? { media: { info: media.info, dir: media.temp.dir } } : {}), ...(config.officeMath ? { officeMath: true } : {}), ...(config.region ? { region: config.region } : {}) })
-  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, ...demoHooks(config) })
+  const pool = new Pool({ ...(config.limits.workers !== undefined ? { workers: config.limits.workers } : {}), ...(media.info ? { media: { info: media.info, dir: media.temp.dir } } : {}), ...(config.officeMath ? { officeMath: true } : {}), ...(config.region ? { region: config.region } : {}) })
+  const stream = createStreamServer({ keys, originAllowlist: origins, pool, audit, animation: config.animation, media: { enabled: MEDIA_ENABLED_DEFAULT, ...(media.info ? { info: media.info } : {}), services: media }, trustedProxies: config.trustedProxies, ...(config.limits.maxSockets !== undefined ? { maxSockets: config.limits.maxSockets } : {}), ...(config.limits.renderCacheBytes !== undefined ? { renderCacheBytes: config.limits.renderCacheBytes } : {}), ...(config.limits.documentCacheBytes !== undefined ? { documentCacheBytes: config.limits.documentCacheBytes } : {}), ...hooks })
   const server = Bun.serve({ port: config.port, fetch: stream.fetch as never, websocket: stream.websocket as never })
   return {
     server, stream, pool, origins, media,
