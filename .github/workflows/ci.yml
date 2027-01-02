@@ -293,7 +293,14 @@ jobs:
 
       - name: Let the runner user use KVM
         run: |
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          # A udev rule, as GitHub documents for its runners: a permission set by hand on the device is lost the
+          # next time udev handles it, which happened after the first microVM. Open to all users on this throwaway
+          # machine only; a real host lets just the runner service's user at the device.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          ls -l /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
 
       - name: Fetch Firecracker and the guest kernel (pinned)
