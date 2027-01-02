@@ -8,7 +8,10 @@
 #   - the RuntimeClass (runtimeclass-gvisor.yaml is an example) and the runtime behind it on the sandbox nodes;
 #   - the sandbox node pool: nodes labelled officeview.dev/sandbox=python and tainted
 #     officeview.dev/sandbox=python:NoSchedule, so that nothing but sandbox pods runs there;
-#   - a network plugin that enforces NetworkPolicy. Without one the policy below is only words.
+#   - a sandbox runtime set to give a pod no network device (gVisor: `network = "none"` in runsc.toml). The pod's
+#     first program refuses to run in a pod that has one, because a NetworkPolicy takes effect only some time after
+#     a pod starts;
+#   - a network plugin that enforces NetworkPolicy, as the second layer. Without one the policy below is only words.
 apiVersion: v1
 kind: Namespace
 metadata:

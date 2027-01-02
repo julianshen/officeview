@@ -48,7 +48,9 @@ echo "runsc is $gvisor_version"
 test -n "$gvisor_version"
 # The name of the CRI plugin's section changed with containerd 2 (configuration version 3).
 if docker exec "$node" grep -q '^version = 3' /etc/containerd/config.toml; then section='io.containerd.cri.v1.runtime'; else section='io.containerd.grpc.v1.cri'; fi
-docker exec "$node" sh -c "printf '\n[plugins.\"$section\".containerd.runtimes.runsc]\n  runtime_type = \"io.containerd.runsc.v1\"\n' >> /etc/containerd/config.toml"
+# A sandbox gets no network device at all: the pod's first program refuses to run in a pod that has one.
+docker exec "$node" sh -c "printf '[runsc_config]\n  network = \"none\"\n' > /etc/containerd/runsc.toml"
+docker exec "$node" sh -c "printf '\n[plugins.\"$section\".containerd.runtimes.runsc]\n  runtime_type = \"io.containerd.runsc.v1\"\n[plugins.\"$section\".containerd.runtimes.runsc.options]\n  TypeUrl = \"io.containerd.runsc.v1.options\"\n  ConfigPath = \"/etc/containerd/runsc.toml\"\n' >> /etc/containerd/config.toml"
 docker exec "$node" systemctl restart containerd
 kubectl wait --for=condition=Ready "node/$node" --timeout=180s
 kubectl taint node "$node" officeview.dev/sandbox=python:NoSchedule

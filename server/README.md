@@ -1237,6 +1237,15 @@ cluster when it starts and exits with code 78 and the reason when:
 `--kubernetes` takes no other sandbox flag: nothing trades the cluster's
 sandbox for a weaker one.
 
+A sandbox pod must have no network device but loopback. A NetworkPolicy is
+put in force some time after a pod starts (in CI a pod reached the internet
+in its first moments, with the policy in place), so the policy is only the
+second layer: the pod's first program, `pod-init`, checks the devices before
+it starts the run, and refuses to run when there is one. Set the sandbox
+runtime on the sandbox nodes to give pods no network: for gVisor,
+`network = "none"` in the `runsc.toml` the containerd runtime entry names
+(`kind-gvisor.sh` shows both files). Kata Containers has not been tried here.
+
 What the runner cannot check, and the deployment must provide: a network
 plugin that enforces NetworkPolicy; the admission policy of
 `python-sandbox.yaml`, which makes the API server refuse any pod in the

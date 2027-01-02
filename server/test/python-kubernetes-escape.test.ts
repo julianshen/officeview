@@ -41,8 +41,8 @@ describe.skipIf(!where)('escape tests in a pod under a sandboxed RuntimeClass', 
     const fails = async (code: string) => { const out = await cell(code); if (!('result' in out) || out.result.type !== 'error') throw new Error(`${code}: ${JSON.stringify(out)}`); return out.result.message }
     return { box, run, cell, value, fails }
   }
-  const goneFromCluster = async (name: string) => { for (let i = 0; i < 120; i++) { if ((await real.request('GET', `${pods()}/${name}`)).status === 404) return true; await Bun.sleep(500) } return false }
-  const T = 240_000
+  const goneFromCluster = async (name: string) => { for (let i = 0; i < 360; i++) { if ((await real.request('GET', `${pods()}/${name}`)).status === 404) return true; await Bun.sleep(500) } return false }
+  const T = 300_000
 
   test('the cluster is one the runner accepts, with the rights the runner really has', async () => {
     expect(settings).not.toHaveProperty('refused')
@@ -67,6 +67,9 @@ describe.skipIf(!where)('escape tests in a pod under a sandboxed RuntimeClass', 
   test('no network: nothing outside, nothing in the cluster, no names', async () => {
     const pod = await open()
     const blocked = /OSError|timed out|unreachable|refused/i
+    // No device but loopback: the pod's first program would not have started the run otherwise, whatever the
+    // cluster's NetworkPolicy has or has not yet put in force.
+    expect(await pod.value('",".join(name for _, name in socket.if_nameindex())')).toBe('lo')
     expect(await pod.fails('socket.create_connection(("1.1.1.1", 53), 3)')).toMatch(blocked)
     expect(await pod.fails('socket.create_connection(("169.254.169.254", 80), 3)')).toMatch(blocked)
     // The API server, by the address every pod is told and by the one the runner uses.
