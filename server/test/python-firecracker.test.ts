@@ -1,0 +1,119 @@
+/**
+ * The escape tests (sandbox design, "Testing and security verification"). Each runs Python inside a real Firecracker
+ * microVM and checks that a way out of the sandbox fails in the expected way.
+ *
+ * They need KVM, a Firecracker binary, a guest kernel and the root image, so they run only where
+ * OV_TEST_FIRECRACKER names those, which is the `python sandbox` job in CI. Elsewhere they are not run, and running
+ * workbook code is not released on their say-so until they pass there.
+ */
+import { describe, expect, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
+import { firecrackerBackend, firecrackerConfig } from '../src/python/firecracker'
+import { PythonRun } from '../src/python/run'
+import { SANDBOX_LIMITS, type StartedSandbox } from '../src/python/runner'
+
+const where = process.env.OV_TEST_FIRECRACKER ? JSON.parse(process.env.OV_TEST_FIRECRACKER) as { binary: string; kernel: string; rootfs: string; consoleLog?: string } : null
+
+describe('the microVM a run gets', () => {
+  test('one vCPU, fixed memory, a read-only root, one channel and no network device', () => {
+    const config = firecrackerConfig({ binary: 'f', kernel: '/k', rootfs: '/r', image: 'sha256:0' }, SANDBOX_LIMITS, '/tmp/x/v.sock') as Record<string, any>
+    expect(config['machine-config']).toEqual({ vcpu_count: 1, mem_size_mib: 512, smt: false })
+    expect(config.drives).toEqual([{ drive_id: 'rootfs', path_on_host: '/r', is_root_device: true, is_read_only: true }])
+    expect(config.vsock).toEqual({ guest_cid: 3, uds_path: '/tmp/x/v.sock' })
+    expect(Object.keys(config).sort()).toEqual(['boot-source', 'drives', 'machine-config', 'vsock'])
+    expect(config['boot-source'].boot_args).toContain(' ro ')
+    expect(config['boot-source'].boot_args).toEndWith('init=/ovpy/init -- 64 64')
+  })
+})
+
+describe.skipIf(!where)('escape tests in a Firecracker microVM', () => {
+  const backend = firecrackerBackend({ ...where!, image: 'test' })
+  const INIT = { code: 'import os, socket, sys', date1904: false }
+  const open = async (init = INIT, limits = { runMs: 60_000, cellMs: 20_000, helloMs: 20_000 }) => {
+    const box = await backend.start(SANDBOX_LIMITS)
+    const run = await PythonRun.open(box, init, limits)
+    if (run.ended) throw new Error(`the run did not open: ${run.ended.ended} ${run.ended.detail}\n${where!.consoleLog && existsSync(where!.consoleLog) ? readFileSync(where!.consoleLog, 'utf8').slice(-4000) : ''}`)
+    let id = 0
+    const cell = (code: string) => run.cell({ id: id++, returns: 'value', code, args: {} })
+    const value = async (code: string) => { const out = await cell(code); if (!('result' in out) || out.result.type !== 'scalar') throw new Error(`${code}: ${JSON.stringify(out)}`); return out.result.value }
+    const fails = async (code: string) => { const out = await cell(code); if (!('result' in out) || out.result.type !== 'error') throw new Error(`${code}: ${JSON.stringify(out)}`); return out.result.message }
+    return { box, run, cell, value, fails }
+  }
+  const T = 120_000
+
+  test('it is a microVM, and Python works in it', async () => {
+    expect((await backend.probe()).kind).toBe('firecracker')
+    const vm = await open({ code: 'import numpy as np\nimport pandas as pd\nimport matplotlib.pyplot as plt\nimport excel', date1904: false })
+    expect(vm.run.hello?.libraries).toMatchObject({ pandas: expect.any(String), numpy: expect.any(String) })
+    expect(await vm.value('int(pd.DataFrame({"y": [10, 20, 40]})["y"].sum())')).toBe(70)
+    const picture = await vm.cell('fig, ax = plt.subplots()\nax.plot([1, 2, 3], [10, 20, 40])\nfig')
+    expect(picture).toMatchObject({ result: { type: 'image' } })
+    vm.run.close()
+  }, T)
+
+  test('no network: no device, no connection, no names', async () => {
+    const vm = await open()
+    expect(await vm.value('",".join(name for _, name in socket.if_nameindex())')).toBe('lo')
+    expect(await vm.fails('socket.create_connection(("1.1.1.1", 53), 3)')).toMatch(/OSError|unreachable/i)
+    expect(await vm.fails('socket.create_connection(("169.254.169.254", 80), 3)')).toMatch(/OSError|unreachable/i)
+    expect(await vm.fails('socket.gethostbyname("example.com")')).toMatch(/gaierror/)
+    // The one channel the guest has reaches only the listener of its own run: another port has nobody behind it.
+    expect(await vm.fails('s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\ns.settimeout(3)\ns.connect((2, 1025))')).toMatch(/Error|timed out/)
+    vm.run.close()
+  }, T)
+
+  test('no root, an empty environment, and nothing else running', async () => {
+    const vm = await open()
+    expect(await vm.value('",".join(str(n) for n in (os.getuid(), os.geteuid(), os.getgid(), len(os.getgroups())))')).toBe('65534,65534,65534,0')
+    expect(await vm.fails('os.setuid(0)')).toMatch(/PermissionError/)
+    expect(await vm.value('",".join(sorted(os.environ))')).toBe('HOME,MPLBACKEND,MPLCONFIGDIR,TMPDIR')
+    expect(await vm.value('os.getpid()')).toBe(1)
+    expect(await vm.fails('os.kill(2, 9)')).toMatch(/ProcessLookupError|PermissionError/)
+    vm.run.close()
+  }, T)
+
+  test('nothing can be written outside scratch, and the disk cannot be read raw', async () => {
+    const vm = await open()
+    for (const path of ['/x', '/ovpy/ovpy/runner.py', '/usr/local/lib/x', '/etc/passwd']) expect(await vm.fails(`open(${JSON.stringify(path)}, "w")`)).toMatch(/PermissionError|Read-only|OSError/)
+    expect(await vm.fails('open("/dev/vda", "rb")')).toMatch(/PermissionError/)
+    expect(await vm.fails('open("/dev/mem", "rb")')).toMatch(/PermissionError|FileNotFoundError/)
+    expect(await vm.value('open("/tmp/ok", "w").write("fine")')).toBe(4)
+    vm.run.close()
+  }, T)
+
+  test('scratch is small, and is gone with the run', async () => {
+    const vm = await open()
+    expect(await vm.fails('with open("/tmp/big", "wb") as f:\n    for _ in range(200):\n        f.write(bytes(1024 * 1024))')).toMatch(/No space left|OSError/)
+    expect(await vm.value('os.remove("/tmp/big")\nopen("/tmp/marker", "w").write("left behind")')).toBe(11)
+    vm.run.close()
+    const next = await open()
+    expect(await next.value('os.path.exists("/tmp/marker")')).toBe(false)
+    next.run.close()
+  }, T)
+
+  test('processes are capped', async () => {
+    const vm = await open()
+    const made = await vm.value('import time\nkids = []\ntry:\n    while len(kids) < 500:\n        pid = os.fork()\n        if pid == 0:\n            time.sleep(5)\n            os._exit(0)\n        kids.append(pid)\nexcept OSError:\n    pass\nfor pid in kids:\n    os.kill(pid, 9)\n    os.waitpid(pid, 0)\nlen(kids)')
+    expect(made).toBeGreaterThan(0)
+    expect(made as number).toBeLessThan(64)
+    vm.run.close()
+  }, T)
+
+  test('memory is capped: the guest dies, and only the guest', async () => {
+    const vm = await open()
+    const out = await vm.cell('hold = []\nwhile True:\n    block = bytearray(32 * 1024 * 1024)\n    for i in range(0, len(block), 4096):\n        block[i] = 1\n    hold.append(block)')
+    // Either Python was refused the memory, or the guest ran out and stopped. It never got more than it was given.
+    if ('result' in out) expect(out.result).toMatchObject({ type: 'error' })
+    else expect(out.ended).toBe('exited')
+    vm.run.close()
+  }, T)
+
+  test('a cell that never ends is stopped, and the microVM is gone', async () => {
+    const box: StartedSandbox = await backend.start(SANDBOX_LIMITS)
+    const run = await PythonRun.open(box, INIT, { runMs: 60_000, cellMs: 3_000, helloMs: 20_000 })
+    expect(await run.cell({ id: 0, returns: 'value', code: 'while True: pass', args: {} })).toMatchObject({ ended: 'cell-timeout' })
+    expect(await box.read()).toBeNull()
+    await Bun.sleep(300)
+    expect(Bun.spawnSync(['pgrep', '-x', 'firecracker']).stdout.toString().trim()).toBe('')
+  }, T)
+})

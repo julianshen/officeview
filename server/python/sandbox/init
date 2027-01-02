@@ -1,0 +1,56 @@
+#!/usr/local/bin/python3 -I
+"""The first and only program of a sandbox's guest: it becomes the Python side of a run.
+
+The kernel starts this as process 1, as root, on a read-only root with no network device. It makes the scratch space,
+connects to the runner service over the one channel the guest has, gives up root for good, and replaces itself with
+the runner. When the runner exits, process 1 has exited, the guest kernel stops, and the microVM is gone.
+
+Arguments, from the kernel command line after `--`: the process limit and the scratch size in megabytes.
+"""
+import ctypes
+import os
+import resource
+import shutil
+import socket
+import sys
+
+HOST = 2  # the host's address on the guest's vsock
+PORT = 1024
+NOBODY = 65534
+SCRATCH = '/tmp'
+
+
+def mount(source, target, kind, flags, data):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.mount(source.encode(), target.encode(), kind.encode(), flags, data.encode()) != 0:
+        raise OSError(ctypes.get_errno(), 'mount ' + target)
+
+
+def main():
+    processes = int(sys.argv[1]) if len(sys.argv) > 1 else 64
+    scratch_mb = int(sys.argv[2]) if len(sys.argv) > 2 else 64
+    MS_NOSUID, MS_NODEV = 2, 4
+    mount('scratch', SCRATCH, 'tmpfs', MS_NOSUID | MS_NODEV, 'size={}m,mode=0700,uid={},gid={}'.format(scratch_mb, NOBODY, NOBODY))
+
+    channel = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+    channel.connect((HOST, PORT))
+    os.dup2(channel.fileno(), 0)
+    os.dup2(channel.fileno(), 1)
+    channel.close()
+
+    # From here on nothing runs as root, and nothing can get it back.
+    resource.setrlimit(resource.RLIMIT_NPROC, (processes, processes))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.setgroups([])
+    os.setgid(NOBODY)
+    os.setuid(NOBODY)
+    PR_SET_NO_NEW_PRIVS = 38
+    ctypes.CDLL(None).prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+
+    # The font cache was built with the image. Matplotlib wants its directory writable, so it is copied to scratch.
+    shutil.copytree('/ovpy/mpl', SCRATCH + '/mpl')
+    os.chdir(SCRATCH)
+    os.execve(sys.executable, [sys.executable, '-I', '/ovpy/ovpy/runner.py'], {'HOME': SCRATCH, 'TMPDIR': SCRATCH, 'MPLCONFIGDIR': SCRATCH + '/mpl'})
+
+
+main()

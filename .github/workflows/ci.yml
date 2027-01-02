@@ -277,13 +277,59 @@ jobs:
         working-directory: server/python
         run: python -W error -I -m unittest discover -s tests -v
 
-      # Phase B needs a runner with KVM for the Firecracker sandbox and its escape tests. This step only reports
-      # whether this runner has it; it never fails the job.
-      - name: Report whether this runner has KVM
+  # The escape tests: Python run inside a real Firecracker microVM, trying each way out. GitHub's Linux runners have
+  # KVM; the runner user only needs to be let at the device. Every download is pinned, and the kernel by checksum.
+  python-sandbox:
+    name: Python sandbox escape tests (Firecracker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FIRECRACKER_VERSION: v1.17.0
+      KERNEL_URL: https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
+      KERNEL_SHA256: e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Let the runner user use KVM
         run: |
-          ls -l /dev/kvm || echo "no /dev/kvm"
-          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "KVM is usable by $(id -un)"; else echo "KVM is not usable by $(id -un)"; fi
-          grep -c -E 'vmx|svm' /proc/cpuinfo || true
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
+      - name: Fetch Firecracker and the guest kernel (pinned)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fc" && cd "$RUNNER_TEMP/fc"
+          base="https://github.com/firecracker-microvm/firecracker/releases/download/${FIRECRACKER_VERSION}"
+          curl -fsSL -O "$base/firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
+          curl -fsSL -O "$base/firecracker-${FIRECRACKER_VERSION}-x86_64.tgz.sha256.txt"
+          sha256sum -c "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz.sha256.txt"
+          sha256sum "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
+          tar -xzf "firecracker-${FIRECRACKER_VERSION}-x86_64.tgz"
+          cp "release-${FIRECRACKER_VERSION}-x86_64/firecracker-${FIRECRACKER_VERSION}-x86_64" firecracker
+          ./firecracker --version
+          curl -fsSL -o vmlinux "$KERNEL_URL"
+          echo "$KERNEL_SHA256  vmlinux" | sha256sum -c
+
+      - name: Build the sandbox's root image
+        run: server/python/sandbox/build-rootfs.sh "$RUNNER_TEMP/fc/rootfs.ext4"
+
+      - name: Set up bun (pinned, do not float)
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Run the escape tests
+        working-directory: server
+        run: |
+          export OV_TEST_FIRECRACKER="{\"binary\":\"$RUNNER_TEMP/fc/firecracker\",\"kernel\":\"$RUNNER_TEMP/fc/vmlinux\",\"rootfs\":\"$RUNNER_TEMP/fc/rootfs.ext4\",\"consoleLog\":\"$RUNNER_TEMP/fc/console.log\"}"
+          bun test test/python-firecracker.test.ts 2>&1 | tee "$RUNNER_TEMP/fc/tests.log"
+          # A run that skipped the escape tests has proved nothing.
+          grep -q "^ 0 skip\|^ *9 pass" "$RUNNER_TEMP/fc/tests.log"
+          ! grep -q "[1-9][0-9]* skip" "$RUNNER_TEMP/fc/tests.log"
+
+      - name: Show the guest console when something failed
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/fc/console.log" || true
 
   # The vitest suite, split across three runners (PR #89: one runner took 30 min of a 45-min job, about
   # 2670 s of per-file time; the CF oracle file alone is ~330 s). `--shard` splits by file, so each
