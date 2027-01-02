@@ -3,7 +3,7 @@
  *
  * From a checkout they sit at their places in the repository, and the render worker is TypeScript started with the
  * canvas preload. In the built package (`scripts/build.ts`, which defines `OV_BUNDLED`) everything sits beside the
- * bundle: `render-worker.js`, `python-job-worker.js`, `fontpack/`, `fonts/`, `python/`. The bundle has the canvas backend wired in, so its
+ * bundle: `render-worker.js`, `python-job-worker.js`, `fontpack/`, `fonts/`. The bundle has the canvas backend wired in, so its
  * worker needs no preload.
  */
 import { createRequire } from 'node:module'
@@ -21,7 +21,6 @@ export const WORKER_PRELOAD: string[] = BUNDLED ? [] : [resolve(here, '../../scr
 export const FONT_PACK_DIR = BUNDLED ? join(here, 'fontpack') : resolve(here, '../../fontpack')
 /** The math font beside the bundle; from a checkout the omml package says where its own copy is. */
 export const BUNDLED_MATH_FONT = BUNDLED ? join(here, 'fonts', 'STIXTwoMath-Regular.otf') : undefined
-export const PYTHON_RUNNER = BUNDLED ? join(here, 'python', 'ovpy', 'runner.py') : resolve(here, '../python/ovpy/runner.py')
 
 /** The installed canvas backend's `package.json` (its version is part of the layout fingerprint). */
 export const canvasPackageJson = (): string => createRequire(import.meta.url).resolve('@napi-rs/canvas/package.json')

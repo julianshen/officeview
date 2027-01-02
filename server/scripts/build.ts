@@ -11,7 +11,6 @@
  *   dist/harfbuzz.wasm      the text shaper, which the bundle reads from beside itself
  *   dist/fontpack/          the pinned font pack
  *   dist/fonts/             the math font
- *   dist/python/ovpy/       the Python side of Python cells
  *   dist/package.json       the package as published: the library's version, and the two packages that are
  *                           not bundled (a native canvas, and an encoder that reads its own WebAssembly file)
  *
@@ -56,7 +55,6 @@ cpSync(join(dirname(require.resolve('@officeview/omml/package.json')), 'fonts'),
 // harfbuzzjs is bundled, not a dependency: it awaits its WebAssembly as it loads, and a worker that starts with
 // such an import loses the message the pool sends it first (`worker/entry.ts`).
 cpSync(join(dirname(require.resolve('harfbuzzjs')), 'harfbuzz.wasm'), join(out, 'harfbuzz.wasm'))
-cpSync(join(server, 'python/ovpy'), join(out, 'python/ovpy'), { recursive: true })
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'))
 cpSync(join(server, 'README.md'), join(out, 'README.md'))
 

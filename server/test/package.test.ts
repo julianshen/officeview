@@ -70,7 +70,7 @@ async function firstPage(port: number, doc: string, query = ''): Promise<number>
 describe('the built package', () => {
   it('holds the bundle, the fonts and a manifest that names Bun and the packages left out', () => {
     const files = readdirSync(pkg)
-    expect(files.filter((f) => !f.endsWith('.d.ts')).sort()).toEqual(['LICENSE', 'README.md', 'cli.js', 'fontpack', 'fonts', 'harfbuzz.wasm', 'index.js', 'package.json', 'python', 'python-job-worker.js', 'render-worker.js'])
+    expect(files.filter((f) => !f.endsWith('.d.ts')).sort()).toEqual(['LICENSE', 'README.md', 'cli.js', 'fontpack', 'fonts', 'harfbuzz.wasm', 'index.js', 'package.json', 'python-job-worker.js', 'render-worker.js'])
     // The types are the entry's and what it names, all shipped: none reaches into the library's source.
     const types = files.filter((f) => f.endsWith('.d.ts'))
     expect(types).toContain('index.d.ts')

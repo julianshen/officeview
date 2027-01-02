@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto'
 import { accessSync, chmodSync, constants, createReadStream, existsSync, readFileSync } from 'node:fs'
-import { PYTHON_RUNNER } from '../paths'
+import { join } from 'node:path'
 import { firecrackerBackend, jailedFirecrackerBackend } from './firecracker'
 import { decideHost, type HostFacts, type Probe, RunGate, type RunnerOptions, SANDBOX_LIMITS, type SandboxBackend, type SandboxLimits, type StartedSandbox } from './runner'
 
@@ -33,7 +33,7 @@ export function greetingFrame(greeting: RunnerGreeting): Uint8Array {
 }
 
 /** The Python side as a plain child process with an empty environment. No isolation: development only. */
-export function sharedKernelBackend(python = 'python3', script = PYTHON_RUNNER): SandboxBackend {
+export function sharedKernelBackend(python = 'python3', script = join(import.meta.dir, '..', '..', 'python', 'ovpy', 'runner.py')): SandboxBackend {
   return {
     async probe() {
       const out = Bun.spawnSync([python, '-I', '-c', 'import platform; print(platform.python_version())'], { env: {} })
