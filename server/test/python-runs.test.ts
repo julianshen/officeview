@@ -51,6 +51,35 @@ describe('the Python runs of the stream server', () => {
     expect(r.started).toBe(5)
   })
 
+  test('the line of waiting runs has a length and a weight: a workbook that finds it full is not run now', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const r = runs(async () => { await gate; return ready(1) }, { maxRuns: 1, maxWaiting: 2 })
+    const a = r.run('a', 'visible-only', BYTES), b = r.run('b', 'visible-only', BYTES), c = r.run('c', 'visible-only', BYTES)
+    // One runs, two wait, the fourth is turned away at once and holds nothing.
+    expect(await r.run('d', 'visible-only', BYTES)).toEqual({ state: 'nothing', why: 'busy' })
+    expect(r.turnedAway).toBe(1)
+    expect(r.known('d', 'visible-only')).toBeUndefined()
+    // A viewer of a workbook already in the line joins its run instead.
+    const again = r.run('b', 'visible-only', BYTES)
+    release()
+    expect((await Promise.all([a, b, c, again])).map(o => o.state)).toEqual(['ready', 'ready', 'ready', 'ready'])
+    expect(r.started).toBe(3)
+    // With the line empty the workbook that was turned away is run.
+    expect(await r.run('d', 'visible-only', BYTES)).toMatchObject({ state: 'ready' })
+
+    // By weight: two megabytes may wait, so the second large workbook behind a running one is turned away.
+    let free!: () => void
+    const hold = new Promise<void>(resolve => { free = resolve })
+    const heavy = runs(async () => { await hold; return ready(1) }, { maxRuns: 1, maxWaitingBytes: 2_000_000 })
+    const big = new Uint8Array(1_500_000)
+    const first = heavy.run('a', 'visible-only', big), second = heavy.run('b', 'visible-only', big)
+    expect(await heavy.run('c', 'visible-only', big)).toEqual({ state: 'nothing', why: 'busy' })
+    free()
+    await Promise.all([first, second])
+    expect(await heavy.run('c', 'visible-only', big)).toMatchObject({ state: 'ready' })
+  })
+
   test('a workbook with nothing to run is remembered; a run that failed is tried again', async () => {
     let calls = 0
     const none = runs(async () => { calls++; return { refused: 'no-python' } })

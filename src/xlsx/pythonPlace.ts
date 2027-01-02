@@ -54,6 +54,36 @@ function rowOf(sheet: XlsxSheet, index: number, create: boolean): XlsxRow | unde
   return row
 }
 
+/**
+ * The rows `first` to `first + count - 1`, made where the sheet has none. One pass over the sheet's rows, however
+ * many are made: a tall spill must not cost a search of the sheet per row. New rows go in order into a sheet whose
+ * rows are in order, and at the end of one whose rows are not.
+ */
+function rowsFor(sheet: XlsxSheet, first: number, count: number): { rows: XlsxRow[]; added: boolean } {
+  const all = sheet.rows, last = first + count - 1
+  const have = new Map<number, XlsxRow>()
+  let ordered = true
+  for (let i = 0; i < all.length; i++) {
+    const line = all[i]
+    if (i > 0 && all[i - 1].index >= line.index) ordered = false
+    if (line.index >= first && line.index <= last && !have.has(line.index)) have.set(line.index, line)
+  }
+  const rows: XlsxRow[] = [], made: XlsxRow[] = []
+  for (let index = first; index <= last; index++) {
+    let line = have.get(index)
+    if (!line) { line = { index, cells: [] }; made.push(line) }
+    rows.push(line)
+  }
+  if (made.length === 0) return { rows, added: false }
+  if (!ordered) { for (const line of made) all.push(line); return { rows, added: true } }
+  const merged: XlsxRow[] = []
+  let a = 0, b = 0
+  while (a < all.length || b < made.length) merged.push(b >= made.length || (a < all.length && all[a].index < made[b].index) ? all[a++] : made[b++])
+  all.length = 0
+  for (const line of merged) all.push(line)
+  return { rows, added: true }
+}
+
 function cellOf(row: XlsxRow | undefined, col: number): XlsxCell | undefined {
   return row?.cells.find(cell => cell.col === col)
 }
@@ -114,14 +144,18 @@ export function placePythonResult(doc: XlsxDocument, sheetIndex: number, ref: st
     if (!fits || inTheWay()) blocked = true
     else {
       clearSpill(sheet, anchor, before, after)
+      const lines = rowsFor(sheet, row, grid.rows)
+      if (lines.added) reshaped = true
       for (let r = 0; r < grid.rows; r++) {
-        const line = rowOf(sheet, row + r, true)!
+        const line = lines.rows[r]
+        // A row made for this spill is filled left to right: nothing to look for in it.
+        const made = line.cells.length === 0
         for (let c = 0; c < grid.cols; c++) {
-          let cell = r === 0 && c === 0 ? anchor : cellOf(line, col + c)
+          let cell = r === 0 && c === 0 ? anchor : made ? undefined : cellOf(line, col + c)
           if (!cell) {
             cell = { ref: `${columnToLetters(col + c)}${row + r + 1}`, row: row + r, col: col + c, value: null, styleIndex: 0 }
-            const where = line.cells.findIndex(other => other.col > col + c)
-            if (where < 0) line.cells.push(cell); else line.cells.splice(where, 0, cell)
+            if (made) line.cells.push(cell)
+            else { const where = line.cells.findIndex(other => other.col > col + c); if (where < 0) line.cells.push(cell); else line.cells.splice(where, 0, cell) }
             reshaped = true
           }
           write(cell, grid.values[r][c])

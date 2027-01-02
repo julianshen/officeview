@@ -30,6 +30,10 @@ export interface PythonRunsOptions {
   region?: string
   /** Runs prepared at once; the rest wait their turn. The runner service has its own limit on sandboxes. */
   maxRuns?: number
+  /** Runs that may wait for a turn, and the workbook bytes they may hold between them. Past either, a workbook is
+   * not run now: it shows its saved results, and a later open asks again. */
+  maxWaiting?: number
+  maxWaitingBytes?: number
   /** Memory for kept results. The least recently used are dropped first. */
   cacheBytes?: number
   /** A run may take this long, workbook read included, before it is given up. */
@@ -69,7 +73,12 @@ export class PythonRuns {
   private readonly kept = new Map<string, PythonOutcome>()
   private readonly running = new Map<string, Promise<PythonOutcome>>()
   private readonly waiting: Array<() => void> = []
+  private waitingBytes = 0
   private active = 0
+  private readonly maxWaiting: number
+  private readonly maxWaitingBytes: number
+  /** Workbooks not run because too many were already waiting. */
+  turnedAway = 0
   private keptBytes = 0
   private readonly job: PythonJob
   private readonly maxRuns: number
@@ -81,6 +90,8 @@ export class PythonRuns {
     this.mode = options.mode
     this.maxRuns = Math.max(1, options.maxRuns ?? 2)
     this.cacheBytes = options.cacheBytes ?? 256 * 1024 * 1024
+    this.maxWaiting = Math.max(0, options.maxWaiting ?? 16)
+    this.maxWaitingBytes = options.maxWaitingBytes ?? 256 * 1024 * 1024
     this.job = options.job ?? threadJob(options.deadlineMs ?? 120_000)
   }
 
@@ -100,14 +111,23 @@ export class PythonRuns {
     if (known) return Promise.resolve(known)
     let running = this.running.get(key)
     if (!running) {
-      running = this.turn(() => this.once(bytes, contentPolicy)).then((outcome) => { this.running.delete(key); this.keep(key, outcome); return outcome })
+      // A waiting run holds its workbook's bytes, so the line has a length and a weight. A workbook that finds it
+      // full is not run now, and nothing is remembered: the next open asks again.
+      if (this.active >= this.maxRuns && (this.waiting.length >= this.maxWaiting || this.waitingBytes + bytes.length > this.maxWaitingBytes)) {
+        this.turnedAway++
+        return Promise.resolve({ state: 'nothing', why: 'busy' })
+      }
+      running = this.turn(bytes.length, () => this.once(bytes, contentPolicy)).then((outcome) => { this.running.delete(key); this.keep(key, outcome); return outcome })
       this.running.set(key, running)
     }
     return running
   }
 
-  private async turn<T>(work: () => Promise<T>): Promise<T> {
-    if (this.active >= this.maxRuns) await new Promise<void>(resolve => this.waiting.push(resolve))
+  private async turn<T>(weight: number, work: () => Promise<T>): Promise<T> {
+    if (this.active >= this.maxRuns) {
+      this.waitingBytes += weight
+      try { await new Promise<void>(resolve => this.waiting.push(resolve)) } finally { this.waitingBytes -= weight }
+    }
     this.active++
     try { return await work() } finally { this.active--; this.waiting.shift()?.() }
   }
@@ -125,7 +145,7 @@ export class PythonRuns {
 
   private keep(key: string, outcome: PythonOutcome): void {
     // A run that never reached a sandbox, or was cut short with nothing to show, is tried again by the next open.
-    if (outcome.state === 'nothing' && (outcome.why === 'failed' || outcome.report?.ended !== undefined)) return
+    if (outcome.state === 'nothing' && (outcome.why === 'failed' || outcome.why === 'busy' || outcome.report?.ended !== undefined)) return
     const bytes = outcome.state === 'ready' ? outcome.bytes : 64
     if (bytes > this.cacheBytes) return
     this.kept.set(key, outcome)

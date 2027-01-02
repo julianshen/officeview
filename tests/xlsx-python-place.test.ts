@@ -79,6 +79,30 @@ describe('placePythonResult', () => {
     expect(values(doc)).toEqual({ A1: 7, A2: 8, A3: 9 })
   })
 
+  it('a tall spill is placed in time that grows with its size, between rows that are there and after them', async () => {
+    // Rows 1, 3 and 50,000 exist; the spill makes every row between and beyond them.
+    const doc = await open(`<row r="1">${PY}</row><row r="3"><c r="C3"><v>1</v></c></row><row r="50000"><c r="C50000"><v>2</v></c></row>`)
+    const size = 120_000, values = Array.from({ length: size }, (_, i) => [i])
+    const started = performance.now()
+    const out = placePythonResult(doc, 0, 'A1', { type: 'grid', rows: size, cols: 1, values })
+    const took = performance.now() - started
+    expect(out.blocked).toBeUndefined()
+    const rows = doc.sheets[0].rows
+    expect(rows.length).toBe(size)
+    expect(rows.every((line, i) => line.index === i)).toBe(true)
+    expect(rows[49_999].cells.map(cell => [cell.ref, cell.value])).toEqual([['A50000', 49_999], ['C50000', 2]])
+    expect(rows[size - 1].cells[0]).toMatchObject({ ref: `A${size}`, value: size - 1 })
+    // Row by row searching took several seconds at this size; one pass takes a fraction of one.
+    expect(took).toBeLessThan(2500)
+  })
+
+  it('a sheet whose rows are out of order still gets each spill row once', async () => {
+    const doc = await open(`<row r="3"><c r="C3"><v>1</v></c></row><row r="1">${PY}</row>`)
+    placePythonResult(doc, 0, 'A1', { type: 'grid', rows: 4, cols: 1, values: [[1], [2], [3], [4]] })
+    expect(values(doc)).toEqual({ A1: 1, A2: 2, A3: 3, C3: 1, A4: 4 })
+    expect(doc.sheets[0].rows.map(line => line.index).sort()).toEqual([0, 1, 2, 3])
+  })
+
   it('an error and an error inside a grid are errors in the cells, not text', async () => {
     const doc = await open(`<row r="1">${PY}<c r="D1"><f>ISERROR(A1)</f><v>0</v></c></row>`)
     placePythonResult(doc, 0, 'A1', { type: 'error', error: '#CALC!' })
