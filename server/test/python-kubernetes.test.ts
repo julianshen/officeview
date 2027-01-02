@@ -173,6 +173,8 @@ describe('the backend, against a stand-in for the API server', () => {
   const backendOf = (s: StandIn, api = kubeApi({ server: s.url, token: () => 'test-token' }), more = {}) => kubernetesBackend({ api, settings: SETTINGS, handler: 'kata-qemu', version: 'v1.35.0', pollMs: 5, ...more })
   const INIT = { code: 'import excel', date1904: false }
   const cell = (id: number, code: string) => ({ id, returns: 'value' as const, code, args: {} })
+  /** The message a start failed with; '' when it did not fail. */
+  const failure = (start: Promise<unknown>) => start.then(() => '', error => String(error instanceof Error ? error.message : error) || 'failed')
   const gone = async (s: StandIn) => { for (let i = 0; i < 100 && s.pods.size; i++) await Bun.sleep(10); return s.pods.size === 0 }
 
   test('the facts of a good cluster are gathered, and it is accepted', async () => {
@@ -286,7 +288,7 @@ describe('the backend, against a stand-in for the API server', () => {
     s.cluster.pendingLooks = 1e9
     let clock = 0
     const backend = backendOf(s, undefined, { startMs: 1000, now: () => (clock += 400), sleep: async () => {} })
-    await expect(backend.start(SANDBOX_LIMITS)).rejects.toThrow('not running in time')
+    expect(await failure(backend.start(SANDBOX_LIMITS))).toContain('not running in time')
     expect(s.made.size).toBe(1)
     expect(s.pods.size).toBe(0)
   })
@@ -294,13 +296,13 @@ describe('the backend, against a stand-in for the API server', () => {
   test('an API server that speaks another attach protocol is not spoken to', async () => {
     const { s } = cluster()
     s.cluster.protocol = 'v4.channel.k8s.io'
-    await expect(backendOf(s).start(SANDBOX_LIMITS)).rejects.toThrow()
+    expect(await failure(backendOf(s).start(SANDBOX_LIMITS))).not.toBe('')
     expect(s.pods.size).toBe(0)
   })
 
   test('a cluster that makes no pod fails the start', async () => {
     const api = kubeApi({ server: cluster().s.url, token: () => 'wrong' })
-    await expect(kubernetesBackend({ api, settings: SETTINGS, handler: 'kata', version: null }).start(SANDBOX_LIMITS)).rejects.toThrow('made no pod (401)')
+    expect(await failure(kubernetesBackend({ api, settings: SETTINGS, handler: 'kata', version: null }).start(SANDBOX_LIMITS))).toContain('made no pod (401)')
   })
 
   test('a runner that starts again clears its own leftovers, and nobody else\'s', async () => {
