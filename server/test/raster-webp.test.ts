@@ -9,9 +9,11 @@ import { decodeRasterBody, encodeRasterBody, RASTER_WEBP_FEATURE, rasterMime, Ra
 import { SHEET_TILES_FEATURE, TILE_PX } from '../../src/stream/sheet-wire'
 import { AuditTable } from '../src/audit'
 import { AuditStore } from '../src/audit-store'
-import { markRaster, markRasterWebp, transcodeWebp } from '../src/mark/mark-raster'
+import { DEFAULT_CAPS } from '../src/admission'
+import { markRaster, markRasterWebp, transcodeWebp, webpEncodeEstimate } from '../src/mark/mark-raster'
 import { decodePng, encodePng } from '../src/mark/png'
-import { encodeWebpLossless } from '../src/mark/webp'
+import { encodeWebpLossless, WEBP_HEAP_KEEP, WEBP_HEAP_PER_RGBA, webpEncoderState } from '../src/mark/webp'
+import { Pool } from '../src/pool'
 import { Client, disposePool, start } from './harness'
 import { grid500x100 } from './sheet-fixtures'
 
@@ -105,6 +107,24 @@ test('a marked page whose WebP would be larger is returned as the marked PNG', a
   expect(Buffer.from(decodePng(out.png).rgba).equals(Buffer.from(decodePng(asPng.png).rgba))).toBe(true)
 })
 
+test('the encoder keeps a small heap and drops a large one; its need stays under the admission estimate', async () => {
+  const white = (w: number, h: number) => new Uint8Array(w * h * 4).fill(255)
+  await encodeWebpLossless(1024, 1024, sample(1024, 1024))
+  const small = webpEncoderState()
+  expect(small.heapBytes).toBeGreaterThan(0)
+  expect(small.heapBytes).toBeLessThanOrEqual(WEBP_HEAP_KEEP)
+  // The heap one encode needs (16 MiB is the encoder's own start size) is within what the estimate charges for it.
+  expect(small.heapBytes - 16 * 1024 * 1024).toBeLessThanOrEqual(1024 * 1024 * 4 * WEBP_HEAP_PER_RGBA)
+  await encodeWebpLossless(8, 8, white(8, 8))
+  expect(webpEncoderState().starts).toBe(small.starts)
+  // A page-sized encode grows the heap past the keep size: the instance is dropped with it, and the next encode starts one.
+  await encodeWebpLossless(1632, 2112, sample(1632, 2112))
+  expect(webpEncoderState()).toEqual({ heapBytes: 0, starts: small.starts })
+  await encodeWebpLossless(8, 8, white(8, 8))
+  expect(webpEncoderState().starts).toBe(small.starts + 1)
+  expect(webpEncodeEstimate(1632, 2112, 0)).toBe(1632 * 2112 * 4 * (2 + WEBP_HEAP_PER_RGBA))
+})
+
 describe('a session that asks for WebP', () => {
   const unitOf = async (url: string, features?: string[]) => {
     const c = new Client(url)
@@ -130,6 +150,20 @@ describe('a session that asks for WebP', () => {
     expect(h.stream.stats().cache.bytes).toBe(held + w.png.length)
     for (const x of [png, webp, again]) x.c.close()
     await h.stop()
+  }, 60_000)
+
+  test('an image whose WebP encode would not be admitted is sent as PNG, marked or not, and never refused', async () => {
+    // The test page is 0.69 megapixels: its PNG encode is charged about 11 MiB and its WebP encode about 24 MiB.
+    const caps = { ...DEFAULT_CAPS, sessionTransientBytes: 16 * 1024 * 1024 }
+    for (const forensicMark of [false, true]) {
+      const small = new Pool({ workers: 1, caps }), h = await start({ policy: { forensicMark }, pool: small })
+      const webp = await unitOf(h.url, WEBP)
+      const w = decodeRasterBody(webp.unit.body, { webp: true })
+      expect(webpEncodeEstimate(w.w, w.h, 0)).toBeGreaterThan(small.jobByteLimit)
+      expect(rasterMime(w.png)).toBe('image/png')
+      webp.c.close()
+      await h.stop(); await small.dispose()
+    }
   }, 60_000)
 
   test('with the forensic mark: a marked WebP, and the same delivery record as a PNG session', async () => {

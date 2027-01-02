@@ -156,7 +156,10 @@ One line per image, one of:
 Reasons: no mark signal; geometry not supported (rotated, skewed,
 photographed); page never delivered marked; no audit record of the page being
 viewed; re-rendered page differs from what was served (renderer or font
-drift). A margin that cannot be computed (a single scored candidate) prints as
+drift); served by another version of the server, which drew it differently
+(each delivery row records the renderer version of the build that wrote it,
+and a row that differs from the re-render under another version, or under
+none, is reported this way: trace it with that version). A margin that cannot be computed (a single scored candidate) prints as
 `n/a`. `--json` prints `{ "image", "answer" }` per line, where `answer` is the
 tool's structured answer.
 
@@ -882,9 +885,13 @@ layers are PNG in every session. A session is sent the PNG of the same pixels wh
 either form. The viewer asks for the feature only
 after it has decoded a one-pixel lossless WebP.
 
-**Memory.** The encoder's working memory in a worker's WebAssembly heap is about five times the image's RGBA
-(measured: 69 MiB for a 1632 × 2112 page, 152 MiB for 2448 × 3168) and that heap does not shrink, so each worker keeps
-the high-water mark of the largest image it has encoded. The admission estimate (`encodeEstimate`) does not count it.
+**Memory.** One encode needs a WebAssembly heap of about 6.7 times the image's RGBA (measured: 23 MiB for
+816 × 1056, 88 MiB for 1632 × 2112, 198 MiB for 2448 × 3168). The admission estimate for a WebP job counts it
+(`webpEncodeEstimate`: nine times the RGBA in all), and a worker drops an encoder whose heap has grown past 32 MiB as
+soon as its encode ends, so the memory is held only while the job that is charged for it runs. An image whose estimate
+is over the per-job limit (the 96 MiB per-session admission: about 2.7 megapixels) is sent as PNG, exactly as for a
+session that did not ask, and is never refused. So sheet tiles, pages at scale 1 and 16:9 slides at scale 2 go out as
+WebP; a Letter or A4 page at scale 2 (3.4 to 3.6 megapixels) goes out as PNG.
 
 - **Same pixels.** The WebP decodes to the RGBA the PNG would hold, byte for byte, transparent pixels included
   (`test/raster-webp.test.ts`). The visible mark and the Layer-1 mark are applied before the encode, exactly as for

@@ -35,19 +35,32 @@ export interface OpenRemoteOptions {
 /** A 1×1 white lossless WebP (38 bytes): what `decodesLosslessWebp` asks the backend to decode. */
 const WEBP_PROBE = [82, 73, 70, 70, 30, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 17, 0, 0, 0, 47, 0, 0, 0, 0, 7, 208, 255, 254, 247, 191, 255, 129, 136, 232, 127, 0, 0]
 const webpProbes = new WeakMap<CanvasBackend, Promise<boolean>>()
-/** Whether `backend` decodes lossless WebP, asked once per backend: a viewer that cannot must not ask the server for
- * it, since every page would then fail where PNG worked. */
-export function decodesLosslessWebp(backend: CanvasBackend): Promise<boolean> {
-  let p = webpProbes.get(backend)
-  if (!p) {
-    p = (async () => { try { await backend.decodeImage(new Uint8Array(WEBP_PROBE), 'image/webp'); return true } catch { return false } })()
-    webpProbes.set(backend, p)
-  }
+/** How long the probe may take. A decode of 38 bytes that has not answered by then counts as "no". */
+export const WEBP_PROBE_MS = 2000
+/**
+ * Whether `backend` decodes lossless WebP: a viewer that cannot must not ask the server for it, since every page
+ * would then fail where PNG worked. A "yes" is kept for the backend. A "no" is not kept (a rejection or a timeout can
+ * be transient, and the probe is cheap), so the next open asks again. A decode that never settles cannot hold an open
+ * up: the probe answers "no" after `timeoutMs`, and at once when `signal` aborts (the open then fails as aborted).
+ */
+export function decodesLosslessWebp(backend: CanvasBackend, o: { signal?: AbortSignal | undefined; timeoutMs?: number } = {}): Promise<boolean> {
+  const kept = webpProbes.get(backend)
+  if (kept) return kept
+  if (o.signal?.aborted) return Promise.resolve(false)
+  const p = new Promise<boolean>((resolve) => {
+    const done = (yes: boolean) => { clearTimeout(timer); o.signal?.removeEventListener('abort', no); resolve(yes) }
+    const no = () => done(false)
+    const timer = setTimeout(no, o.timeoutMs ?? WEBP_PROBE_MS)
+    o.signal?.addEventListener('abort', no, { once: true })
+    void (async () => backend.decodeImage(new Uint8Array(WEBP_PROBE), 'image/webp'))().then(() => done(true), no)
+  })
+  webpProbes.set(backend, p)
+  void p.then((yes) => { if (!yes && webpProbes.get(backend) === p) webpProbes.delete(backend) })
   return p
 }
 
 export async function openRemoteDocument(source: StreamSource, o: OpenRemoteOptions = {}): Promise<RemoteOfficeDoc> {
-  const webp = o.streamImages !== 'png' && await decodesLosslessWebp(o.backend ?? canvasBackend())
+  const webp = o.streamImages !== 'png' && await decodesLosslessWebp(o.backend ?? canvasBackend(), { signal: o.signal })
   const features = [...(o.streamSheets === 'units' ? [] : [o.streamSheets === 'tiles' ? SHEET_TILES_FEATURE : SHEET_VIEW_FEATURE]), ...(webp ? [RASTER_WEBP_FEATURE] : [])]
   const session = await StreamSession.open(source, {
     ...(o.client ? { client: o.client } : {}),

@@ -10,7 +10,7 @@ import { encodeSheetLayout, encodeTileBody, TILE_PX, type StreamSheetLayout } fr
 import { StreamSession, type SessionOptions } from '../../src/stream/remote/session'
 import { SHEET_REPLY_MS, TILE_RETRY_FALLBACK_MS, TILE_RETRY_MAX_MS, type DecodedTile } from '../../src/stream/remote/sheet-channel'
 import { StreamSessionError } from '../../src/stream/remote/errors'
-import { openRemoteDocument } from '../../src/stream/remote/open'
+import { decodesLosslessWebp, openRemoteDocument } from '../../src/stream/remote/open'
 
 const b64url = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const tokenFor = (jti: string) => `h.${b64url({ jti })}.s`
@@ -464,6 +464,27 @@ describe('4b default HELLO (P1, F1)', () => {
   it('a backend that cannot decode lossless WebP does not ask for it', async () => {
     expect((await helloOf({}, false)).features).toEqual(['sheet-view@1'])
     expect(Object.keys(await helloOf({ streamSheets: 'units' }, false)).sort()).toEqual(['client', 'recVersions', 'reqId', 'type'])
+  })
+
+  it('the WebP probe: a decode that never settles answers no after its timeout, and on abort; a no is asked again, a yes is kept', async () => {
+    let calls = 0, mode: 'hang' | 'fail' | 'ok' = 'hang'
+    const backend = { decodeImage: () => { calls++; return mode === 'hang' ? new Promise(() => {}) : mode === 'fail' ? Promise.reject(new Error('x')) : Promise.resolve({}) } } as never
+    expect(await decodesLosslessWebp(backend, { timeoutMs: 20 })).toBe(false)
+    const ac = new AbortController(), pending = decodesLosslessWebp(backend, { signal: ac.signal, timeoutMs: 60_000 })
+    ac.abort()
+    expect(await pending).toBe(false)
+    expect(await decodesLosslessWebp(backend, { signal: ac.signal })).toBe(false)
+    mode = 'fail'
+    expect(await decodesLosslessWebp(backend)).toBe(false)
+    await settle()
+    mode = 'ok'
+    expect(await decodesLosslessWebp(backend)).toBe(true)
+    const before = calls
+    mode = 'fail'
+    expect(await decodesLosslessWebp(backend)).toBe(true)
+    expect(calls).toBe(before)
+    // A backend that throws synchronously is a no, not an exception.
+    expect(await decodesLosslessWebp({ decodeImage: () => { throw new Error('sync') } } as never)).toBe(false)
   })
 
   it('explicit tiles sends sheet-tiles@1 in place of sheet-view@1', async () => {

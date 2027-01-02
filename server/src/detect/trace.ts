@@ -5,7 +5,7 @@
  * τ for the total candidate count. Fails closed: a re-rendered reference that
  * differs from what was served is never decoded. */
 import { createHash } from 'node:crypto'
-import { sheetViewSpecOf, type AuditStore, type DeliveryRecord, type StoredRow, type TileDeliveryRecord } from '../audit-store'
+import { RENDERER_VERSION, sheetViewSpecOf, type AuditStore, type DeliveryRecord, type StoredRow, type TileDeliveryRecord } from '../audit-store'
 import { docRefOf, type Keys } from '../keys'
 import { basis, deriveBasisKey } from '../mark/basis'
 import { extendedCodeword } from '../mark/bch'
@@ -30,7 +30,7 @@ export type TraceAnswer =
   | { kind: 'traced'; sid: string; viewerId?: string; ip: string; startedAt: number; keyGeneration: number; unitIndex: number; scale: number; z: number; margin: number; target?: 'notes' | 'tiles'; tiles?: TileWindowRef }
   | { kind: 'collusion'; candidates: Array<{ sid: string; viewerId?: string; z: number }> }
   | { kind: 'no-match'; zBest: number }
-  | { kind: 'no-signal'; reason: 'flat' | 'geometry' | 'never-marked' | 'no-candidates' | 'reference-mismatch' }
+  | { kind: 'no-signal'; reason: 'flat' | 'geometry' | 'never-marked' | 'no-candidates' | 'reference-mismatch' | 'older-renderer' }
   | { kind: 'refused'; reason: 'too-many-candidates'; count: number }
 
 /** Diagnostic view of one decision (calibration only; never logged): the score list
@@ -60,6 +60,11 @@ function msgBits(hex: string): Uint8Array {
 }
 const markKey = (m: MarkSpec) => (m.kind === 'viewer' ? ['viewer', m.text] : [m.kind])
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
+
+/** Why a delivery whose `refSha256` is not the rebuilt reference's cannot be decoded: a row written by a build with
+ * another `RENDERER_VERSION` (or by one from before rows carried it) differs because that build drew other pixels, so
+ * it must be traced with that build; a row of this renderer differs through tampering or font drift. */
+const mismatchReason = (d: { renderer?: number }): 'reference-mismatch' | 'older-renderer' => (d.renderer === RENDERER_VERSION ? 'reference-mismatch' : 'older-renderer')
 
 export async function trace(input: TraceInput): Promise<TraceAnswer> {
   const { capture, doc, unitIndex, keys, store } = input
@@ -114,7 +119,7 @@ export async function trace(input: TraceInput): Promise<TraceAnswer> {
     if (unit.kind !== 'raster') throw new Error('final-raster render returned commands')
     // Every delivery under this key, of every generation, must have been marked from these same bytes.
     const hash = sha256(unit.png)
-    for (const group of gens.values()) if (group.some((x) => x.delivery.refSha256 !== hash)) return { kind: 'no-signal', reason: 'reference-mismatch' }
+    for (const group of gens.values()) for (const x of group) if (x.delivery.refSha256 !== hash) return { kind: 'no-signal', reason: mismatchReason(x.delivery) }
     const d = decodePng(unit.png)
     const reference: Bitmap = { width: d.w, height: d.h, data: d.rgba }
     for (const [gen, group] of gens) {
@@ -271,7 +276,7 @@ export async function traceTiles(input: TileTraceInput): Promise<TraceAnswer> {
       const t = await host.renderTile(docKey, { sheetIndex, viewGen: head.viewGen, zoomStep, dpr, palette, col: c, row: r, mark: head.row.visibleMark, clock: head.clock, sizes: head.sizes, ...(isIdentityView(head.view) ? {} : { view: head.view }) })
       pngs.push(t.png); hashes.set(`${c},${r}`, sha256(t.png))
     }
-    for (const group of gens.values()) for (const cand of group) for (const d of cand.tiles) if (d.refSha256 !== hashes.get(`${d.col},${d.row}`)) return { kind: 'no-signal', reason: 'reference-mismatch' }
+    for (const group of gens.values()) for (const cand of group) for (const d of cand.tiles) if (d.refSha256 !== hashes.get(`${d.col},${d.row}`)) return { kind: 'no-signal', reason: mismatchReason(d) }
     const data = new Uint8ClampedArray(W * H * 4)
     pngs.forEach((png, i) => {
       const t = decodePng(png), ox = (i % cols) * TILE_PX, oy = Math.floor(i / cols) * TILE_PX

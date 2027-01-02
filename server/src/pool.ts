@@ -1125,6 +1125,9 @@ export class Pool {
     for (const k of this.prepRefusals.keys()) if (k.startsWith(`${docRef}|`)) this.prepRefusals.delete(k)
   }
 
+  /** The largest estimate one job may carry: a larger one is refused as too large, never queued (`AdmissionModel.request`). */
+  get jobByteLimit(): number { return Math.min(this.admission.caps.sessionTransientBytes, this.admission.caps.renderReservationBytes) }
+
   stats() {
     return {
       workers: this.slots.map((s) => ({ index: s.index, generation: s.generation, pages: s.pages, parses: s.parses, probes: s.probes, docs: s.docs.size, busy: s.busy, closed: s.closed })),

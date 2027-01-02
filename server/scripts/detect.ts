@@ -35,6 +35,7 @@ const NO_SIGNAL: Record<Extract<TraceAnswer, { kind: 'no-signal' }>['reason'], s
   'never-marked': 'this page was never delivered marked',
   'no-candidates': 'no audit record of this page being viewed',
   'reference-mismatch': 're-rendered page differs from what was served (renderer or font drift)',
+  'older-renderer': 'this was served by another version of the server, which drew it differently; trace it with that version',
 }
 /** Tile answers name tiles, not a page. */
 const TILE_NO_SIGNAL: Partial<typeof NO_SIGNAL> = {
