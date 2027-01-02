@@ -6,7 +6,9 @@ import { OfficePackage } from '../../src/core/zip'
 import { parseXlsx } from '../../src/xlsx/parse'
 import { pythonRunPlan, type PythonPlan } from '../../src/xlsx/pythonPlan'
 import { connectRunner, decodeGreeting } from '../src/python/client'
-import { runPythonPlan } from '../src/python/execute'
+import { runPythonPlan, runWorkbookPython } from '../src/python/execute'
+import { PYTHON_NAMESPACE, PYTHON_RELATIONSHIP } from '../../src/xlsx/python'
+import JSZip from 'jszip'
 import { encodeFrame } from '../src/python/protocol'
 import { serve, sharedKernelBackend } from '../src/python/pyrunner'
 import type { Probe } from '../src/python/runner'
@@ -115,5 +117,61 @@ describe('running a workbook', () => {
     const report = await runPythonPlan(doc, { ...planOf(doc), run: false }, async () => { asked++; return { refused: 'busy' } })
     expect(asked).toBe(0)
     expect(report.ended).toBeUndefined()
+  })
+})
+
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PKG_REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
+/** A one-sheet workbook from its `<row>` markup and its scripts, read with its formulas evaluated. */
+async function workbook(rows: string, scripts: string[]) {
+  const zip = new JSZip()
+  zip.file('[Content_Types].xml', `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/python.xml" ContentType="application/vnd.ms-excel.python+xml"/></Types>`)
+  zip.file('_rels/.rels', `<?xml version="1.0"?><Relationships xmlns="${PKG_REL}"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
+  zip.file('xl/workbook.xml', `<?xml version="1.0"?><workbook xmlns="${MAIN}" xmlns:r="${REL}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+  zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0"?><Relationships xmlns="${PKG_REL}"><Relationship Id="rId1" Type="${REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="${PYTHON_RELATIONSHIP}" Target="python.xml"/></Relationships>`)
+  zip.file('xl/worksheets/sheet1.xml', `<?xml version="1.0"?><worksheet xmlns="${MAIN}"><sheetData>${rows}</sheetData></worksheet>`)
+  zip.file('xl/python.xml', `<?xml version="1.0"?><python xmlns="${PYTHON_NAMESPACE}"><pythonScripts>${scripts.map(code => `<pythonScript><code>${code.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</code></pythonScript>`).join('')}</pythonScripts></python>`)
+  return parseXlsx(await OfficePackage.load(await zip.generateAsync({ type: 'uint8array' })))
+}
+const shown = (doc: Awaited<ReturnType<typeof workbook>>) => Object.fromEntries(doc.sheets[0].rows.flatMap(row => row.cells.filter(cell => cell.value !== null).map(cell => [cell.ref, cell.valueIsError ? `error ${cell.value}` : cell.value])))
+
+describe('a workbook with its results placed', () => {
+  withLibraries('each cell reads the sheet as the cells before it left it, formulas recalculated', async () => {
+    const path = service()
+    // A1 is Python; B1 is a formula over it; C1 is Python that reads the formula; A3 spills; D1 adds the spill up.
+    const doc = await workbook(
+      `<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>5</v></c><c r="B1"><f>A1*2</f><v>10</v></c><c r="C1"><f>_xlfn._xlws.PY(1,0,B1)</f><v>11</v></c><c r="D1"><f>SUM(A3:B4)</f><v>0</v></c></row><row r="3"><c r="A3"><f>_xlfn._xlws.PY(2,0,A1:C1)</f><v>0</v></c></row>`,
+      ['3 + 4', 'xl(%P2%) + 1', 'v = xl(%P2%).values.tolist()[0]\n[[v[0], v[1]], [v[2], 100]]'])
+    const report = await runWorkbookPython(doc, 'always', () => connectRunner(path))
+    if ('refused' in report) throw new Error(report.refused)
+    expect(report.ended).toBeUndefined()
+    expect(report).toMatchObject({ replaced: 3, failed: 0, kept: 0 })
+    expect(shown(doc)).toEqual({ A1: 7, B1: 14, C1: 15, A3: 7, B3: 14, A4: 15, B4: 100, D1: 136 })
+  })
+
+  withLibraries('a failed script and a blocked spill are errors in their cells, and the run goes on', async () => {
+    const path = service()
+    const doc = await workbook(
+      `<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>5</v></c><c r="C1"><f>_xlfn._xlws.PY(1,0)</f><v>1</v></c><c r="E1"><f>_xlfn._xlws.PY(2,0)</f><v>1</v></c></row><row r="2"><c r="C2" t="str"><v>in the way</v></c></row>`,
+      ['1 / 0', '[[1], [2]]', '"still here"'])
+    const report = await runWorkbookPython(doc, 'always', () => connectRunner(path))
+    if ('refused' in report) throw new Error(report.refused)
+    expect(report).toMatchObject({ replaced: 3, failed: 2 })
+    expect(shown(doc)).toEqual({ A1: 'error #PYTHON!', C1: 'error #SPILL!', C2: 'in the way', E1: 'still here' })
+  })
+
+  test('with no runner the workbook is exactly as the file saved it', async () => {
+    const doc = await workbook(`<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>5</v></c><c r="B1"><f>A1*2</f><v>10</v></c></row>`, ['7'])
+    const report = await runWorkbookPython(doc, 'always', () => connectRunner(join(tmpdir(), 'ovpy-nothing-here.sock')))
+    expect(report).toMatchObject({ replaced: 0, ended: { why: 'unreachable' } })
+    expect(shown(doc)).toEqual({ A1: 5, B1: 10 })
+  })
+
+  test('in the missing mode a workbook whose results are all saved starts no sandbox', async () => {
+    const doc = await workbook(`<row r="1"><c r="A1"><f>_xlfn._xlws.PY(0,0)</f><v>5</v></c></row>`, ['7'])
+    let asked = 0
+    const report = await runWorkbookPython(doc, 'missing', async () => { asked++; return { refused: 'busy' } })
+    expect(asked).toBe(0)
+    expect(report).toMatchObject({ replaced: 0 })
+    expect(shown(doc)).toEqual({ A1: 5 })
   })
 })

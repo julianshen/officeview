@@ -15,9 +15,10 @@
  */
 import type { XlsxCell, XlsxDocument, XlsxSheet } from '../../../src/xlsx/types'
 import { parseRef } from '../../../src/xlsx/parse'
-import type { PythonPlan, PythonPlanInput } from '../../../src/xlsx/pythonPlan'
+import { placePythonResult } from '../../../src/xlsx/pythonPlace'
+import { pythonRunPlan, type PythonPlan, type PythonPlanInput, type PythonPlanRefusal, type PythonPlanStep, type PythonRunMode } from '../../../src/xlsx/pythonPlan'
 import type { RunnerConnection, RunnerRefusal } from './client'
-import { CELL_ERRORS, type CellError, type Grid, type Scalar, type StepArg, type StepResult } from './protocol'
+import { CELL_ERRORS, type CellError, type Scalar, type StepArg, type StepResult } from './protocol'
 import { PythonRun, RUN_LIMITS, type RunEnd, type RunLimits } from './run'
 import type { Probe } from './runner'
 
@@ -66,7 +67,15 @@ export async function runPythonPlan(
   doc: Pick<XlsxDocument, 'sheets'> & { date1904?: boolean },
   plan: PythonPlan,
   connect: () => Promise<RunnerConnection>,
-  options: { limits?: RunLimits; input?: InputLimits; clock?: { now(): number } } = {},
+  options: {
+    limits?: RunLimits; input?: InputLimits; clock?: { now(): number }
+    /**
+     * Puts a step's result in the workbook, and answers with the sheets (by index) that gained or lost cells. With
+     * it, later steps read the workbook as it then stands, recalculated formulas included. Without it, they read the
+     * saved cells with the fresh results laid over them.
+     */
+    place?: (step: PythonPlanStep, result: StepResult) => readonly number[]
+  } = {},
 ): Promise<PythonRunReport> {
   const clock = options.clock ?? Date, started = clock.now()
   const input = options.input ?? INPUT_LIMITS
@@ -133,9 +142,14 @@ export async function runPythonPlan(
       if (!('result' in outcome)) break
       steps[step.id] = { kind: 'result', result: outcome.result, ms: outcome.ms }
 
+      if (!step.replace) continue
+      if (options.place) {
+        for (const index of options.place(step, outcome.result)) { const changed = doc.sheets[index]; if (changed) indexes.delete(changed) }
+        continue
+      }
       // What later steps read from this cell, and from the cells a grid spills into.
       const sheet = sheets.get(step.sheet.toLowerCase())
-      if (!sheet || !step.replace) continue
+      if (!sheet) continue
       const [row, col] = parseRef(step.ref), cell = { row, col }
       const result = outcome.result
       if (result.type === 'scalar') place(sheet, cell.row, cell.col, result.value)
@@ -149,4 +163,43 @@ export async function runPythonPlan(
   return report({ probe: link.probe, ...(ended ? { ended } : {}) })
 }
 
-export type { Grid }
+/** How a workbook's Python went, for the notice and the audit entry. No script text and no cell value is in it. */
+export interface WorkbookPythonReport extends PythonRunReport {
+  /** Cells whose fresh result is now in the workbook. */
+  replaced: number
+  /** Of those, cells whose script failed, or whose grid had no room: they show an error. */
+  failed: number
+  /** Cells that ran and returned a picture or an object: they keep what the file saved until those are drawn from a fresh run. */
+  kept: number
+}
+
+/**
+ * Runs the Python cells of a workbook that was read with its formulas evaluated, and puts the results in it. The
+ * workbook is changed in place, one cell at a time, so a run that ends early leaves the earlier results and the
+ * saved values of the rest.
+ */
+export async function runWorkbookPython(
+  doc: XlsxDocument,
+  mode: PythonRunMode,
+  connect: () => Promise<RunnerConnection>,
+  options: { limits?: RunLimits; input?: InputLimits; clock?: { now(): number } } = {},
+): Promise<WorkbookPythonReport | { refused: PythonPlanRefusal }> {
+  const planned = pythonRunPlan(doc, mode)
+  if ('refused' in planned) return planned
+  const sheetIndex = new Map(doc.sheets.map((sheet, i) => [sheet.name.toLowerCase(), i]))
+  let replaced = 0, failed = 0, kept = 0
+  const report = await runPythonPlan({ sheets: doc.sheets, date1904: doc.semantics?.dateSystem === '1904' }, planned.plan, connect, {
+    ...options,
+    place(step, result) {
+      if (result.type === 'image' || result.type === 'object') { kept++; return [] }
+      const index = sheetIndex.get(step.sheet.toLowerCase())
+      if (index === undefined) return []
+      const out = placePythonResult(doc, index, step.ref, result.type === 'error' ? { type: 'error', error: result.error } : result.type === 'scalar' ? { type: 'scalar', value: result.value } : { type: 'grid', rows: result.rows, cols: result.cols, values: result.values })
+      if (!out.placed) return []
+      replaced++
+      if (out.blocked || result.type === 'error') failed++
+      return out.reshaped
+    },
+  })
+  return { ...report, replaced, failed, kept }
+}
