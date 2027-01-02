@@ -889,9 +889,13 @@ after it has decoded a one-pixel lossless WebP.
 816 × 1056, 88 MiB for 1632 × 2112, 198 MiB for 2448 × 3168). The admission estimate for a WebP job counts it
 (`webpEncodeEstimate`: nine times the RGBA in all), and a worker drops an encoder whose heap has grown past 32 MiB as
 soon as its encode ends, so the memory is held only while the job that is charged for it runs. An image whose estimate
-is over the per-job limit (the 96 MiB per-session admission: about 2.7 megapixels) is sent as PNG, exactly as for a
-session that did not ask, and is never refused. So sheet tiles, pages at scale 1 and 16:9 slides at scale 2 go out as
-WebP; a Letter or A4 page at scale 2 (3.4 to 3.6 megapixels) goes out as PNG.
+is over the per-job limit (the per-session admission, 128 MiB: about 3.7 megapixels) is sent as PNG, exactly as for a
+session that did not ask, and is never refused. So sheet tiles, slides, and Letter and A4 pages at scale 2 (3.4 to
+3.6 megapixels, charged about 120 MiB) go out as WebP; a Legal page at scale 2 (4.4 megapixels) goes out as PNG.
+
+The per-session admission was 96 MiB before 0.16.0. It was raised for these encodes, so one session can now hold a
+quarter of the 512 MiB render reservation where it could hold 3/16, and four page-size WebP encodes run at once
+where nine PNG encodes did; further ones queue.
 
 - **Same pixels.** The WebP decodes to the RGBA the PNG would hold, byte for byte, transparent pixels included
   (`test/raster-webp.test.ts`). The visible mark and the Layer-1 mark are applied before the encode, exactly as for

@@ -123,6 +123,9 @@ test('the encoder keeps a small heap and drops a large one; its need stays under
   await encodeWebpLossless(8, 8, white(8, 8))
   expect(webpEncoderState().starts).toBe(small.starts + 1)
   expect(webpEncodeEstimate(1632, 2112, 0)).toBe(1632 * 2112 * 4 * (2 + WEBP_HEAP_PER_RGBA))
+  // The default per-session limit admits the WebP encode of a Letter or A4 page at scale 2 (with a 2 MiB PNG), not Legal's.
+  for (const [w, h] of [[1632, 2112], [1588, 2246]] as const) expect(webpEncodeEstimate(w, h, 2 * 1024 * 1024)).toBeLessThanOrEqual(DEFAULT_CAPS.sessionTransientBytes)
+  expect(webpEncodeEstimate(1632, 2688, 0)).toBeGreaterThan(DEFAULT_CAPS.sessionTransientBytes)
 })
 
 describe('a session that asks for WebP', () => {

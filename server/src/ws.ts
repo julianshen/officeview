@@ -2249,8 +2249,8 @@ export function createStreamServer(o: StreamServerOptions) {
 
   /** Whether the WebP encode of `unit` can be admitted at all: the encoder needs about seven times the image's RGBA
    * (`webpEncodeEstimate`), and a job whose estimate is over the per-job limit is refused outright. Above it the
-   * image is sent as PNG (which the browser accepts in any session), never refused. At the default 96 MiB this is
-   * about 2.7 megapixels: sheet tiles and pages at scale 1 fit, a Letter or A4 page at scale 2 does not. */
+   * image is sent as PNG (which the browser accepts in any session), never refused. At the default 128 MiB this is
+   * about 3.7 megapixels: sheet tiles and Letter or A4 pages at scale 2 fit, a Legal page at scale 2 does not. */
   const webpFits = (unit: { png: Uint8Array; w: number; h: number }) => webpEncodeEstimate(unit.w, unit.h, unit.png.length) <= o.pool.jobByteLimit
 
   /** Canonical PNG → its lossless WebP, kept for as long as the render cache keeps the PNG (the key is the cached

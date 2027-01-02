@@ -49,16 +49,18 @@ describe('show admission: request charge at request time, the grant at slot time
   }, 120_000)
 
   it("a holding-style flood (40 plan requests, one session, scale-2 16:9 grants) queues within the session aggregate: none refused", async () => {
-    const pool = new Pool({ workers: 1, testHooks: true })
+    // A session aggregate under the grant: the default (128 MiB since 0.16.0) is over this 118 MiB one.
+    const caps = { ...DEFAULT_CAPS, sessionTransientBytes: 96 * 1024 * 1024 }
+    const pool = new Pool({ workers: 1, testHooks: true, caps })
     try {
       await pool.open('fly', await flyInDeck(), 'full')
       const big = showBuildGrant({ w: 1280, h: 720 }, 2)
       // More than the whole session aggregate: as a request charge it would be refused too-large.
-      expect(big).toBeGreaterThan(DEFAULT_CAPS.sessionTransientBytes)
+      expect(big).toBeGreaterThan(caps.sessionTransientBytes)
       const all = Array.from({ length: 40 }, (_, i) => pool.showPlan('s1', { docRef: 'fly', ...job, unitIndex: 0, strictMarks: i % 2 === 1, mark: { kind: 'viewer' as const, text: `v${i}` }, ...(i === 0 ? { hangMs: 500 } : {}) }, big).then(() => 'ok', (e: Error) => e.constructor.name))
       const out = await Promise.all(all)
       expect(out.filter(x => x !== 'ok')).toEqual([])
-      expect(pool.admission.peakSessionReserved).toBeLessThanOrEqual(DEFAULT_CAPS.sessionTransientBytes)
+      expect(pool.admission.peakSessionReserved).toBeLessThanOrEqual(caps.sessionTransientBytes)
       expect(pool.admission.peakSessionQueued).toBeLessThanOrEqual(DEFAULT_CAPS.perSessionQueue)
     } finally { await pool.dispose() }
   }, 120_000)

@@ -39,9 +39,11 @@ in git history.
 - A finger dragged sideways across a page no longer selects text by accident: touch selection starts with a hold or a
   double tap. Mouse selection is unchanged.
 - **Streamed page images and sheet tiles are sent as lossless WebP.** The pixels are the same as the PNG's, so text sharpness and both marks are unchanged. With both marks on, a page image is about 60 % of its former size and a sheet tile 34 to 47 %, and the server spends about half the CPU preparing each one. The browser asks for it in its HELLO (`raster-webp@1`); an older server ignores that and sends PNG, and an older browser never asks, so either side can be upgraded first. Print pages, speaker notes and slide show layers stay PNG. `<OfficeFile streamImages="png">` keeps PNG.
-  An image over about 2.7 megapixels (a Letter or A4 page on a high-density screen) is still sent as PNG: the
-  WebP encoder needs about seven times the image's size in memory, which the server now counts against its limits,
-  and such an encode does not fit the per-session limit. The viewer checks that the browser decodes lossless WebP
+  The WebP encoder needs about seven times the image's size in memory, which the server now counts against its
+  limits and releases after a large image. **The stream server's per-session memory limit is raised from 96 MiB to
+  128 MiB** so that a Letter or A4 page on a high-density screen (about 120 MiB to encode) still goes out as WebP;
+  one session can now hold a quarter of the server's 512 MiB encode memory, where it could hold 3/16. An image over
+  about 3.7 megapixels (a Legal page at high density) is sent as PNG. The viewer checks that the browser decodes lossless WebP
   before asking for it, and gives up the check after two seconds.
 - **The visible mark on streamed sheet tiles repeats exactly.** Its copies now sit on a lattice whose spacing is rounded to whole pixels (under one pixel per step, so far from the sheet origin a copy sits some way from where it was, and its position against the cells shifts between zoom levels), so every copy has the same pixels and a tile's encoder stores the text once. A sheet tile rendered before this change is not reproduced pixel for pixel by this version, so `detect` cannot trace a leaked sheet tile served by an older build. Delivery records now carry the renderer version of the build that wrote them, and `detect` answers "served by another version of the server" for such a tile, where a tampered or drifted record still reads as a mismatch. Pages and slides are unaffected.
 

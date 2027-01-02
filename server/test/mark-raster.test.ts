@@ -102,7 +102,7 @@ describe('encodeEstimate', () => {
     const { encodeEstimate } = await import('../src/mark/mark-raster')
     // Codex's probe: opaque random 512x512 → a 917,868-byte PNG.
     expect(encodeEstimate(512, 512, 917_868)).toBeGreaterThanOrEqual(4 * 512 * 512 * 4 + 2 * 917_868)
-    // The largest corpus unit at bucket 2 still fits one session's 96 MiB transient cap.
+    // The largest corpus unit at bucket 2 still fits one session's transient cap (and the 96 MiB it was before 0.16.0).
     expect(encodeEstimate(1632, 2112, 198_869)).toBeLessThan(96 * 1024 * 1024)
   })
 })
