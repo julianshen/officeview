@@ -49,7 +49,7 @@ export interface RenderJob { docRef: string; contentPolicy: 'visible-only' | 'fu
 /** A notes plan or draw (Stage 3c) on the docRef's worker. */
 export type PoolNotesJob = { docRef: string; contentPolicy: 'visible-only' | 'full' } & NotesJob
 /** A per-session Layer-1 encode (§9.4); no document affinity. */
-export interface EncodeJob { png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; hangMs?: number; crash?: boolean }
+export interface EncodeJob { png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; /** Encode the marked pixels as lossless WebP (a `raster-webp@1` session); the result's `png` then holds WebP. */ webp?: boolean; hangMs?: number; crash?: boolean }
 /** Piece 4: a show-plan bundle or track job on the docRef's worker. `media` (piece 5, D21: `can.media`) joins the
  * refusal and remembered keys; absent is false. */
 export type PoolShowJob = { docRef: string; contentPolicy: 'visible-only' | 'full'; media?: boolean; hangMs?: number; crash?: boolean } & ShowPlanJob
@@ -707,9 +707,25 @@ export class Pool {
     try {
       return await this.exclusive(slot, () => {
         if (signal?.aborted) throw new ShowCancelled()
-        const msg: WorkerRequest = { type: 'encode', id: this.nextId++, png: job.png, w: job.w, h: job.h, kBasis: job.kBasis, code: job.code, ...(this.testHooks && job.hangMs ? { hangMs: job.hangMs } : {}), ...(this.testHooks && job.crash ? { crash: true } : {}) }
+        const msg: WorkerRequest = { type: 'encode', id: this.nextId++, png: job.png, w: job.w, h: job.h, kBasis: job.kBasis, code: job.code, ...(job.webp ? { webp: true } : {}), ...(this.testHooks && job.hangMs ? { hangMs: job.hangMs } : {}), ...(this.testHooks && job.crash ? { crash: true } : {}) }
         this.encodes++
         return this.runJob(slot, admitted, msg) as Promise<MarkRasterResult>
+      })
+    } finally {
+      if (admitted.state === 'running') this.finish(admitted)
+    }
+  }
+
+  /** A canonical PNG as lossless WebP, pixel for pixel: `encode`'s admission, deadline, crash and retire paths,
+   * without a mark (a `raster-webp@1` session whose forensic mark is off). The PNG is copied, never transferred. */
+  async transcode(sessionId: string, job: { png: Uint8Array; w: number; h: number }, bytesEstimate: number, signal?: AbortSignal): Promise<Uint8Array> {
+    const admitted = await this.admit(sessionId, bytesEstimate, signal)
+    const slot = [...this.slots].sort((a, b) => (Number(a.busy) - Number(b.busy)) || (a.queue.length - b.queue.length) || a.index - b.index)[0]!
+    try {
+      return await this.exclusive(slot, async () => {
+        if (signal?.aborted) throw new ShowCancelled()
+        const r = await this.runJob(slot, admitted, { type: 'transcode', id: this.nextId++, png: job.png, w: job.w, h: job.h }) as { png: Uint8Array }
+        return r.png
       })
     } finally {
       if (admitted.state === 'running') this.finish(admitted)

@@ -145,6 +145,15 @@ On touch devices and panes narrower than 600 px the dock spans the width with
 44px targets: zoom moves into the dock, Find collapses to a button that opens
 the field in the identity bar, and Fit, Copy and Print move into a "More" menu.
 
+**Selecting by touch.** On a page, press and hold a word to select it, and keep
+the finger down to drag the selection further; a finger that moves before the
+hold scrolls as usual. A finished selection has a handle at each end to adjust
+it and a Copy button beside it, and a loupe above the finger shows the text the
+finger covers. A double tap still selects a word, and a tap elsewhere clears
+the selection. In the spreadsheet viewer a tap selects a cell, and the two
+handles on the selection's corners drag it into a range. Near the top or bottom
+edge the document scrolls under the finger. A mouse sees none of this.
+
 The spreadsheet viewer has the same identity bar above its own toolbar (the
 name box, Copy selection, Print, Find and More), a zoom pill at the grid's
 corner, the worksheet tabs and its status line.
@@ -743,6 +752,7 @@ Stream options, on `<OfficeFile>` and `useOfficeFile` (ignored for byte sources)
 | `streamClient` | `(source: StreamSource) => WebSocket`-like | Opens the socket. Default: `new WebSocket(source.url)`. |
 | `streamFonts` | `{ baseUrl: string }` | Where you serve the server's font pack (`pack.json` and its font files). Only sessions that send drawing commands instead of images need it. The pack is not in the npm package. |
 | `onStreamNotice` | `(notice: { code: string; unit?: number }) => void` | Load notices, per-page failures, resumes and the code a session ended with. |
+| `streamImages` | `'png'` | The format of streamed page images and sheet tiles. Unset (the default), it asks for lossless WebP, which has the same pixels in fewer bytes, and gets PNG from a server that does not support it. A browser that cannot decode lossless WebP is detected and keeps PNG. `'png'` keeps PNG. |
 | `streamSheets` | `'tiles' \| 'units'` | How a streamed workbook is shown. Unset (the default), it asks for server-painted tiles with selection, find, copy and screen-reader text, and falls back to page images on an older server. `'tiles'` asks for tiles only; `'units'` asks for page images. |
 
 What a reader gets, when the server allows it:
@@ -1292,7 +1302,7 @@ cross-origin frame cannot reach its parent's `<iframe>` element.
 
 **Macro-enabled files, templates and shows** — `.docm`, `.xlsm` and `.pptm`, the templates (`.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) and shows (`.ppsx`, `.ppsm`) open exactly like the plain file. Detection leaves the VBA project unopened. By default no macro runs. A file that carries macros shows one line, "This file contains macros. They are not run." (`macroNotice={false}` hides it), and its document has `macros`, a `MacroInfo[]` that `<OfficeFile onMacros>` also hands to the host. Each entry names the part (`xl/vbaProject.bin`, or an Excel 4.0 macro sheet), its declared size and whether a signature part is attached (the signature is not verified); the first entry's `bindings` list what in the document points at a macro: spreadsheet shapes and form-control buttons, macro names in the workbook, Word `MACROBUTTON` fields and PowerPoint macro actions (up to 256). An Excel 4.0 macro sheet keeps its tab but is empty: its formulas are neither shown nor evaluated. A cell whose formula calls a VBA function shows its saved value. `detectMacros(pkg, kind)` runs the same check on an `OfficePackage`. Binary formats (`.xlsb`, `.doc`, `.xls`, `.ppt`) and add-ins are unsupported. The streaming server admits these files too: under `visible-only` it strips the VBA project, its signature, Word's VBA data and macro sheets before anything is parsed, and the session manifest carries the notice `macros-not-run`, which the remote viewer shows as the same line.
 
-**Page viewer (default)** — stacked per-page canvases, DPR-aware and hi-dpi when zoomed, pinch/drag/wheel/double-tap zoom with clamped panning, in-document text search with match navigation and highlighting, and text selection (drag, double-click for a word, triple-click for a line) with copy via `Cmd/Ctrl+C` or an on-screen button. Opt-in interactive spreadsheets use the grid behavior described above. When page tracking is slow, a navigation event for the target of a pending `goTo` still reports `source: "controller"`.
+**Page viewer (default)** — stacked per-page canvases, DPR-aware and hi-dpi when zoomed, pinch/drag/wheel/double-tap zoom with clamped panning, in-document text search with match navigation and highlighting, and text selection (drag, double-click for a word, triple-click for a line; by touch, press and hold then drag, with handles and a loupe) with copy via `Cmd/Ctrl+C` or an on-screen button. Opt-in interactive spreadsheets use the grid behavior described above. When page tracking is slow, a navigation event for the target of a pending `goTo` still reports `source: "controller"`.
 
 ### Python cells
 

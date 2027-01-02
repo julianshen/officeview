@@ -116,6 +116,7 @@ import type { HiddenCellInspection } from './ViewerStatus'
 import { paintNoticeText } from '../../xlsx/view/viewportWords'
 import { SheetTileRenderer, TILE_BYTES, admitDeviceScale, createCanvasTile, paneSurfaceBytes, type CanvasTile, type SheetFrame } from './sheetTiles'
 import { createStreamTileSource, type StreamTileSource } from './streamTiles'
+import { rasterMime } from '../../stream/raster'
 import { FIND_MAX_HITS, type TilePalette } from '../../stream/sheet-wire'
 import { SearchBar, ZOOM_PILL, ZoomControls } from '../viewerControls'
 import { MotionRoot, Tick } from '../motion/presets'
@@ -518,9 +519,9 @@ const STREAM_A11Y_COARSE_CELLS = { D: 20_000, M: 10_000 } as const
 const streamFailure = (error: unknown): SheetNotice | undefined => (error as { code?: unknown } | null)?.code === 'rate-limited' ? plain('sheet.streamBusy') : undefined
 /** Stage 4a (S4 §6.5): a stream's wheel zoom settles to the nearest step once no wheel event came for this long. */
 const STREAM_ZOOM_SETTLE_MS = 150
-/** A server tile's PNG as a tile surface (a 512² canvas; the bitmap is closed once drawn). */
+/** A server tile's image (PNG or lossless WebP) as a tile surface (a 512² canvas; the bitmap is closed once drawn). */
 async function decodeStreamTile(png: Uint8Array): Promise<CanvasTile> {
-  const bitmap = await createImageBitmap(new Blob([png as BlobPart], { type: 'image/png' }))
+  const bitmap = await createImageBitmap(new Blob([png as BlobPart], { type: rasterMime(png) }))
   try {
     const tile = createCanvasTile()
     tile.canvas.getContext('2d')?.drawImage(bitmap, 0, 0)

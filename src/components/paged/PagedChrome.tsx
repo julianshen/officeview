@@ -33,6 +33,7 @@ import type { PrintProblem } from './printDocument'
 import { usePageTracking, type PagedLayout, type PageTracking, type PublishedTracking } from './usePageTracking'
 import { matchInView, useMatchReveal, type Cover } from './useMatchReveal'
 import { useWordCount } from './useWordCount'
+import { TouchSelection, type TouchSelectionProps } from './TouchSelection'
 
 export { PagedToolbar } from './PagedToolbar'
 export { PagedStatus } from './PagedStatus'
@@ -89,6 +90,8 @@ export interface PagedChromeProps {
   } | null
   /** Undefined when copying is not allowed. */
   copy?: { state: 'idle' | 'done' | 'failed'; enabled: boolean; onCopy(): void }
+  /** The text selection, for selecting by touch (handles, loupe). Undefined when copying is not allowed. */
+  touch?: Pick<TouchSelectionProps, 'selection' | 'select' | 'index'>
   /** Print is offered only when allowed. */
   allowPrint: boolean
   /** Present offer, already gated to allowed slides documents. Everything
@@ -203,6 +206,7 @@ export default function PagedChrome({ placeholder, ...p }: PagedChromeProps & { 
   return <>
     {!ready ? placeholder : p.showToolbar && <VisibleChrome {...p} tracking={tracking} focusSearchRequest={request} beginPrint={beginPrint} onCoverChange={() => setCoverRev((n) => n + 1)} />}
     {ready && <PageCharts pages={p.pages} kind={kind} selectable={!!p.copy} />}
+    {ready && p.touch && <TouchSelection {...p.touch} containerRef={containerRef} pages={p.pages} copy={p.copy} transform={p.transform} displayWidth={p.layout.displayWidth} />}
     <div data-ov-print-notice="" data-officeview-chrome="" lang={said?.tag}
       style={{ position: 'absolute', bottom: (p.showToolbar ? PAGED_BAND_HEIGHT[p.wide ? 'pill' : 'line'] : 0) + 8, left: 8, right: 8, zIndex: 10, pointerEvents: notice ? 'auto' : 'none' }}
       className={notice ? `${toastCls} ov:flex ov:items-center ov:gap-2` : undefined}>

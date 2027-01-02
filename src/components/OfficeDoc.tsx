@@ -586,8 +586,8 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
       dragStart.current = point
       selectionDrag.current = null
     } else {
-      // at fit, dragging is text selection
-      if (!allowCopy) return
+      // at fit, dragging is text selection; a finger scrolls, and selects by a hold (paged/TouchSelection)
+      if (!allowCopy || e.pointerType === 'touch') return
       selectionDrag.current = { origin: point, moved: false }
       selectionStartRef.current = { clientX: e.clientX, clientY: e.clientY, target: e.target }
       void caretFromEvent(e).then((caret) => {
@@ -989,6 +989,7 @@ const LegacyOfficeDoc = forwardRef(function LegacyOfficeDoc({
     activeMatch: matches[active],
     search: showSearch ? { inputRef, query, onQuery: (q) => { setCaseSensitive(false); setQuery(q) }, matches, active, setActive, indexing } : null,
     copy: allowCopy ? { state: copied, enabled: !!selection && !isEmptyRange(selection), onCopy: () => void doCopy() } : undefined,
+    touch: allowCopy ? { selection, select: setSelection, index: ensureIndex } : undefined,
     allowPrint,
     present: allowPresent && 'slides' in document ? { start: onPresent } : undefined,
     pages,

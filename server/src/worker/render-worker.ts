@@ -1,5 +1,5 @@
 /** Render worker (§9.2): one DocumentHost per Bun Worker; one job at a time. */
-import { markLayerRaster, markRaster, type LayerCrop } from '../mark/mark-raster'
+import { markLayerRaster, markRaster, markRasterWebp, transcodeWebp, type LayerCrop } from '../mark/mark-raster'
 import { DocumentHost, PaintablesUnbuilt, RenderRefusal, type MarkSpec, type NotesJob, type Projection, type SheetMode } from '../render'
 import type { FfmpegInfo } from '../media/ffmpeg'
 import type { ProbeKillRequest, ProbeRunReply, ProbeRunRequest } from '../media/probe-host'
@@ -47,8 +47,10 @@ export type WorkerRequest =
   | ({ type: 'notes'; id: number; docKey: string } & NotesJob)
   /** Stage 3a text job against the worker's served index (§4.1). */
   | { type: 'text'; id: number; docKey: string; job: TextJob; /** Admission bytes reserved for a prepare. */ grant?: number }
-  /** Layer-1 encode job (§9.4): canonical PNG → session-marked PNG. */
-  | { type: 'encode'; id: number; png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; hangMs?: number; crash?: boolean }
+  /** Layer-1 encode job (§9.4): canonical PNG → session-marked PNG, or (`webp`, a `raster-webp@1` session) the same marked pixels as lossless WebP. */
+  | { type: 'encode'; id: number; png: Uint8Array; w: number; h: number; kBasis: Uint8Array; code: Int8Array; webp?: boolean; hangMs?: number; crash?: boolean }
+  /** A canonical PNG as lossless WebP, pixel for pixel (a `raster-webp@1` session without the forensic mark). */
+  | { type: 'transcode'; id: number; png: Uint8Array; w: number; h: number; hangMs?: number; crash?: boolean }
   /** Piece 4: one slide's show-plan bundle (plan, entry frame, visibly marked layers). */
   | { type: 'show-plan'; id: number; docKey: string; job: ShowPlanJob; /** The admitted bytes the build's ledger holds (PR #78 round 13). */ grant?: number; hangMs?: number; crash?: boolean }
   /** Piece 4: the keyframe track of one composited step. */
@@ -154,7 +156,8 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       if (m.crash) { process.exit(1); await new Promise(() => {}) }
       if (m.hangMs) { const until = performance.now() + m.hangMs; while (performance.now() < until) { /* test hook: a wedged paint */ } }
       // A bundle's PNGs are nested (and the worker's cache keeps them): they are copied, never transferred.
-      result = m.type === 'encode' ? markRaster(m)
+      result = m.type === 'encode' ? (m.webp ? await markRasterWebp(m) : markRaster(m))
+        : m.type === 'transcode' ? await transcodeWebp(m)
         : m.type === 'mark-layer' ? markLayerRaster(m)
         : m.type === 'show-plan' ? await host.showPlan(m.docKey, m.job, m.grant)
         : m.type === 'show-track' ? await host.showTrack(m.docKey, m.job, m.grant)

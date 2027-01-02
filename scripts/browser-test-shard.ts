@@ -19,8 +19,11 @@ export const SECONDS: Readonly<Record<string, number>> = {
   'interactive-viewer-visual.spec.ts': 38,
   'viewer-layout-shift.spec.ts': 37,
   'ui-restyle-filter.spec.ts': 34,
+  // The two touch selection specs: measured on a development container (2027-01-01), not in CI.
+  'paged-touch-selection.spec.ts': 33,
   'i18n-pages.spec.ts': 32,
   'ui-restyle-paged.spec.ts': 24,
+  'interactive-viewer-touch-selection.spec.ts': 22,
   'interactive-viewer-dpr.spec.ts': 21,
   'ui-restyle-toolbar.spec.ts': 20,
   'interactive-viewer-a11y.spec.ts': 20,
