@@ -659,7 +659,9 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
       const isWord = (t: string, i: number) => {
         if (i < 0 || i >= t.length) return false
         const low = (t.charCodeAt(i) & 0xfc00) === 0xdc00 && i > 0
-        return WORD_CHARS.test(String.fromCodePoint(t.codePointAt(low ? i - 1 : i)!))
+        const c = String.fromCodePoint(t.codePointAt(low ? i - 1 : i)!)
+        // A combining mark continues the word it is in (a decomposed accent, a vowel sign).
+        return WORD_CHARS.test(c) || /\p{M}/u.test(c)
       }
       const left = (t: string, i: number) => { while (isWord(t, i - 1)) i--; return i }
       const right = (t: string, i: number) => { while (isWord(t, i)) i++; return i }
