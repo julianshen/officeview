@@ -12,6 +12,10 @@ in git history.
 
 ### Added
 
+- **Stream server: health, metrics and a clean shutdown.** `OV_METRICS_PORT` opens a second port with `/healthz`,
+  `/readyz` and Prometheus `/metrics`. On SIGTERM the server stops taking new sockets, serves open sessions for
+  `OV_DRAIN_SECONDS` (default 30), closes the rest with code 1012 and exits. Each audit row now records the server
+  version, and the image named in `OV_IMAGE`. See `server/README.md`.
 - **Stream server: settings for running it as it ships.** `OV_AUTH_URL` (with `OV_AUTH_SECRET` and `OV_DOC_HOSTS`)
   asks your own app who may view and where the document is, and `OV_HOOKS` loads a hooks file from a path, so the
   server no longer has to be edited to connect a sign-in. `OV_TRUSTED_PROXIES` records the reader's address behind a

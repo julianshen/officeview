@@ -148,6 +148,12 @@ export class AuditStore {
 
   /** Opens the store at `path` (created 0600; db, -wal and -shm tightened to 0600 on every open); `':memory:'` for demo and tests. */
   static open(path: string): AuditStore { return new AuditStore(AuditStore.connect(path), false) }
+  /** Readiness: takes and releases the write lock without writing. Throws when the store cannot be written (a
+   * read-only volume, a full disk's failed journal, a closed handle). */
+  probeWritable(): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    this.db.exec('ROLLBACK')
+  }
   /** For the trace tool: rows, deliveries and counters are read-only; only `putDetection` writes. */
   static openReadOnlyForTrace(path: string): AuditStore { return new AuditStore(AuditStore.connect(path), true) }
 
