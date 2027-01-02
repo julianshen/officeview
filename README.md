@@ -771,8 +771,7 @@ to five times its opening size; once the fingers rest, the pages in view are
 drawn again at a sharper scale the server offers. Where the server allows
 copying, a finger selects as on a local page: press and hold, drag, adjust with
 the two handles, and Copy or Select all from the menu. The server holds the
-text, so a hold starts from the few letters under the finger, not a whole word,
-and the menu has no Find or Share. The `watermark` prop is ignored: the
+text, so it finds the word a hold selects, and the menu has no Find or Share. The `watermark` prop is ignored: the
 server paints the mark. A copy that takes the server too long says "This
 selection took too long to copy. Try a smaller selection." A dropped connection
 resumes the same session within the server's grace period (30 seconds in the

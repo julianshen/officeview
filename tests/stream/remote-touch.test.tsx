@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import RemoteDocView from '../../src/components/remote/RemoteDocView'
 import { LONG_PRESS_MS } from '../../src/components/touchGeometry'
-import { SEED_HALF_PX, before, extendFromSeed, fixedPoint, seed, selectionEnds } from '../../src/components/remote/remoteTouch'
+import { before, fixedPoint, selectionEnds, wordAt, wordsTo } from '../../src/components/remote/remoteTouch'
 import { MAX_REMOTE_ZOOM, SETTLE_MS, clampRemoteZoom, sharpBucket } from '../../src/components/remote/RemoteZoom'
 import type { RemoteOfficeDoc, RemoteRange, RemoteSearchHit } from '../../src/stream/remote/remote-doc'
 
@@ -22,16 +22,18 @@ describe('touch selection geometry', () => {
     expect(before({ unit: 0, x: 90, y: 10 }, { unit: 0, x: 0, y: 40 })).toBe(true)
     expect(before({ unit: 0, x: 90, y: 12 }, { unit: 0, x: 10, y: 10 })).toBe(false)
   })
-  it('a hold selects a short span around the finger, inside the unit', () => {
-    expect(seed({ unit: 0, x: 50, y: 20 }, 200)).toEqual({ start: { unit: 0, x: 50 - SEED_HALF_PX, y: 20 }, end: { unit: 0, x: 50 + SEED_HALF_PX, y: 20 } })
-    expect(seed({ unit: 0, x: 3, y: 20 }, 200).start.x).toBe(0)
-    expect(seed({ unit: 0, x: 198, y: 20 }, 200).end.x).toBe(200)
+  it('a hold asks for the word under the finger, and a drag after it for whole words up to the finger', () => {
+    const at = { unit: 0, x: 50, y: 20 }
+    expect(wordAt(at)).toEqual({ anchor: at, focus: at, words: true })
+    expect(wordsTo(at, { unit: 1, x: 5, y: 60 })).toEqual({ anchor: at, focus: { unit: 1, x: 5, y: 60 }, words: true })
   })
-  it('a drag after the hold grows the range on either side of the held span', () => {
-    const held = seed({ unit: 0, x: 50, y: 20 }, 200)
-    expect(extendFromSeed(held, { unit: 0, x: 150, y: 60 })).toEqual({ range: { anchor: held.start, focus: { unit: 0, x: 150, y: 60 } }, side: 'end' })
-    expect(extendFromSeed(held, { unit: 0, x: 5, y: 20 })).toEqual({ range: { anchor: held.end, focus: { unit: 0, x: 5, y: 20 } }, side: 'start' })
-    expect(extendFromSeed(held, { unit: 0, x: 52, y: 21 }).range).toEqual({ anchor: held.start, focus: held.end })
+  it('the ends of a selection of whole words are read from the rects, not the points asked for', () => {
+    const rects = [{ unit: 0, rects: [{ x: 40, y: 10, width: 60, height: 12 }] }]
+    const ends = selectionEnds(rects, wordAt({ unit: 0, x: 90, y: 16 }))!
+    expect([ends.start.x, ends.end.x]).toEqual([40, 100])
+    expect(ends.start.point).toBeUndefined()
+    // Dragging the end handle keeps the word's start, not the point the finger held.
+    expect(fixedPoint(ends, 'end')).toEqual({ unit: 0, x: 40.5, y: 16 })
   })
   it('the ends are the first rect of the first unit and the last rect of the last', () => {
     expect(selectionEnds([])).toBeUndefined()
@@ -152,11 +154,11 @@ describe('streamed view: selecting by touch', () => {
     expect(handles(container)).toHaveLength(0)
   })
 
-  it('press and hold selects a span around the finger, with the loupe; release leaves handles and a menu', async () => {
+  it('press and hold selects the word under the finger, with the loupe; release leaves handles and a menu', async () => {
     const { doc, wrap, container } = mount()
     fireEvent.pointerDown(wrap(0), touch(1, 50, 20))
     await hold()
-    expect(lastRange(doc)).toEqual({ anchor: { unit: 0, x: 50 - SEED_HALF_PX, y: 20 }, focus: { unit: 0, x: 50 + SEED_HALF_PX, y: 20 } })
+    expect(lastRange(doc)).toEqual({ anchor: { unit: 0, x: 50, y: 20 }, focus: { unit: 0, x: 50, y: 20 }, words: true })
     expect(loupe(container)).toBeTruthy()
     fireEvent.pointerUp(wrap(0), touch(1, 50, 20))
     await waitFor(() => expect(handles(container)).toHaveLength(2))
@@ -185,13 +187,13 @@ describe('streamed view: selecting by touch', () => {
     expect(handles(container)).toHaveLength(2)
   })
 
-  it('a drag after the hold grows the selection from the held span', async () => {
+  it('a drag after the hold grows the selection by whole words from the held one', async () => {
     const { doc, wrap, container } = mount()
     fireEvent.pointerDown(wrap(0), touch(1, 50, 20))
     await hold()
     fireEvent.pointerMove(wrap(0), touch(1, 150, 20))
     fireEvent.pointerUp(wrap(0), touch(1, 150, 20))
-    await waitFor(() => expect(lastRange(doc)).toEqual({ anchor: { unit: 0, x: 50 - SEED_HALF_PX, y: 20 }, focus: { unit: 0, x: 150, y: 20 } }))
+    await waitFor(() => expect(lastRange(doc)).toEqual({ anchor: { unit: 0, x: 50, y: 20 }, focus: { unit: 0, x: 150, y: 20 }, words: true }))
     await waitFor(() => expect(handles(container)).toHaveLength(2))
   })
 
@@ -203,14 +205,14 @@ describe('streamed view: selecting by touch', () => {
     await waitFor(() => expect(handles(container)).toHaveLength(2))
     await act(() => new Promise<void>((r) => setTimeout(r, 260)))
     const end = container.querySelector('[data-officeview-ui="selection-handle"][data-side="end"]') as HTMLElement
-    // The selection is x 36..64 on the line y 15..25; the end knob hangs under x 64.
-    fireEvent.pointerDown(end, touch(2, 64, 32))
+    // The stand-in answers a hold at x 50 with the rect x 50..50 on the line y 15..25; the end knob hangs under it.
+    fireEvent.pointerDown(end, touch(2, 50, 32))
     fireEvent.pointerMove(end, touch(2, 164, 32))
     fireEvent.pointerUp(end, touch(2, 164, 32))
     await waitFor(() => {
       const r = lastRange(doc) as { anchor: { x: number; y: number }; focus: { x: number; y: number } }
-      // The start keeps the point it was asked for.
-      expect(r.anchor).toEqual({ unit: 0, x: 36, y: 20 })
+      // The start stays just inside the selected word's start.
+      expect(r.anchor).toEqual({ unit: 0, x: 50.5, y: 20 })
       expect(r.focus.x).toBe(164)
       expect(r.focus.y).toBe(20)
     })

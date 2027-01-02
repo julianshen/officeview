@@ -13,8 +13,9 @@
  * its segments there (`joinContinued`); that whitespace is the one paragraph
  * text kept beyond a segment, off the unit (`places`).
  */
-import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextSpan } from '../../../src/core/search'
-import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, type CaretPos, type SelectionRange } from '../../../src/core/selection'
+import { NOT_PREFIX_PLACED, measuredEdges } from '../../../src/core/measured-edges'
+import { createRecordingContext, rectsForRange, spansToLines, type IndexLine, type TextIndex, type TextPlacement, type TextSpan } from '../../../src/core/search'
+import { hitTest, normalizeRange, rectsForSelectionOnPage, selectionSlices, textForRange, WORD_CHARS, type CaretPos, type SelectionRange } from '../../../src/core/selection'
 import type { HighlightRect } from '../../../src/core/overlay'
 import { RECORD_GROUP, RECORD_TEXT, type LogicalTextRange, type LogicalTextSource, type RecordText } from '../../../src/core/text-recording'
 import { setWatermarkMuted } from '../../../src/core/watermark'
@@ -22,7 +23,8 @@ import type { RunDetail } from '../occlusion'
 import { emptyCauses, joinSpans, type WithheldCauses } from './join'
 
 export interface UnitPoint { unit: number; x: number; y: number }                 // page px, scale 1
-export type TextRange = { all: true } | { anchor: UnitPoint; focus: UnitPoint }
+/** `words`: the selection grows to whole words at both ends (a hold and drag by touch). */
+export type TextRange = { all: true } | { anchor: UnitPoint; focus: UnitPoint; words?: true }
 export type TextJob =
   | { op: 'prepare'; unit: number }
   | { op: 'search'; query: string; caseSensitive: boolean; fromUnit: number; toUnit: number; maxMatches: number }
@@ -85,6 +87,8 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
   const spans: TextSpan[] = []
   const sources = new Set<LogicalTextSource>()
   let spent = 0, over = false
+  /** Edges measured for bands recorded without them, charged when their span is kept. */
+  const measured = new WeakMap<TextPlacement, Float32Array>()
   // Painter key → token, minted only when a span is kept under it.
   const tokens = new Map<object, object>()
   let current: object | undefined
@@ -94,6 +98,7 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     for (const span of items) {
       let n = spanBytes(span)
       if (span.logical && !sources.has(span.logical.source)) n += 64 + span.logical.source.text.length * 2
+      if (span.placement && !span.placement.edges) n += measured.get(span.placement)?.byteLength ?? 0
       if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
       spent += n
       if (span.logical) sources.add(span.logical.source)
@@ -110,7 +115,8 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
    * the record's cost from its inputs alone (array lengths are read, never
    * copied), against the same running total the sink charges. */
   const preflight = (text: unknown, logical?: LogicalTextRange) => {
-    let n = 256 + String(text).length * 2
+    // Two chars and two measured edges (8 bytes) per unit.
+    let n = 256 + String(text).length * 10
     if (logical) {
       n += 8 * (logical.graphemeBoundaries?.length ?? 0)
       if (logical.source && !sources.has(logical.source)) n += 64 + String(logical.source.text).length * 2
@@ -120,14 +126,21 @@ export function recordSpans(paint: (ctx: CanvasRenderingContext2D) => void, tiny
     }
     if (over || spent + n > maxBytes) { over = true; throw new TextBudgetExceeded() }
   }
+  const unedged = (p: TextPlacement, text: string, widthOf: (t: string) => number, stretch: number) => { const own = measuredEdges(text, widthOf, stretch); if (own) measured.set(p, own) }
   setWatermarkMuted(true)
   try {
     tiny.save()
-    try { paint(guardRecording(createRecordingContext(tiny, spans), preflight, setGroup)) } finally { tiny.restore() }
+    try { paint(guardRecording(createRecordingContext(tiny, spans, { unedged }), preflight, setGroup)) } finally { tiny.restore() }
   } finally {
     setWatermarkMuted(false)
   }
   if (over) throw new TextBudgetExceeded()
+  // Nothing on the server shapes text, so a run's letters would be placed at equal widths: selection and search
+  // boxes then cut through letters. The measured edges place them. A unit with right-to-left text keeps the old
+  // placing: there a span without edges is read by its line's direction (`onReversedLine`, `caretPast`).
+  if (!spans.some((s) => NOT_PREFIX_PLACED.test(s.text))) {
+    for (const s of spans) { const own = s.placement && measured.get(s.placement); if (own && !s.placement!.edges) s.placement!.edges = own }
+  }
   // A plain array for every later consumer.
   return [...spans]
 }
@@ -649,6 +662,37 @@ export function answerText(job: Exclude<TextJob, { op: 'prepare' }>, unitCount: 
       return hit ? caretPast(lines[hit.lineIndex], hit, p) : isStart ? startOf(p.unit) : endOf(lines, p.unit)
     }
     sel = normalizeRange(resolve(r.anchor, before), resolve(r.focus, !before))
+    if (r.words) {
+      // Whole words at both ends. The client has no text, so a finger's word is found here.
+      // A caret sits between two characters: the word is the one the character after it is in, so a finger on a
+      // word's first letter stays in that word, and a caret past a word's last letter is that word's end.
+      const text = (c: CaretPos) => units.get(c.pageIndex)?.lines[c.lineIndex]?.text ?? ''
+      // By whole code points: either half of a surrogate pair is tested as the letter it is part of.
+      const isWord = (t: string, i: number) => {
+        if (i < 0 || i >= t.length) return false
+        const low = (t.charCodeAt(i) & 0xfc00) === 0xdc00 && i > 0
+        const c = String.fromCodePoint(t.codePointAt(low ? i - 1 : i)!)
+        // A combining mark continues the word it is in (a decomposed accent, a vowel sign).
+        return WORD_CHARS.test(c) || /\p{M}/u.test(c)
+      }
+      const left = (t: string, i: number) => { while (isWord(t, i - 1)) i--; return i }
+      const right = (t: string, i: number) => { while (isWord(t, i)) i++; return i }
+      const one = r.anchor.unit === r.focus.unit && r.anchor.x === r.focus.x && r.anchor.y === r.focus.y
+      if (one) {
+        const t = text(sel.start), c = sel.start.charIndex
+        const at = isWord(t, c) ? c : isWord(t, c - 1) ? c - 1 : -1
+        sel = at < 0 ? { start: sel.start, end: sel.start } : { start: { ...sel.start, charIndex: left(t, at) }, end: { ...sel.start, charIndex: right(t, at) } }
+      } else {
+        const a = text(sel.start), z = text(sel.end)
+        sel = { start: { ...sel.start, charIndex: left(a, sel.start.charIndex) }, end: { ...sel.end, charIndex: right(z, sel.end.charIndex) } }
+      }
+      // A hold (one point) away from any text selects nothing: the nearest word counts only within its own height.
+      if (one) {
+        const { x, y } = r.anchor
+        const near = rectsForSelectionOnPage(index, r.anchor.unit, sel).some((b) => x >= b.x - b.height && x <= b.x + b.width + b.height && y >= b.y - b.height && y <= b.y + 2 * b.height)
+        if (!near) sel = { start: sel.start, end: sel.start }
+      }
+    }
   }
   const paragraphs = paragraphsIn(index, sel)
   if (job.op === 'select') {

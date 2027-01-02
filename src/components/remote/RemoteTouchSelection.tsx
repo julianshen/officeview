@@ -19,7 +19,7 @@ import { Icon } from '../Icon'
 import { insetFocusRing } from '../ui/kit'
 import { HANDLE_TARGET_PX, LONG_PRESS_MS, LOUPE, MENU_HEIGHT, PRESS_SLOP_PX, edgeScroll, loupePlace, loupeZoom, menuPlace } from '../touchGeometry'
 import type { RemoteTouch } from './RemoteText'
-import { extendFromSeed, fixedPoint, seed, selectionEnds, type End } from './remoteTouch'
+import { fixedPoint, selectionEnds, wordAt, wordsTo, type End } from './remoteTouch'
 
 type Side = 'start' | 'end'
 interface Place { left: number; top: number; height: number }
@@ -92,15 +92,15 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
     const cancel = () => { if (press) { clearTimeout(press.timer); if (press.held) endDrag(); press = null } }
     const hold = (mine: NonNullable<typeof press>) => {
       if (press !== mine || mine.moved) return
-      const { touch, units } = now.current
-      const at = touch.pointIn(mine.unit, mine.x, mine.y), held = seed(at, units[mine.unit]?.w ?? at.x)
+      const { touch } = now.current
+      const held = touch.pointIn(mine.unit, mine.x, mine.y)
       mine.held = true
-      touch.select({ anchor: held.start, focus: held.end })
+      touch.select(wordAt(held))
       loupeAtPoint(mine.x, mine.y, mine.unit)
       let unit = mine.unit
       beginDrag(mine.x, mine.y, (x, y) => {
         unit = now.current.touch.unitAt(x, y, unit)
-        now.current.touch.select(extendFromSeed(held, now.current.touch.pointIn(unit, x, y)).range)
+        now.current.touch.select(wordsTo(held, now.current.touch.pointIn(unit, x, y)))
         loupeAtPoint(x, y, unit)
       })
     }
@@ -237,8 +237,12 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
   // ---- loupe ----
   const el = scroller.current, layer = el?.parentElement ?? null
   const loupeAt = loupe && layer ? (() => {
+    // In the window's own coordinates (the loupe is `fixed`): the host decides what the view is positioned
+    // against, and the part of the view on screen is what the loupe must stay inside.
     const l = layer.getBoundingClientRect()
-    return loupePlace({ x: loupe.x - l.left, top: loupe.top - l.top, bottom: loupe.bottom - l.top }, { width: l.width, height: l.height })
+    const left = Math.max(0, l.left), top = Math.max(0, l.top)
+    const at = loupePlace({ x: loupe.x - left, top: loupe.top - top, bottom: loupe.bottom - top }, { width: Math.min(window.innerWidth, l.right) - left, height: Math.min(window.innerHeight, l.bottom) - top })
+    return { left: left + at.left, top: top + at.top }
   })() : undefined
   useEffect(() => {
     const canvas = loupeRef.current
@@ -307,7 +311,7 @@ export function RemoteTouchSelection({ scroller, units, touch, zoom = 1 }: {
     {places && createPortal(<>{handle('start', places.start)}{handle('end', places.end)}{menu}</>, el)}
     {loupeAt && createPortal(
       <canvas ref={loupeRef} data-officeview-ui="selection-loupe" data-ov-remote-chrome="" aria-hidden="true"
-        style={{ position: 'absolute', zIndex: 20, pointerEvents: 'none', left: loupeAt.left, top: loupeAt.top, width: LOUPE.width, height: LOUPE.height, boxSizing: 'border-box', borderRadius: LOUPE.height / 2, border: '1px solid var(--ov-color-border)', background: 'var(--ov-color-surface)', boxShadow: 'var(--ov-shadow-popover)' }} />,
+        style={{ position: 'fixed', zIndex: 20, pointerEvents: 'none', left: loupeAt.left, top: loupeAt.top, width: LOUPE.width, height: LOUPE.height, boxSizing: 'border-box', borderRadius: LOUPE.height / 2, border: '1px solid var(--ov-color-border)', background: 'var(--ov-color-surface)', boxShadow: 'var(--ov-shadow-popover)' }} />,
       layer)}
   </>
 }

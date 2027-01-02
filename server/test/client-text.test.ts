@@ -123,6 +123,74 @@ describe('RemoteOfficeDoc text API', () => {
     stop()
   }, 60_000)
 
+  test('words: one point selects the word under it, two points whole words between them, and a point away from text nothing', async () => {
+    const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(5) })
+    const box = async (q: string) => {
+      let hit: RemoteSearchHit | undefined
+      await doc.search(q, { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+      const r = hit!.rects[0]!
+      return { unit: hit!.unit, x: r.x + r.width / 2, y: r.y + r.height / 2, r }
+    }
+    const alfa = await box('Alfa'), sits = await box('sits')
+    const at = { unit: alfa.unit, x: alfa.x, y: alfa.y }
+    expect(await doc.copy({ anchor: at, focus: at, words: true })).toBe('Alfa')
+    expect(await doc.copy({ anchor: at, focus: at })).toBe('')
+    // The rect of the word is the search hit's rect for it.
+    const word = (await doc.select({ anchor: at, focus: at, words: true })).units[0]!.rects[0]!
+    expect(word.x).toBeCloseTo(alfa.r.x, 1)
+    expect(word.width).toBeCloseTo(alfa.r.width, 1)
+    // Just inside a word's first letter, and just inside its last, is still that word alone.
+    expect(await doc.copy({ anchor: { ...at, x: sits.r.x + 0.3 }, focus: { ...at, x: sits.r.x + 0.3 }, words: true })).toBe('sits')
+    expect(await doc.copy({ anchor: { ...at, x: alfa.r.x + alfa.r.width - 0.3 }, focus: { ...at, x: alfa.r.x + alfa.r.width - 0.3 }, words: true })).toBe('Alfa')
+    // Either order of the two points.
+    const to = { unit: sits.unit, x: sits.x, y: sits.y }
+    expect(await doc.copy({ anchor: at, focus: to, words: true })).toBe('Alfa sits')
+    expect(await doc.copy({ anchor: to, focus: at, words: true })).toBe('Alfa sits')
+    // A hold well past the line's end, or far below the text, is on no word.
+    for (const away of [{ ...at, x: at.x + 400 }, { ...at, y: at.y + 500 }]) expect((await doc.select({ anchor: away, focus: away, words: true })).units).toEqual([])
+    stop()
+  }, 60_000)
+
+  test('words: a letter outside the basic plane is a word character', async () => {
+    const { doc, stop } = await open({ doc: await buildDocx([{ runs: [{ text: 'left \u{20BB7}\u{1D465}ab right' }] }]), policy: capped(5) })
+    let hit: RemoteSearchHit | undefined
+    await doc.search('\u{20BB7}\u{1D465}ab', { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+    const r = hit!.rects[0]!
+    for (const x of [r.x + 0.3, r.x + r.width / 2, r.x + r.width - 0.3]) {
+      const at = { unit: hit!.unit, x, y: r.y + r.height / 2 }
+      expect(await doc.copy({ anchor: at, focus: at, words: true })).toBe('\u{20BB7}\u{1D465}ab')
+    }
+    stop()
+  }, 60_000)
+
+  test('words: a combining mark inside a word does not end it', async () => {
+    const { doc, stop } = await open({ doc: await buildDocx([{ runs: [{ text: 'left nai\u0308ve right' }] }]), policy: capped(5) })
+    let hit: RemoteSearchHit | undefined
+    await doc.search('nai\u0308ve', { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+    const r = hit!.rects[0]!
+    for (const x of [r.x + 0.3, r.x + r.width - 0.3]) {
+      const at = { unit: hit!.unit, x, y: r.y + r.height / 2 }
+      expect(await doc.copy({ anchor: at, focus: at, words: true })).toBe('nai\u0308ve')
+    }
+    stop()
+  }, 60_000)
+
+  test('letters are placed where they are drawn, not at equal widths', async () => {
+    const { doc, stop } = await open({ doc: await buildDocx([{ runs: [{ text: 'illicit MWMWMW end' }] }]) })
+    const box = async (q: string) => {
+      let hit: RemoteSearchHit | undefined
+      await doc.search(q, { caseSensitive: true, onHits: (h) => { hit = h[0] } })
+      return hit!.rects[0]!
+    }
+    const narrow = await box('illicit'), wide = await box('MWMWMW'), all = await box('illicit MWMWMW end')
+    // Seven narrow letters take less room than six wide ones; at equal widths they took more.
+    expect(narrow.width).toBeLessThan(wide.width * 0.6)
+    // The words still start where the line does and follow each other.
+    expect(narrow.x).toBeCloseTo(all.x, 1)
+    expect(wide.x).toBeGreaterThan(narrow.x + narrow.width)
+    stop()
+  }, 60_000)
+
   test('copy-quota-exhausted carries the session cap', async () => {
     const { doc, stop } = await open({ doc: await paragraphsDoc(), policy: capped(1, 1) })
     const one = await paragraphs(doc, 1, 1)
